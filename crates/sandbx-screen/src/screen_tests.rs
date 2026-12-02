@@ -7,10 +7,13 @@ use std::rc::Rc;
 
 use nix::errno::Errno;
 use ratatui::Terminal;
+use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
+use ratatui::buffer::Cell;
+use ratatui::layout::{Position, Size};
 use sandbx_pty_fixture::{Pty, WINDOW, Window, pty};
 use sandbx_tui_transcript::{Reasoning, Transcript, draw};
 
-use super::Measured;
+use super::{Measured, View};
 
 /// A pty slave, counting the writes that reach it: a draw that was attempted wrote.
 struct Counted {
@@ -149,4 +152,155 @@ fn a_hung_up_terminal_cannot_show_its_cursor() {
 
     // Quieted before the drop, or this test's own `Terminal::drop` prints the failure.
     terminal.backend_mut().quiet = true;
+}
+
+/// `TestBackend`, failing every write while `fail` is set, and counting the writes tried.
+struct Failing {
+    backend: TestBackend,
+    fail: Rc<Shared<bool>>,
+    draws: Rc<Shared<usize>>,
+}
+
+impl Failing {
+    fn wrote(&self) -> io::Result<()> {
+        if self.fail.get() {
+            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+        }
+        Ok(())
+    }
+}
+
+/// `TestBackend` cannot fail, so its `Infallible` never reaches the `match`.
+impl Backend for Failing {
+    type Error = io::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a Cell)>,
+    {
+        self.draws.set(self.draws.get() + 1);
+        self.wrote()?;
+        self.backend.draw(content).map_err(|never| match never {})
+    }
+
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        self.backend.hide_cursor().map_err(|never| match never {})
+    }
+
+    fn show_cursor(&mut self) -> io::Result<()> {
+        self.backend.show_cursor().map_err(|never| match never {})
+    }
+
+    fn get_cursor_position(&mut self) -> io::Result<Position> {
+        self.backend
+            .get_cursor_position()
+            .map_err(|never| match never {})
+    }
+
+    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+        self.backend
+            .set_cursor_position(position)
+            .map_err(|never| match never {})
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.backend.clear().map_err(|never| match never {})
+    }
+
+    fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
+        self.backend
+            .clear_region(clear_type)
+            .map_err(|never| match never {})
+    }
+
+    fn size(&self) -> io::Result<Size> {
+        self.backend.size().map_err(|never| match never {})
+    }
+
+    fn window_size(&mut self) -> io::Result<WindowSize> {
+        self.backend.window_size().map_err(|never| match never {})
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.wrote()?;
+        Backend::flush(&mut self.backend).map_err(|never| match never {})
+    }
+}
+
+/// A view `rows` high over a [`Failing`] backend, and its two handles.
+fn view(rows: u16) -> (View<Failing>, Rc<Shared<bool>>, Rc<Shared<usize>>) {
+    let fail = Rc::default();
+    let draws = Rc::default();
+    let backend = Failing {
+        backend: TestBackend::new(40, rows),
+        fail: Rc::clone(&fail),
+        draws: Rc::clone(&draws),
+    };
+    let terminal = Terminal::new(backend).expect("a test backend");
+    let view = View::new(terminal, Transcript::new("a prompt", Reasoning::Hidden));
+    (view, fail, draws)
+}
+
+/// Three rows: whole at 40 by 5, cut to head, mark and choices at 40 by 4, and not at 3.
+const QUESTION: &[&str] = &[
+    "sandbx: write /work/a.rs",
+    "second row",
+    "allow it? [y]es / [n]o",
+];
+
+/// Drawn but too small: the operator would answer a question they cannot read.
+#[test]
+fn a_question_too_big_for_the_window_is_not_shown() {
+    let (mut view, _fail, draws) = view(3);
+
+    assert!(!view.ask(QUESTION));
+    assert_eq!(draws.get(), 1, "the question was not drawn at all");
+}
+
+/// The pair: the same question, one row taller, so the one above is the window.
+#[test]
+fn a_question_that_fits_is_shown() {
+    let (mut view, _fail, _draws) = view(4);
+
+    assert!(view.ask(QUESTION));
+}
+
+/// The first failure stops every later draw, even once the terminal would take one, and is
+/// the one given back.
+#[test]
+fn a_failed_draw_latches() {
+    let (mut view, fail, draws) = view(10);
+    fail.set(true);
+    view.paint(|transcript| transcript.note("lost"));
+    fail.set(false);
+    let tried = draws.get();
+
+    view.paint(|transcript| transcript.note("after"));
+    let shown = view.ask(QUESTION);
+
+    assert!(!shown, "a question was shown on a screen that failed");
+    assert_eq!(draws.get(), tried, "a draw was tried after the failure");
+    let (printed, failed) = view.given();
+    assert!(printed.contains("after"), "{printed}");
+    let failed = failed.expect("the failure was given back");
+    assert_eq!(failed.kind(), io::ErrorKind::BrokenPipe);
+}
+
+/// Once closed a change is kept for the reprint and never drawn, and nothing is asked.
+#[test]
+fn nothing_is_drawn_after_close() {
+    let (mut view, _fail, draws) = view(10);
+    view.paint(|transcript| transcript.note("before"));
+    let drawn = draws.get();
+    assert!(drawn > 0, "nothing was drawn before the close");
+
+    view.close();
+    view.paint(|transcript| transcript.note("after"));
+    let shown = view.ask(QUESTION);
+
+    assert!(!shown, "a question was shown on a closed screen");
+    assert_eq!(draws.get(), drawn, "a draw was tried after the close");
+    let (printed, failed) = view.given();
+    assert!(printed.contains("after"), "{printed}");
+    assert!(failed.is_none());
 }

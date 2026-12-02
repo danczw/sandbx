@@ -23,13 +23,7 @@ pub use sandbx_tui_transcript::{Reasoning, Transcript};
 
 /// The alternate screen one turn is drawn on, and its transcript; restored when this drops.
 pub struct Screen {
-    terminal: Terminal<Measured<Stdout>>,
-
-    /// The first draw failure, `observe` having nowhere to return one. The first and not the
-    /// last: a closed stdout fails once per event, and the last says only that it was gone.
-    failed: Option<io::Error>,
-
-    transcript: Transcript,
+    view: View<Measured<Stdout>>,
 }
 
 impl Screen {
@@ -52,32 +46,71 @@ impl Screen {
         })?;
 
         Ok(Self {
-            terminal,
-            failed: None,
-            transcript,
+            view: View::new(terminal, transcript),
         })
     }
 
-    /// Apply `change` to the transcript, then repaint while the turn still runs. The change
-    /// is applied even once a draw has failed, so the transcript stays whole.
+    /// Apply `change` to the transcript, then repaint until [`Screen::close`] or the first
+    /// failed draw. The change is applied either way, so the transcript stays whole.
     pub fn paint(&mut self, change: impl FnOnce(&mut Transcript)) {
+        self.view.paint(change);
+    }
+
+    /// Put `lines` up as the question, and say whether the operator can answer it: true only
+    /// where it was drawn and the window fits it, and never once the screen is closed.
+    ///
+    /// For a caller about to wait on keys: a key pressed over a question nobody saw would
+    /// answer it blind.
+    #[must_use]
+    pub fn ask(&mut self, lines: &[&str]) -> bool {
+        self.view.ask(lines)
+    }
+
+    /// End the drawing: every later [`Screen::paint`] is kept for the reprint and not drawn,
+    /// so no write can stall on a paused terminal once the turn is over.
+    pub fn close(&mut self) {
+        self.view.close();
+    }
+
+    /// Restore the terminal, and give back the transcript, unstyled, to print, and the draw
+    /// failure that stopped the screen updating, if one did. The caller must report it:
+    /// everything after it happened off-screen, and a turn whose tool calls nobody saw was
+    /// not watched.
+    pub fn give_back(mut self) -> (String, Option<io::Error>) {
+        // Read before `self` drops at the end, which is the restore; `Drop` forbids moving
+        // the view out.
+        self.view.given()
+    }
+}
+
+/// What a [`Screen`] decides, over any backend, so a test can make the draw fail.
+struct View<B: Backend<Error = io::Error>> {
+    terminal: Terminal<B>,
+
+    /// The first draw failure, `observe` having nowhere to return one. The first and not the
+    /// last: a closed stdout fails once per event, and the last says only that it was gone.
+    failed: Option<io::Error>,
+
+    /// Set once the turn is over: a change is kept for the reprint and never drawn, so no
+    /// write can stall on a paused terminal while the trail is held (#224).
+    closed: bool,
+
+    transcript: Transcript,
+}
+
+impl<B: Backend<Error = io::Error>> View<B> {
+    fn new(terminal: Terminal<B>, transcript: Transcript) -> Self {
+        Self {
+            terminal,
+            failed: None,
+            closed: false,
+            transcript,
+        }
+    }
+
+    fn paint(&mut self, change: impl FnOnce(&mut Transcript)) {
         change(&mut self.transcript);
-        self.draw();
-    }
-
-    /// Apply `change` to the transcript without drawing it, for a screen about to go: the
-    /// change reaches [`Screen::plain`], and no write can stall on the way.
-    pub fn amend(&mut self, change: impl FnOnce(&mut Transcript)) {
-        change(&mut self.transcript);
-    }
-
-    /// The transcript as drawn so far, unstyled, to print once the screen is given back.
-    pub fn plain(&self) -> String {
-        plain(&self.transcript)
-    }
-
-    fn draw(&mut self) {
-        if self.failed.is_some() {
+        if self.closed || self.failed.is_some() {
             return;
         }
 
@@ -87,30 +120,27 @@ impl Screen {
         }
     }
 
-    /// Whether what was last painted reached the terminal: false from the first failed draw
-    /// on, after which nothing is drawn again.
-    ///
-    /// For a caller whose next step is only sound if the operator saw what was painted.
-    pub fn drawing(&self) -> bool {
-        self.failed.is_none()
+    /// Put `lines` up as the question, and say whether the operator can read it: drawn, on a
+    /// screen still open, in a window that fits it.
+    fn ask(&mut self, lines: &[&str]) -> bool {
+        self.paint(|transcript| transcript.ask(lines));
+        !self.closed && self.failed.is_none() && self.fits()
     }
 
-    /// Whether this screen can show the question the transcript holds well enough to answer
-    /// it: false where the window is too small, or cannot be read.
-    ///
-    /// For a caller about to wait on keys, with `drawing`: an operator who cannot see the
-    /// call would be answering blind.
-    pub fn shows_question(&self) -> bool {
+    /// False where the window is too small for the question, or cannot be read.
+    fn fits(&self) -> bool {
         self.terminal
             .size()
             .is_ok_and(|size| question_fits(&self.transcript, size.width, size.height))
     }
 
-    /// The draw failure that stopped the screen updating, if one did. Taken, so a caller
-    /// reports it once — and it must: everything after it happened off-screen, and a turn
-    /// whose tool calls nobody saw was not watched.
-    pub fn failure(&mut self) -> Option<io::Error> {
-        self.failed.take()
+    fn close(&mut self) {
+        self.closed = true;
+    }
+
+    /// The transcript unstyled, and the failure taken so it is reported once.
+    fn given(&mut self) -> (String, Option<io::Error>) {
+        (plain(&self.transcript), self.failed.take())
     }
 }
 
@@ -254,7 +284,7 @@ impl Drop for Screen {
     fn drop(&mut self) {
         // Ignored: there is nothing left to report a terminal that stopped answering to.
         let _ = ratatui::try_restore();
-        self.terminal.backend_mut().quiet = true;
+        self.view.terminal.backend_mut().quiet = true;
     }
 }
 
