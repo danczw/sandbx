@@ -296,12 +296,12 @@ architecture the filter gates on.
     erase or rewrite the lines around it; a piped stdout gets it raw, and a pipe
     into a program that draws it on the same terminal, such as `| cat`, can
     erase earlier lines. Each question and verdict is written after a reset of
-    autowrap, scroll region, origin mode and rendition, so neither a terminal
-    nor a piped answer leaves a command's tail undrawn
-    ([#538](https://github.com/danczw/sandbx/issues/538)). Newlines pass, so the
-    answer can still print a line that reads as sandbx's own. Under `tui` it asks
-    on the screen, in rows under the transcript, and one keypress answers. Keys
-    typed before the question was drawn are discarded, so one pressed at the
+    autowrap, scroll region and rendition, so neither a terminal nor a piped
+    answer leaves a command's tail undrawn
+    ([#538](https://github.com/danczw/sandbx/issues/538)). Newlines pass, so
+    the answer can still print a line that reads as sandbx's own. Under `tui` it
+    asks on the screen, in rows under the transcript, and one keypress answers.
+    Keys typed before the question was drawn are discarded, so one pressed at the
     model's own prose is never its answer; escape or ctrl-c refuses the call and
     ends the turn, and a screen whose keys cannot be read, or that cannot show
     the question, ends it at the first question rather than answering it
