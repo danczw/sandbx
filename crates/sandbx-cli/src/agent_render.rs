@@ -45,7 +45,7 @@ pub(super) struct Render<W, E> {
     /// lines do not continue one.
     thinking_mid_line: bool,
 
-    /// Whether stdout renders an escape, and so shares a device with the question.
+    /// Whether stdout is a terminal, and so gets the answer stripped.
     out_device: Device,
 
     /// Whether stderr renders an SGR escape.
@@ -132,8 +132,7 @@ impl<W: Write, E: Write> Render<W, E> {
                     // Two newlines from mid-line, one from a line already terminated.
                     self.write(if self.mid_line { b"\n\n" } else { b"\n" });
                 }
-                // Stripped where it renders, by `inert`'s reasoning: on a terminal the
-                // answer shares the device the question is asked on (#538).
+                // On a terminal it shares the device the question is asked on (#538).
                 let shown = match self.out_device {
                     Device::Terminal => Cow::Owned(inert(delta)),
                     Device::Redirected => Cow::Borrowed(delta.as_str()),

@@ -24,8 +24,7 @@ const TTY: &str = "/dev/tty";
 ///
 /// A terminal stdout is stripped, but a piped one is not, and `| cat` draws it on this
 /// same terminal: autowrap off would leave a padded command's tail undrawn, a scroll
-/// region or origin mode would pen the question in, an SGR state conceal it (#538).
-/// So a question and an account of a call both start from known modes. The scroll region
+/// region pen the question in, an SGR state conceal it (#538). The scroll region
 /// is reset inside a cursor save and restore, `\x1b[r` homing the cursor. Origin mode is
 /// left alone: setting or clearing it homes the cursor too, past the restore, and under
 /// full-screen margins it changes nothing. Not undone: lines the answer already erased.
