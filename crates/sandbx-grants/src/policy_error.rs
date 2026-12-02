@@ -73,6 +73,19 @@ pub enum PolicyError {
         name: &'static str,
     },
 
+    /// A path every run is granted covered somewhere sandbx keeps state of its own.
+    ///
+    /// Separate from [`GrantReachesOwned`](Self::GrantReachesOwned): no flag granted it, so
+    /// the fix is moving the state, not the grant.
+    FloorReachesOwned {
+        /// The system path, as granted.
+        floor: PathBuf,
+        /// The sandbx-owned path it reaches.
+        owned: PathBuf,
+        /// What sandbx keeps there, for the message to name.
+        holds: &'static str,
+    },
+
     /// A path flag covered somewhere sandbx keeps state of its own.
     ///
     /// `&'static str` for `holds`, so no shape of this variant can carry a key.
@@ -222,6 +235,19 @@ impl fmt::Display for PolicyError {
                  a process the model chose the arguments for — drop the flag, or use \
                  sandbox-run, where the program and its arguments are yours"
             ),
+            // No `ADVICE`: no flag granted the floor, so none can be changed to escape it.
+            Self::FloorReachesOwned {
+                floor,
+                owned,
+                holds,
+            } => write!(
+                f,
+                "refusing to run: {} is granted to every command, and it reaches {}, where \
+                 sandbx keeps {holds}; run with HOME, XDG_STATE_HOME and XDG_CONFIG_HOME \
+                 outside it",
+                floor.display(),
+                owned.display()
+            ),
             // No `ADVICE` through here: the flags it names are the ones just refused, so these
             // arms say what to change about them instead.
             Self::GrantReachesOwned {
@@ -336,6 +362,7 @@ impl std::error::Error for PolicyError {
             | Self::FilesystemRoot
             | Self::ImposedVariable { .. }
             | Self::HarnessCredential { .. }
+            | Self::FloorReachesOwned { .. }
             | Self::GrantReachesOwned { .. }
             | Self::CwdReachesOwned { .. }
             | Self::DnsWithResolverHint

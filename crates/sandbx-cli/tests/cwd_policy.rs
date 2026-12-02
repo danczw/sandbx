@@ -282,3 +282,18 @@ fn the_credential_refusal_outranks_the_home_directory_refusal() {
         "{stderr} reports the directory, which the operator can fix without the key being safe"
     );
 }
+
+/// Every run grants read on `/usr`, so a `$HOME` under it hands over both roots with no flag
+/// naming either; a path flag does not suppress that grant, so it does not escape it.
+#[test]
+fn a_home_under_the_system_floor_refuses_every_run() {
+    for flags in [&[][..], &["--allow-read", PACKAGE][..]] {
+        let Ran { ok, stderr } = spawn(SANDBOX_RUN, PACKAGE, flags, under("/usr/games"));
+
+        assert!(!ok, "a run with HOME under /usr was allowed: {stderr}");
+        assert!(
+            stderr.contains("/usr/games/.local/state/sandbx/sessions") && stderr.contains("HOME"),
+            "{stderr} does not name what the floor reaches, or what to move"
+        );
+    }
+}
