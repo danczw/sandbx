@@ -71,10 +71,10 @@ impl Screen {
         self.view.close();
     }
 
-    /// Restore the terminal, and give back the transcript, unstyled, to print, and the draw
-    /// failure that stopped the screen updating, if one did. The caller must report it:
-    /// everything after it happened off-screen, and a turn whose tool calls nobody saw was
-    /// not watched.
+    /// Give back the transcript, unstyled, to print, and the draw failure that stopped the
+    /// screen updating, if one did; then restore the terminal. The caller must report the
+    /// failure: everything after it happened off-screen, and a turn whose tool calls nobody
+    /// saw was not watched.
     pub fn give_back(mut self) -> (String, Option<io::Error>) {
         // Read before `self` drops at the end, which is the restore; `Drop` forbids moving
         // the view out.
@@ -90,7 +90,6 @@ struct View<B: Backend<Error = io::Error>> {
     /// last: a closed stdout fails once per event, and the last says only that it was gone.
     failed: Option<io::Error>,
 
-    /// Set by [`Screen::close`].
     closed: bool,
 
     transcript: Transcript,
@@ -118,9 +117,7 @@ impl<B: Backend<Error = io::Error>> View<B> {
         }
     }
 
-    /// Put `lines` up as the question, and say whether the operator can read it: drawn, on a
-    /// screen still open, in a window that fits it. No lines is no question, so never true:
-    /// `question_fits` says an absent question fits.
+    /// [`Screen::ask`]. No lines is never true: `question_fits` says an absent question fits.
     #[must_use]
     fn ask(&mut self, lines: &[&str]) -> bool {
         self.paint(|transcript| transcript.ask(lines));
