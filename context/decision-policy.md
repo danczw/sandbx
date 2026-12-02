@@ -1130,6 +1130,14 @@ the vet: a second spelling is a mount or a hard link, and the sandboxed command
 can make neither, `mount` being in the seccomp blocklist and a link out of a
 directory no rule reaches refused by Landlock.
 
+Every flag is vetted before the table is read, since resolving a grant can
+trigger an automount that must then be in it. An automount nothing has
+triggered yet is in the table only as an `autofs` entry of its own device, and
+the command's own lookup can mount it after the policy is set: a non-claim until
+#561 decides between refusing grants above `autofs` points, which costs
+`--allow-read /proc` on systemd hosts, and triggering them first, which can
+mount NFS or hang.
+
 A working directory that cannot be read refuses the relative grant rather than
 standing in as nothing, which would leave it matching no owned path (#203). An
 absolute grant needs no working directory and is not refused for one. So an
