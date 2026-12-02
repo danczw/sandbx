@@ -1106,10 +1106,18 @@ under one, which is what relates `/mnt/top/@home` to `/home`. The table is read
 as bytes, since the kernel escapes four bytes and passes the rest raw, and one
 mount point that is not UTF-8 must not cost the whole table.
 
-A hard link is a spelling of a file that no table lists, so the object decides
-it: a grant whose `(dev, ino)` is the owned path's is refused. Only where the
-grant names it: a hard link inside a granted tree stays a non-claim, since
-finding one means walking every file under the grant.
+The table only spells the owned path inside its own filesystem. Its ancestors in
+a *parent* filesystem have names no row gives: with `/home` on a partition of
+its own, `mount --bind / /mnt/root` puts `/`'s inode at `/mnt/root`, and
+Landlock's walk up from `~/.config` crosses `/home`'s mount root into `/` and
+meets the rule there. So the grant's `(dev, ino)` is also compared with that of
+every ancestor of every spelling, the inodes that walk crosses. Object against
+lineage, never lineage against lineage: both hold `/`, and every grant would
+reach.
+
+The same comparison decides a hard link, a spelling of a file that no table
+lists, where the grant names it. A hard link inside a granted tree stays a
+non-claim, since finding one means walking every file under the grant.
 
 The table and the objects are read at the comparison rather than pinned to the
 vet. A second spelling is a mount or a hard link, and the sandboxed command can
@@ -1310,6 +1318,7 @@ spellings dropped from reaches_owned
 
 object arm deleted
    ──► a_hard_link_to_the_credential_file_is_refused      fails
+       a_bound_parent_of_a_mounted_home_is_refused        fails
 ```
 
 The bind case needs a bind mount in a user namespace, which CI's runners
