@@ -66,20 +66,25 @@ pub(super) fn prepare_supervisor(
     Ok(degraded)
 }
 
-/// Die when the supervisor dies.
+/// Die when the process that started this stage dies.
 ///
-/// This process is PID 1 of a fresh PID namespace, and the kernel SIGKILLs every remaining
-/// process in a namespace whose init exits — so dying with the supervisor is what turns the
-/// timeout's kill from advisory into unconditional, whatever the command spawned and however
-/// it detached itself.
+/// Both stages arm it. Stage 2 is PID 1 of a fresh PID namespace, and the kernel SIGKILLs
+/// every remaining process in a namespace whose init exits, so dying with stage 1 is what
+/// turns the timeout's kill from advisory into unconditional, whatever the command spawned
+/// and however it detached itself. Stage 1 dies with the harness: it is its own process
+/// group, which a signal to the harness's group does not reach, and once the harness is gone
+/// no `kill_group` runs and no deadline is left (#540).
 ///
-/// Two independent paths reach us: the process group sandbx kills, which we never leave, and
-/// this signal, which fires regardless of group. Both hold only while this process never
-/// `exec`s and stays single-threaded — see [`exec_inner`](super::exec_inner).
+/// The signal fires when the parent *thread* exits, not the process: the harness thread that
+/// spawned stage 1 blocks in `output` until it is reaped, so that thread outlives the call.
 ///
-/// Set before anything else in this stage, so the window in which the supervisor could die
-/// unnoticed is as short as the kernel allows. [`confirm_supervisor`] is what closes it.
-pub(super) fn bind_lifetime_to_supervisor() -> Result<(), SandboxError> {
+/// Stage 2 has a second path, the process group sandbx kills, which it never leaves. Both
+/// hold only while it never `exec`s and stays single-threaded — see
+/// [`exec_inner`](super::exec_inner).
+///
+/// Set before anything else in a stage, so the window in which the parent could die
+/// unnoticed is as short as the kernel allows. [`confirm_parent`] is what closes it.
+pub(super) fn bind_lifetime_to_parent() -> Result<(), SandboxError> {
     nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL).map_err(|errno| {
         SandboxError::NamespaceSetupFailed {
             detail: match errno {
@@ -87,38 +92,38 @@ pub(super) fn bind_lifetime_to_supervisor() -> Result<(), SandboxError> {
                     "kernel refused a parent death signal; the sandboxed command \
                      could outlive the call that started it"
                 }
-                _ => "could not bind the command's lifetime to its supervisor",
+                _ => "could not bind the command's lifetime to the call that started it",
             },
         }
     })
 }
 
-/// Refuse to run unless the supervisor is still our parent.
+/// Refuse to run unless `expected` is still our parent.
 ///
-/// Closes the window [`bind_lifetime_to_supervisor`] cannot: if the supervisor died before
-/// the parent death signal was armed, nothing will ever kill this process and the command
-/// would run in a namespace no one is watching. Arm first, then check — a death
-/// before the check is caught by the check, a death after it by the armed signal.
+/// Closes the window [`bind_lifetime_to_parent`] cannot: if the parent died before the
+/// parent death signal was armed, nothing will ever kill this process and the command would
+/// run with no one watching it. Arm first, then check — a death before the check is caught
+/// by the check, a death after it by the armed signal.
 ///
-/// `getppid` is no use: this process is PID 1 of a namespace whose parent lives outside it,
+/// `getppid` is no use in stage 2: it is PID 1 of a namespace whose parent lives outside it,
 /// so the kernel has no number to report and returns 0. `/proc` is still the host's procfs —
 /// remounting would need `mount(2)`, which the filter denies — so its `ppid` field names the
-/// supervisor in host numbering, which is what was passed in.
+/// parent in host numbering, which is what was passed in. Stage 1 reads it the same way.
 ///
 /// Pid reuse cannot produce a false pass: the comparison is against the kernel's live parent
 /// link, and an orphan is reparented to init or a subreaper, neither of which can be the pid
-/// of a supervisor that just spawned us.
+/// of a parent that just spawned us.
 ///
 /// Runs before Landlock and seccomp, so it needs no grant for `/proc` and no privilege.
-pub(super) fn confirm_supervisor(expected: &OsStr) -> Result<(), SandboxError> {
+pub(super) fn confirm_parent(expected: &OsStr) -> Result<(), SandboxError> {
     let gone = SandboxError::NamespaceSetupFailed {
-        detail: "the supervisor process is gone; refusing to run the command \
-                 where nothing can reap it",
+        detail: "the process that started this sandbox stage is gone; refusing \
+                 to run the command where nothing can reap it",
     };
 
     let unreadable = SandboxError::NamespaceSetupFailed {
-        detail: "could not read this process's parent to confirm the supervisor \
-                 is still watching it",
+        detail: "could not read this process's parent to confirm the process \
+                 that started it is still watching",
     };
 
     let stat = fs::read_to_string("/proc/self/stat").map_err(|_| unreadable)?;
@@ -137,10 +142,10 @@ pub(super) fn confirm_supervisor(expected: &OsStr) -> Result<(), SandboxError> {
 /// right is exact rather than merely safer, because every field after the name is numeric and
 /// so holds no `)`.
 ///
-/// A `&str` and not a parsed integer: [`confirm_supervisor`] compares against the token its
+/// A `&str` and not a parsed integer: [`confirm_parent`] compares against the token its
 /// caller passed on the command line, and parsing both sides would have `0123` match `123`.
 ///
-/// `None` rather than a guess for an unrecognised line, which [`confirm_supervisor`] turns
+/// `None` rather than a guess for an unrecognised line, which [`confirm_parent`] turns
 /// into a refusal to run.
 fn ppid_from_stat(stat: &str) -> Option<&str> {
     stat.rsplit_once(')')

@@ -204,7 +204,7 @@ label its own writer emits and the record would be dropped on arrival.
 
 Not a boundary in the sense Landlock is. Stage 1 holds the write end on its own
 fd 0 for its whole lifetime, and `/proc` is the host's procfs un-remounted —
-`confirm_supervisor` depends on reading it. So a policy granting write access over
+`confirm_parent` depends on reading it. So a policy granting write access over
 `/proc` would expose the channel as `/proc/<stage1-pid>/fd/0`, same uid, no ptrace
 barrier. The closed label set still bounds the *mechanism*, but `detail` is free
 text, so such a policy buys a forged detail on a real mechanism name.

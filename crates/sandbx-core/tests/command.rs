@@ -55,9 +55,25 @@ fn asks_the_helper_to_report_on_the_channel() {
         .unwrap();
 
     assert_eq!(
-        argv.get(1).and_then(|arg| arg.to_str()),
+        argv.get(2).and_then(|arg| arg.to_str()),
         Some("--sandbx-audit-stdin"),
-        "the audit flag must directly follow the dispatch flag: {argv:?}"
+        "the audit flag must directly follow the parent pid: {argv:?}"
+    );
+}
+
+/// What stage 1 checks its parent against once its parent death signal is armed, so the
+/// spawn has to come from this process.
+#[test]
+fn names_this_process_as_the_helpers_parent() {
+    let CommandLine { argv, .. } = SandboxedCommand::new("/bin/true", SandboxPolicy::default())
+        .helper("/nonexistent/helper")
+        .command_line()
+        .unwrap();
+
+    assert_eq!(
+        argv.get(1).and_then(|arg| arg.to_str()),
+        Some(std::process::id().to_string().as_str()),
+        "the parent pid must directly follow the dispatch flag: {argv:?}"
     );
 }
 

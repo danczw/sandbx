@@ -604,3 +604,37 @@ fn a_killed_supervisor_takes_an_untimed_command_with_it() {
         "a command that shed its own lifetime outlived a killed supervisor"
     );
 }
+
+/// The harness itself killed mid-call, as ctrl-c under `agent-run` or a closed terminal under
+/// `tui` does: no `kill_group` runs and no deadline is left, so stage 1's own parent death
+/// signal is the only path (#540).
+#[test]
+fn a_killed_harness_takes_the_command_with_it() {
+    let dir = scratch();
+    let (report, canary) = (dir.path().join("report"), dir.path().join("canary"));
+
+    // Not `SandboxedCommand`: this process stands for the test, the probe for the harness.
+    #[allow(clippy::disallowed_methods)]
+    let mut harness = std::process::Command::new(env!("CARGO_BIN_EXE_sandbx-harness-probe"))
+        .arg(env!("CARGO_BIN_EXE_sandbx-helper"))
+        .arg(dir.path())
+        .arg(&report)
+        .arg(&canary)
+        .spawn()
+        .expect("the harness probe starts");
+
+    let started = Instant::now();
+    while !report.exists() && started.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(report.exists(), "the command never reported");
+
+    harness.kill().expect("the harness can be killed");
+    harness.wait().expect("the harness is reaped");
+
+    thread::sleep(Duration::from_secs(6));
+    assert!(
+        !canary.exists(),
+        "a command outlived the harness that started it"
+    );
+}

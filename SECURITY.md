@@ -39,7 +39,7 @@ through `SandboxedCommand`:
 | environment | `env_clear` plus a name allowlist on the policy (`SandboxPolicy::allow_env`), then the constants `SandboxPolicy::imposed_env` sets | which variables the command *inherits*; everything unnamed is dropped, at every spawn stage, so a secret in the harness's own environment does not cross. Not the whole of what it holds: `--dns-over-tcp` imposes `RES_OPTIONS=use-vc` with no `--allow-env` naming it, so the child's environment is the allowlist plus a set of compile-time constants. `permits_env` — allowlisted or imposed — is the set `spawn::command` builds, and the predicate the helper's inherited-environment check asks |
 | syscalls | seccomp-bpf | a denylist — process inspection, namespace manipulation, mounting, loading code into the kernel, the keyring, `io_uring`, `userfaultfd`, `memfd_create`, whole-host state — plus a foreign architecture killed outright. See *[The syscall denylist](#the-syscall-denylist)* |
 | process state | prctl, rlimit, capset | `no_new_privs`, `RLIMIT_CORE=0`, empty effective/permitted/inheritable/ambient capability sets (bounding set best-effort — see below) |
-| process lifetime | PID namespace whose init is sandbx's own process, never the command, bound to the call by the process group and `PR_SET_PDEATHSIG` | every process the command spawned is killed when the call ends, including one that called `setsid` |
+| process lifetime | PID namespace whose init is sandbx's own process, never the command, bound to the call by the process group and `PR_SET_PDEATHSIG`, the signal armed in both helper stages so the outer one dies with the harness | every process the command spawned is killed when the call ends, or when the harness running it dies, including one that called `setsid` |
 | process signalling | PID namespace | a command cannot signal, or even name, a process outside its own namespace |
 
 ### What `--allow-dns` bounds
@@ -636,7 +636,9 @@ Documented behaviour; reports of these will be closed as such:
   failure to *build* for a non-Linux target. All fail-closed, as intended.
 - A command surviving its *supervisor* being killed mid-run on an untimed call,
   where no group kill fires and the init's parent death signal is the only path,
-  on a kernel that does not deliver it.
+  on a kernel that does not deliver it. The same holds for the harness being
+  killed, which leaves the outer stage's signal as the only path on any call
+  ([#540](https://github.com/danczw/sandbx/issues/540)).
   [#272](https://github.com/danczw/sandbx/issues/272) measured the signal armed
   and undelivered on WSL2; on mainline Linux the survivor it found was the
   command shedding its own signal, which the init closes, and an armed signal is
