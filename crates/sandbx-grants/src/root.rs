@@ -389,7 +389,8 @@ pub(crate) fn bound_by_resolver(typed: &Path, granted: &Path) -> bool {
 ///
 /// Both are read when the run starts rather than pinned to the vet: a sandboxed command can
 /// make neither, `mount` being refused by seccomp and a link out of a directory no rule
-/// reaches by Landlock.
+/// reaches by Landlock. The exception is an automount it triggers by lookup, a non-claim
+/// until #561 closes.
 pub(crate) fn reaches_owned<'a>(
     granted: &ResolvedPath,
     owned: &'a [OwnedPath],
