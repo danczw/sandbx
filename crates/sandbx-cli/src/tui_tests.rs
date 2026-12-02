@@ -1,12 +1,9 @@
-use super::super::ending::{Ending, INCOMPLETE, NO_CONSENT};
+use super::super::ending::{INCOMPLETE, NO_CONSENT};
 use super::super::{Device, gate};
-use super::{Accounted, Driven, Tui, accounted, given_back, held, stop};
+use super::{Tui, given_back, held};
 use crate::{AgentError, Cli, Command};
 use clap::Parser;
-use sandbx_event::StopReason;
-use sandbx_session_message::TurnStop as StoredStop;
-use sandbx_tui_input::Stopped;
-use sandbx_turn::{TurnError, TurnOutcome, TurnStop};
+use sandbx_turn::TurnError;
 use std::io;
 
 /// The `tui` invocation `argv` describes, as clap parses it.
@@ -55,17 +52,6 @@ fn approve_call_needs_a_screen_and_nothing_else() {
         tui.drawable(Device::Redirected),
         Err(AgentError::NotATerminal)
     ));
-}
-
-/// A turn that stopped `stop`, whose last round stopped `round_stop`.
-fn outcome(stop: TurnStop, round_stop: Option<StopReason>) -> TurnOutcome {
-    TurnOutcome {
-        messages: Vec::new(),
-        usage: None,
-        withheld: 0,
-        stop,
-        round_stop,
-    }
 }
 
 /// What [`given_back`] wrote to stdout and to stderr, and the code it returned.
@@ -189,8 +175,8 @@ fn a_latched_screen_failure_does_not_replace_a_code_the_turn_earned() {
     }
 }
 
-/// Asserted here alone: `drive`, which takes the hold, needs a terminal to draw on, and
-/// no test reaches it (#485).
+/// Asserted here alone: `Drawn::enter`, which takes the hold, needs a terminal to draw on,
+/// and no test reaches it (#485).
 #[test]
 fn only_a_terminal_stderr_holds_the_audit_trail() {
     assert!(
@@ -201,111 +187,6 @@ fn only_a_terminal_stderr_holds_the_audit_trail() {
         held(Device::Terminal).is_some(),
         "a terminal stderr was not held, so its records would land under the screen"
     );
-}
-
-/// A terminal that went away is accounted for as itself, not as an interrupt the
-/// operator never made — and it exits 3, the code a lost gate already takes (#264).
-///
-/// The code as a literal, for the reason the test above it gives.
-#[test]
-fn a_terminal_that_went_away_is_not_reported_as_an_interrupt() {
-    for wrapping in [false, true] {
-        let Ending { code, said, .. } = stop(Stopped::Gone, wrapping);
-        assert_eq!(code, NO_CONSENT);
-        let given = given(Ok(code), None, &said, Device::Redirected);
-        assert!(matches!(given.code, Ok(3)));
-        assert!(given.err.contains("terminal went away"), "{}", given.err);
-
-        let [said] = &said[..] else {
-            panic!("one line: {said:?}")
-        };
-        assert!(said.starts_with("sandbx: "), "{said}");
-        assert!(!said.contains("interrupted"), "{said}");
-    }
-}
-
-/// Every stop keeps the rounds it finished: in the wrap-up round the turn the cap left
-/// (#232), anywhere else the rounds before the one it landed in (#271), stored under a stop
-/// naming who stopped it.
-#[test]
-fn every_stop_keeps_the_rounds_it_finished() {
-    let capped = TurnStop::RoundLimit { rounds: 4 };
-    let kept = |driven| accounted(driven).expect("not a failure");
-
-    for (stopped, code, stored) in [
-        (Stopped::Pressed, 2, StoredStop::Interrupted),
-        (Stopped::Gone, 3, StoredStop::HungUp),
-    ] {
-        let Accounted {
-            code: wrapping,
-            kept: turn,
-            said,
-        } = kept(Driven::StoppedWrapping(stopped, outcome(capped, None), 4));
-        let (turn, stop) = turn.expect("the capped turn is kept");
-        assert_eq!(turn.stop, capped);
-        assert_eq!(stop, StoredStop::RoundLimit);
-        // The stop's code, never lowered to the cap's: a hangup still exits 3.
-        assert_eq!(wrapping, code, "{stopped:?}");
-        // The stop's line, then the cap's own, as `--no-wrap-up` would have drawn it.
-        assert!(said[0].contains("wrap-up round"), "{said:?}");
-        assert!(
-            !said[0].contains("stored"),
-            "save has not run yet: {said:?}"
-        );
-        assert!(said[1].contains("out of rounds after 4 rounds"), "{said:?}");
-
-        let Accounted {
-            code: mid_turn,
-            kept: turn,
-            said,
-        } = kept(Driven::Stopped(
-            stopped,
-            outcome(TurnStop::Interrupted, None),
-        ));
-        let (_, stop) = turn.expect("the finished rounds are kept");
-        assert_eq!(stop, stored, "{stopped:?}");
-        assert_eq!(mid_turn, code, "{stopped:?}");
-        // Both stops are named: one in the stream loses its round, one in a tool call keeps it.
-        assert!(
-            said[0].contains("is lost if the model was still writing"),
-            "{said:?}"
-        );
-        assert!(
-            said[0].contains("is kept if it was running tools"),
-            "{said:?}"
-        );
-        // What the operator is told about a call under way: the mechanism's whole claim.
-        assert!(
-            said[0].contains("`bash` command already running is killed"),
-            "{said:?}"
-        );
-        assert!(
-            said[0].contains("a call that only reads is left running and not waited for"),
-            "{said:?}"
-        );
-        assert!(
-            said[0].contains("a `write` or `edit` already running finishes first"),
-            "{said:?}"
-        );
-    }
-}
-
-/// A round cut at `--max-tokens` and then capped says so even when the wrap-up is stopped,
-/// the turn kept being the same one `--no-wrap-up` would have kept.
-#[test]
-fn a_stopped_wrap_up_still_names_a_cut_round() {
-    let said = accounted(Driven::StoppedWrapping(
-        Stopped::Pressed,
-        outcome(
-            TurnStop::RoundLimit { rounds: 2 },
-            Some(StopReason::MaxTokens),
-        ),
-        2,
-    ))
-    .expect("not a failure")
-    .said;
-    assert_eq!(said.len(), 3, "{said:?}");
-    assert!(said[2].contains("--max-tokens"), "{said:?}");
 }
 
 /// The flattened flags are the same flags: one `--allow-tool` cannot approve two

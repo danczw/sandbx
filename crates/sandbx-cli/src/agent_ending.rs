@@ -1,7 +1,7 @@
 //! What a finished turn exits with, the lines that say why, and how it is stored.
 //!
 //! One function for both front ends, so `agent-run` and `tui` cannot give one turn two
-//! codes. A turn stopped by a key is `tui`'s alone, and layered on top there.
+//! codes. A turn stopped by a key is `drive`'s to account for, and layered on top there.
 
 use sandbx_event::StopReason;
 use sandbx_session_message::TurnStop as StoredStop;
@@ -74,8 +74,8 @@ pub(super) fn of(outcome: &TurnOutcome, unfinished: Option<Unfinished>) -> Endin
             ));
             NO_CONSENT
         }
-        // Neither front end finishes a turn on this stop: `run_turn` has none of its own,
-        // and `tui` accounts for its keys itself. Not 0 should that change.
+        // Never asked about: `drive` accounts for a stop itself, knowing who gave it. Not 0
+        // should that change.
         (TurnStop::Interrupted, _) => {
             said.push("sandbx: interrupted".to_string());
             INCOMPLETE
@@ -138,7 +138,7 @@ pub(super) fn of(outcome: &TurnOutcome, unfinished: Option<Unfinished>) -> Endin
 ///
 /// Exhaustive on both, so a new kind of answer after the cap has to be given a stop here
 /// rather than falling through to a whole turn. `Interrupted` cannot say who stopped the
-/// turn, so `tui`, which can, does not ask here.
+/// turn, so `drive`, which can, does not ask here.
 fn stored(stop: TurnStop, unfinished: Option<Unfinished>) -> StoredStop {
     match (stop, unfinished) {
         (TurnStop::Answered, Some(Unfinished::Summarised(_))) => StoredStop::Summarised,
