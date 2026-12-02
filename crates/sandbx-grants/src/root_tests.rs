@@ -100,8 +100,8 @@ use std::{env, fs, io};
 use sandbx_core::{SandboxPolicy, VettedPath};
 
 use super::{
-    Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, mount_points, named_homes,
-    owned_paths, reaches_owned, resolved, vetted_root,
+    Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, mounts, named_homes,
+    owned_paths, reaches_owned, resolved, spellings, vetted_root,
 };
 use crate::PolicyError;
 
@@ -820,22 +820,87 @@ fn an_unrelated_object_reaches_no_owned_path() {
     }
 }
 
-/// The kernel escapes a space, tab, newline and backslash in a mount point as `\ooo`, so a
-/// mount at `/mnt/my home` is listed as `/mnt/my\040home` and compares as no path at all
-/// unless decoded.
+/// Every spelling `mountinfo` gives `path`, sorted so a test reads as a set.
+fn spelled(path: &str, mountinfo: &[u8]) -> Vec<PathBuf> {
+    let mut spellings = spellings(Path::new(path), &mounts(mountinfo));
+    spellings.sort();
+    spellings
+}
+
+/// #546: `/home` bound from `/data/home`, the data-disk layout. `/data` is the bind's
+/// source, an ordinary directory, so no mount point or inode below a grant over it matches.
 #[test]
-fn a_mount_point_is_read_with_its_escapes_undone() {
-    let mountinfo = "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n\
-                     40 22 8:1 /home /mnt/my\\040home rw - ext4 /dev/sda1 rw\n\
-                     41 22 8:1 /x /mnt/back\\134slash rw - ext4 /dev/sda1 rw\n";
+fn a_bind_source_is_a_spelling_of_what_it_holds() {
+    let mountinfo = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                      40 22 8:1 /data/home /home rw - ext4 /dev/sda1 rw\n";
 
     assert_eq!(
-        mount_points(mountinfo),
+        spelled("/home/u/.config/sandbx", mountinfo),
         [
-            PathBuf::from("/"),
-            PathBuf::from("/mnt/my home"),
-            PathBuf::from("/mnt/back\\slash"),
+            PathBuf::from("/data/home/u/.config/sandbx"),
+            PathBuf::from("/home/u/.config/sandbx"),
         ],
-        "a mount point was misread"
+        "the bind's source is not a spelling of the path under it"
+    );
+}
+
+/// The btrfs top-level subvolume mounted for maintenance holds `@home` as a directory, with
+/// the same device in mountinfo whatever `stat` says of each subvolume.
+#[test]
+fn a_top_level_subvolume_is_a_spelling_of_every_subvolume() {
+    let mountinfo = b"30 1 0:31 /@ / rw - btrfs /dev/sda2 rw\n\
+                      31 30 0:31 /@home /home rw - btrfs /dev/sda2 rw\n\
+                      32 30 0:31 / /mnt/top rw - btrfs /dev/sda2 rw\n";
+
+    assert_eq!(
+        spelled("/home/u/.config/sandbx", mountinfo),
+        [
+            PathBuf::from("/home/u/.config/sandbx"),
+            PathBuf::from("/mnt/top/@home/u/.config/sandbx"),
+        ],
+        "the top-level mount is not a spelling of the subvolume under it"
+    );
+}
+
+/// A mount of something *inside* the owned path spells part of it, so a grant over its
+/// mount point reaches a transcript.
+#[test]
+fn a_mount_from_inside_a_path_spells_part_of_it() {
+    let mountinfo = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                      41 22 8:1 /home/u/.local/state/sandbx/sessions/01JA.jsonl /tmp/t rw - ext4 \
+                      /dev/sda1 rw\n";
+
+    assert!(
+        spelled("/home/u/.local/state/sandbx/sessions", mountinfo)
+            .contains(&PathBuf::from("/tmp/t")),
+        "a transcript bound out of the store is not a spelling of it"
+    );
+}
+
+/// Another device shares no objects, however its roots are named.
+#[test]
+fn another_device_is_no_spelling() {
+    let mountinfo = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                      50 22 8:2 / /mnt/usb rw - vfat /dev/sdb1 rw\n";
+
+    assert_eq!(
+        spelled("/home/u", mountinfo),
+        [PathBuf::from("/home/u")],
+        "a mount of another device was taken for a spelling"
+    );
+}
+
+/// The kernel escapes a space, tab, newline and backslash as `\ooo` and passes every other
+/// byte raw, so one mount point that is not UTF-8 must not cost the rest of the table.
+#[test]
+fn a_mount_table_is_read_with_its_escapes_undone() {
+    let mountinfo = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                      40 22 8:1 /home /mnt/my\\040home rw - ext4 /dev/sda1 rw\n\
+                      41 22 8:9 / /media/bad\xff rw - vfat /dev/sdb1 rw\n";
+
+    assert_eq!(
+        spelled("/home/u", mountinfo),
+        [PathBuf::from("/home/u"), PathBuf::from("/mnt/my home/u")],
+        "a mount table with an escape or a non-UTF-8 byte was misread"
     );
 }
