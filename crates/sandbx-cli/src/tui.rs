@@ -179,7 +179,6 @@ impl Tui {
                 Device::Terminal => approved.to_vec(),
                 Device::Redirected => Vec::new(),
             },
-            over: false,
         });
         let mut keys = Keys::listen();
         paint(&pane, |_| {});
@@ -258,7 +257,7 @@ impl Tui {
 
         // Noted from here on and never drawn: the screen is about to go, and a paint here is
         // a write that can stall on a paused terminal while the trail is still held.
-        pane.over = true;
+        pane.screen.close();
 
         let (code, outcome, closing) = match accounted(driven) {
             Ok(Accounted { code, kept, said }) => (Ok(code), kept, said),
@@ -267,7 +266,7 @@ impl Tui {
                 // once it is returned, which a terminal would otherwise read twice.
                 if shown == Device::Redirected {
                     let line = format!("sandbx: {}", crate::error_line(&error));
-                    pane.screen.amend(|transcript| transcript.note(&line));
+                    pane.screen.paint(|transcript| transcript.note(&line));
                 }
                 (Err(AgentError::from(error)), None, Vec::new())
             }
@@ -285,12 +284,8 @@ impl Tui {
         };
         let code = saved.and(code);
 
-        let Pane {
-            mut screen, said, ..
-        } = pane;
-        let failed = screen.failure();
-        let printed = screen.plain();
-        drop(screen);
+        let Pane { screen, said } = pane;
+        let (printed, failed) = screen.give_back();
 
         // A held trail is released the moment there is a stderr with no screen over it, and
         // ahead of the reprint: a stdout the terminal has paused would hold the trail behind
@@ -482,24 +477,13 @@ struct Pane {
     screen: Screen,
     /// Every line of the account, in order, for a stderr the reprint does not reach.
     said: Vec<String>,
-    /// Whether the turn is over, after which a line is noted and not drawn.
-    over: bool,
 }
 
 impl Pane {
-    /// Change the transcript: drawn while the turn runs, and only recorded once it is over.
-    fn apply(&mut self, change: impl FnOnce(&mut Transcript)) {
-        if self.over {
-            self.screen.amend(change);
-        } else {
-            self.screen.paint(change);
-        }
-    }
-
     /// A call ended: its line replaces the row naming it, in one frame, so no frame shows
     /// the call both running and settled. Kept as [`Notes::note`] keeps a line.
     fn settle(&mut self, id: &str, line: &str) {
-        self.apply(|transcript| transcript.settle(id, line));
+        self.screen.paint(|transcript| transcript.settle(id, line));
         self.said.push(line.to_string());
     }
 }
@@ -507,7 +491,7 @@ impl Pane {
 impl Notes for Pane {
     /// Into the transcript, and kept: the screen takes the line with it when it goes.
     fn note(&mut self, line: &str) {
-        self.apply(|transcript| transcript.note(line));
+        self.screen.paint(|transcript| transcript.note(line));
         self.said.push(line.to_string());
     }
 }
@@ -532,13 +516,11 @@ fn paint(pane: &Mutex<Pane>, change: impl FnOnce(&mut Transcript)) {
     }
 }
 
-/// The question goes on the screen: drawn as [`paint`] draws, and reported undrawn under a
-/// poisoned lock, once a draw has failed, or in a window too small to show it.
+/// The question goes on the screen, which alone says whether it was drawn; a poisoned lock
+/// reports it undrawn as well.
 impl Shows for &Mutex<Pane> {
     fn show(&mut self, lines: &[&str]) -> bool {
-        paint(self, |transcript| transcript.ask(lines));
-        self.lock()
-            .is_ok_and(|pane| pane.screen.drawing() && pane.screen.shows_question())
+        self.lock().is_ok_and(|mut pane| pane.screen.ask(lines))
     }
 
     fn clear(&mut self) {
