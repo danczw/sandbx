@@ -1052,10 +1052,15 @@ place argv becomes a `SandboxPolicy` — flattened into both run subcommands, so
 they cannot drift apart.
 
 The operator keeps an escape that is not a flag: `sandbox-run` under a different
-`$HOME`, or `XDG_STATE_HOME` pointed elsewhere, moves what sandbx owns and the
-refusal moves with it. That is the honest form of an override — it says where the
-state went, instead of leaving sandbx holding state inside a tree it just handed
-away.
+`$HOME` moves what sandbx owns and the refusal moves with it. That is the honest
+form of an override — it says where the state went, instead of leaving sandbx
+holding state inside a tree it just handed away.
+
+`XDG_STATE_HOME` and `XDG_CONFIG_HOME` are not that escape. `owned_paths`
+derives under the live environment and again with both masked, because the
+default under `$HOME` is the store the next run without the override resumes
+from, and the key it spends (#546). An override adds a root; only `$HOME` moves
+both.
 
 ### Either direction, and both spellings
 
@@ -1083,6 +1088,15 @@ whose *first* component does not exist yet — `--allow-write sandbx` from
 absolute owned path. That is the one spelling in which existence could still have
 decided the verdict, and it is the spelling `--session` creates during the very
 run the policy was derived for.
+
+A second mount is a spelling no resolving relates: a bind of `/home` at
+`/mnt/h`, or the same filesystem mounted twice, reaches the same inodes with no
+symlink between them (#546). So `reaches_owned` also compares objects, the
+grant's `(dev, ino)` against those of the owned path and each existing ancestor,
+and the owned path's against the grant's lineage. Object against lineage, never
+lineage against lineage: both contain `/`, and every grant would reach. The
+objects are measured at the comparison rather than pinned, since a second
+spelling of a directory is a mount and the run being judged cannot make one.
 
 A working directory that cannot be read refuses the relative grant rather than
 standing in as nothing, which would leave it matching no owned path (#203). An
@@ -1120,6 +1134,12 @@ no test can pin without building the state it is testing for. The third is that
 the same argv then gets the same answer on every host, so an operator reporting a
 refusal reports something anybody can reproduce.
 
+The object comparison reads the disk, but it only adds refusals: the spelling
+comparison runs first and decides alone wherever no second mount exists. What it
+reads is `$HOME` and its ancestors for a grant above, which exist on any host
+that runs sandbx; only the direction into the store needs a transcript to exist,
+and a grant naming one exists by then.
+
 ### There is no exact-path hatch
 
 `--allow-read ~/.config/sandbx/credentials.toml` is refused, not honoured as the
@@ -1144,6 +1164,16 @@ route refused nothing the operator typed, so it reads like its neighbours —
 path flags. The flag route cannot end there: advising `--allow-read PATH` to an
 operator whose `--allow-read` was just refused says nothing, so it says what to
 change about the path instead.
+
+### The system floor is a grant too
+
+`allow_system_executables` grants read and execute on `/usr`, `/bin`, `/lib`
+and `/lib64` to every run, flags or not. Debian's `games` user has
+`HOME=/usr/games`, so the floor reached both roots with no flag naming either
+(#546). `floor_reaches_owned` puts the floor through `reaches_owned` before
+either route, and refuses: the floor cannot be dropped, since without it nothing
+starts, and no flag the operator could change would escape it. The message says
+to move `HOME` instead.
 
 ### #192 is a different mechanism, not more of this
 
@@ -1201,7 +1231,9 @@ the answer is to grant the trees the command needs.
 
 Nothing else narrows. A grant over a project tree, a scratch directory, `/usr`,
 `/tmp` or `/etc` derives as it would without the check, and no subcommand gains a
-policy difference.
+policy difference. The exceptions are a `$HOME` under the system floor, which
+refuses every run, and a grant over the default roots under `$HOME` while an
+`XDG_*` override is set, which is refused like any other.
 
 ### What was rejected for an owned path
 
@@ -1221,8 +1253,8 @@ rule forbids it.
 
 **An `--allow-owned-paths` override.** A flag that unlocks the one grant the
 refusal exists for would be typed by exactly the operator the refusal is for, and
-read as a permission rather than a hazard. Moving `$HOME` or `XDG_STATE_HOME`
-already moves what sandbx owns, which is the same power stated honestly.
+read as a permission rather than a hazard. Moving `$HOME` already moves what
+sandbx owns, which is the same power stated honestly.
 
 ### The mutation check: an owned path granted
 
@@ -1246,3 +1278,23 @@ run with `--test cwd_policy` to be seen.
 
 Delete the arm in `vetted_root` instead and `a_root_inside_an_owned_path_is_refused`
 is the only failure: the two routes are covered separately on purpose.
+
+The three #546 checks each have their own:
+
+```
+floor_reaches_owned call deleted
+   ──► a_home_under_the_system_floor_refuses_every_run  fails
+       a_home_under_the_system_floor_is_refused         passes  ◄── tests the helper
+
+object arm deleted, grant against the owned lineage
+   ──► a_bind_mounted_home_is_refused_in_both_directions  fails  ◄── over the home
+       a_hard_link_to_the_credential_file_is_refused      passes ◄── the other arm sees it
+
+object arm deleted, owned against the grant lineage
+   ──► a_bind_mounted_home_is_refused_in_both_directions  fails  ◄── at a transcript
+       a_hard_link_to_the_credential_file_is_refused      passes
+```
+
+The bind case needs `CAP_SYS_ADMIN` in a user namespace, which CI's runners
+withhold, so it skips there and only a local run tells the two arms apart. The
+hard-link case runs everywhere and fails only with both arms gone.
