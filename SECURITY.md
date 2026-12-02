@@ -291,7 +291,12 @@ architecture the filter gates on.
     `agent-run` refuses to start where there is no terminal to ask on. It
     shows the arguments the model chose, cut at 512 characters: the tail of a
     longer command is not shown, and no answer to the prompt reveals it
-    ([#169](https://github.com/danczw/sandbx/issues/169)). Under `tui` it asks on
+    ([#169](https://github.com/danczw/sandbx/issues/169)). The model's answer
+    reaches a terminal stdout with its control characters replaced, so it cannot
+    turn autowrap off or erase a line to forge the question or a verdict
+    ([#538](https://github.com/danczw/sandbx/issues/538)); a piped stdout gets
+    it raw, and a pipe into a program that draws it on the same terminal, such
+    as `| cat`, gives that up. Under `tui` it asks on
     the screen, in rows under the transcript, and one keypress answers. Keys
     typed before the question was drawn are discarded, so one pressed at the
     model's own prose is never its answer; escape or ctrl-c refuses the call and
