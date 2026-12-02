@@ -324,57 +324,55 @@ fn an_xdg_override_still_refuses_the_default_store() {
     );
 }
 
-/// Whether this host denies the bind mount the next test makes, which then asserts nothing.
-/// Reads the sysctl rather than catching `EPERM`, which would skip on a regression too; the
-/// same gate as `sandbx-helper`'s `enforcement_resolver.rs`, root exempt from it.
-fn host_forbids_the_bind() -> bool {
-    use std::os::unix::fs::MetadataExt as _;
+/// Whether this host lets an unprivileged process bind-mount `source` at `target` in a
+/// namespace of its own, probed with `unshare` alone: sandbx is not in the probe, so a skip
+/// cannot hide a regression of it. Covers every way a host withholds the mount (AppArmor's
+/// userns restriction on CI runners, `unprivileged_userns_clone=0`, no `unshare` at all).
+fn host_allows_the_bind(source: &str, target: &str) -> bool {
+    let allowed = Command::new("unshare")
+        .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+        .arg(r#"mount --bind "$1" "$2""#)
+        .args(["sh", source, target])
+        .output()
+        .is_ok_and(|output| output.status.success());
 
-    const RESTRICTION: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-
-    let root = std::fs::metadata("/proc/self").is_ok_and(|proc_self| proc_self.uid() == 0);
-    let restricted = !root
-        && std::fs::read_to_string(RESTRICTION)
-            .is_ok_and(|value| value.trim().parse::<u32>().is_ok_and(|flag| flag != 0));
-
-    if restricted {
+    if !allowed {
         eprintln!(
-            "SKIPPED: {RESTRICTION} is set, so an unprivileged user namespace holds no \
-             CAP_SYS_ADMIN to bind-mount with, and the second-spelling refusal is untested here"
+            "SKIPPED: this host denies an unprivileged bind mount, so the second-spelling \
+             refusal is untested here"
         );
     }
 
-    restricted
+    allowed
 }
 
 /// #546: a bind mount of the home reaches the same objects under a spelling no lexical
-/// comparison relates, in both directions: over the home, and at one transcript inside it.
+/// comparison relates, in both directions (over the home, and at one transcript inside it),
+/// and from above the mount point, which Landlock lets a command walk through.
 #[test]
 fn a_bind_mounted_home_is_refused_in_both_directions() {
-    if host_forbids_the_bind() {
-        return;
-    }
-
     let base = tempfile::tempdir().expect("a temporary directory");
     let base = base.path();
     let home = base.join("home");
-    let alias = base.join("alias");
+    let outer = base.join("outer");
+    let alias = outer.join("alias");
     let sessions = home.join(".local/state/sandbx/sessions");
     std::fs::create_dir_all(&sessions).expect("a session directory");
-    std::fs::create_dir(&alias).expect("a mount point");
+    std::fs::create_dir_all(&alias).expect("a mount point");
     std::fs::write(sessions.join("01JA.jsonl"), "").expect("a transcript");
     let home = home.to_str().expect("a UTF-8 home");
+    let outer = outer.to_str().expect("a UTF-8 parent");
     let alias = alias.to_str().expect("a UTF-8 alias");
 
-    for (granted, reached) in [
-        (
-            alias.to_owned(),
-            format!("{home}/.local/state/sandbx/sessions"),
-        ),
-        (
-            format!("{alias}/.local/state/sandbx/sessions/01JA.jsonl"),
-            format!("{home}/.local/state/sandbx/sessions"),
-        ),
+    if !host_allows_the_bind(home, alias) {
+        return;
+    }
+
+    let reached = format!("{home}/.local/state/sandbx/sessions");
+    for granted in [
+        alias.to_owned(),
+        format!("{alias}/.local/state/sandbx/sessions/01JA.jsonl"),
+        outer.to_owned(),
     ] {
         let output = Command::new("unshare")
             .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
