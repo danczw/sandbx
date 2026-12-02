@@ -1,21 +1,22 @@
+use super::super::Device;
+use super::super::drive::tests::{
+    Driven, Round, asking_for_ls, driven, off, only_session, sessions,
+};
 use super::super::ending::INCOMPLETE;
 use super::super::prompt::{APPROVE_CALL, Approve, Notes, Terminal};
+use super::super::render::Render;
 use super::super::render::tests::{stop, text};
-use super::super::{Device, orientation};
-use super::{AgentRun, Channels, round_cap, session_id};
+use super::{AgentRun, Lines, round_cap, session_id};
 use crate::AgentError;
 use clap::Parser;
 use sandbx_core::SandboxPolicy;
 use sandbx_event::{AgentEvent, StopReason};
 use sandbx_prompt::{ContentBlock, Prompt, RequestMessage, Role, Thinking, ToolChoice};
-use sandbx_provider::{EventStream, ProviderError};
 use sandbx_pty_fixture::{Pty, pty};
-use sandbx_session_bridge::{Conversation, SessionChoice};
+use sandbx_session_bridge::Conversation;
 use sandbx_session_message::TurnStop as StoredStop;
-use sandbx_session_store::SessionStore;
-use sandbx_tools::ExecutionContext;
-use std::path::{Path, PathBuf};
-use std::{fs, future, io};
+use std::path::Path;
+use std::{fs, io};
 
 /// `path`, pinned to the object it names — the shape every grant takes (#212).
 fn vetted(path: impl AsRef<Path>) -> sandbx_core::VettedPath {
@@ -88,72 +89,35 @@ fn answered(text: &str) -> RequestMessage {
     }
 }
 
-/// An `EventStream` that replays `events` and then ends. `fuse()` because
-/// `EventStream` promises a `FusedStream`: a caller may poll past its end without panicking.
-fn canned(events: Vec<AgentEvent>) -> EventStream {
-    use futures_util::StreamExt;
-    Box::pin(futures_util::stream::iter(events.into_iter().map(Ok)).fuse())
-}
-
-/// A current-thread runtime rather than `#[tokio::test]`: `rt` is already on for the
-/// binary, and `macros` is not. Timers are not optional — `run_turn` arms a
-/// per-round timeout and panics without one.
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .expect("a current-thread runtime")
-}
-
 /// What a scripted run reports: every request it sent, its stdout, its stderr account,
 /// and its exit code.
-struct Driven {
+struct Shown {
     sent: Vec<Prompt>,
     written: String,
     said: String,
     code: Result<i32, AgentError>,
 }
 
-/// Drive one scripted round through `drive`. A default policy grants nothing, so the
-/// request carries the approved tools and whatever `--system` held, with no roots line.
-fn one_round(args: &AgentRun, events: Vec<AgentEvent>, conversation: Conversation) -> Driven {
-    under(SandboxPolicy::default(), args, vec![events], conversation)
-}
-
-/// `one_round` over a script of several rounds, composing the system prompt the way
-/// `execute` does. A script, not one round: a turn out of rounds is asked again with
-/// no tool call allowed, so the round-limited cases here open two streams.
-fn under(
-    policy: SandboxPolicy,
+/// Drive `rounds` on `agent-run`'s lines, under `policy`, asking on `terminal` where one is
+/// given.
+fn shown(
     args: &AgentRun,
-    rounds: Vec<Vec<AgentEvent>>,
+    policy: SandboxPolicy,
+    terminal: Option<Terminal>,
+    rounds: Vec<Round>,
     conversation: Conversation,
-) -> Driven {
-    let system = orientation::system_prompt(&policy, args.allow_tool.as_deref(), args.system());
-    let ctx = ExecutionContext::new(policy);
-    let mut sent = Vec::new();
-    let mut rounds = rounds.into_iter();
+) -> Shown {
     let mut out = Vec::new();
     let mut err = Vec::new();
 
-    let code = runtime().block_on(args.drive(
-        |request| {
-            sent.push(request);
-            let round = rounds.next().expect("one more round was asked for");
-            future::ready(Ok(canned(round)))
-        },
-        &ctx,
-        system,
-        Channels {
-            out: &mut out,
-            err: &mut err,
-            err_device: Device::Redirected,
-            terminal: None,
-        },
-        conversation,
-    ));
+    let Driven { sent, code } = driven(args, policy, rounds, conversation, |_| {
+        let render = Render::with(&mut out, &mut err)
+            .showing_thinking(args.reasoning())
+            .rendering(Device::Redirected);
+        Lines::new(render, terminal)
+    });
 
-    Driven {
+    Shown {
         sent,
         written: String::from_utf8(out).expect("utf-8"),
         said: String::from_utf8(err).expect("utf-8"),
@@ -161,71 +125,26 @@ fn under(
     }
 }
 
-/// Drive a turn whose request never reaches a provider at all.
-fn failed_round(args: &AgentRun, conversation: Conversation) -> Result<i32, AgentError> {
-    let ctx = ExecutionContext::new(SandboxPolicy::default());
+/// Each of `script` as a round streaming its events.
+fn rounds(script: Vec<Vec<AgentEvent>>) -> Vec<Round> {
+    script.into_iter().map(Round::Streams).collect()
+}
 
-    runtime().block_on(args.drive(
-        |_| {
-            future::ready(Err(ProviderError::ApiError {
-                status: Some(500),
-                kind: "api_error".to_owned(),
-                message: "overloaded".to_owned(),
-            }))
-        },
-        &ctx,
+/// `script`'s rounds under a policy that grants nothing.
+fn streams(args: &AgentRun, script: Vec<Vec<AgentEvent>>, conversation: Conversation) -> Shown {
+    shown(
+        args,
+        SandboxPolicy::default(),
         None,
-        Channels {
-            out: Vec::new(),
-            err: Vec::new(),
-            err_device: Device::Redirected,
-            terminal: None,
-        },
+        rounds(script),
         conversation,
-    ))
+    )
 }
 
-/// Drive a scripted run whose gate asks on `terminal`.
-///
-/// Its own builder rather than a sixth argument to `under`, which five callers pass
-/// `None` through: this is the only shape where a verdict comes from a device.
-fn asked_on(
-    args: &AgentRun,
-    policy: SandboxPolicy,
-    terminal: Terminal,
-    rounds: Vec<Vec<AgentEvent>>,
-    conversation: Conversation,
-) -> Driven {
-    let system = orientation::system_prompt(&policy, args.allow_tool.as_deref(), args.system());
-    let ctx = ExecutionContext::new(policy);
-    let mut sent = Vec::new();
-    let mut rounds = rounds.into_iter();
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-
-    let code = runtime().block_on(args.drive(
-        |request| {
-            sent.push(request);
-            let round = rounds.next().expect("one more round was asked for");
-            future::ready(Ok(canned(round)))
-        },
-        &ctx,
-        system,
-        Channels {
-            out: &mut out,
-            err: &mut err,
-            err_device: Device::Redirected,
-            terminal: Some(terminal),
-        },
-        conversation,
-    ));
-
-    Driven {
-        sent,
-        written: String::from_utf8(out).expect("utf-8"),
-        said: String::from_utf8(err).expect("utf-8"),
-        code,
-    }
+/// One scripted round. A default policy grants nothing, so the request carries the approved
+/// tools and whatever `--system` held, with no roots line.
+fn one_round(args: &AgentRun, events: Vec<AgentEvent>, conversation: Conversation) -> Shown {
+    streams(args, vec![events], conversation)
 }
 
 /// A terminal whose master is already gone — the configuration `strace` measured on a
@@ -256,58 +175,11 @@ fn asking_to_write(path: &Path) -> Vec<Vec<AgentEvent>> {
     ]
 }
 
-/// A conversation with no session behind it.
-fn off(prompt: &str) -> Conversation {
-    Conversation::open(SessionChoice::Off, prompt.to_owned(), &|_| None).expect("nothing to open")
-}
-
-/// A temporary directory standing in for `$XDG_STATE_HOME`, and the store under it.
-fn sessions() -> Sessions {
-    let root = tempfile::tempdir().expect("a temp dir");
-    // Where `Conversation::open` keeps them, spelled out rather than asked for.
-    let store = SessionStore::new(root.path().join("sandbx/sessions"));
-    Sessions { root, store }
-}
-
-/// What [`sessions`] made, under the directory that has to outlive it.
-struct Sessions {
-    root: tempfile::TempDir,
-    store: SessionStore,
-}
-
-impl Sessions {
-    fn open(&self, choice: SessionChoice<'_>, prompt: &str) -> Conversation {
-        let home = self.root.path().as_os_str().to_owned();
-        let lookup = |name: &str| (name == "XDG_STATE_HOME").then(|| home.clone());
-        Conversation::open(choice, prompt.to_owned(), &lookup).expect("it opens")
-    }
-
-    /// `prompt` in a session of its own.
-    fn started(&self, prompt: &str) -> Conversation {
-        self.open(SessionChoice::New, prompt)
-    }
-
-    /// `prompt` resuming the one stored session.
-    fn resumed(&self, prompt: &str) -> Conversation {
-        self.open(SessionChoice::Resume(&only_session(&self.store)), prompt)
-    }
-
-    /// The one stored transcript.
-    fn transcript(&self) -> PathBuf {
-        let id = only_session(&self.store);
-        self.store
-            .resume(&id)
-            .expect("it resumes")
-            .path()
-            .to_owned()
-    }
-}
-
 #[test]
 fn the_prompt_is_the_whole_request_history() {
     let args = agent_run(&["sandbx", "agent-run", "--", "what", "is", "in", "/srv?"]);
 
-    let Driven {
+    let Shown {
         sent,
         written,
         code,
@@ -329,12 +201,12 @@ fn show_thinking_asks_for_it_and_nothing_else_does() {
     let round = || vec![text("etc"), stop(StopReason::EndTurn)];
 
     let quiet = agent_run(&["sandbx", "agent-run", "--", "hi"]);
-    let Driven { sent, code, .. } = one_round(&quiet, round(), off("hi"));
+    let Shown { sent, code, .. } = one_round(&quiet, round(), off("hi"));
     code.expect("clean turn");
     assert_eq!(sent[0].thinking, None);
 
     let loud = agent_run(&["sandbx", "agent-run", "--show-thinking", "--", "hi"]);
-    let Driven { sent, code, .. } = one_round(&loud, round(), off("hi"));
+    let Shown { sent, code, .. } = one_round(&loud, round(), off("hi"));
     code.expect("clean turn");
     assert_eq!(sent[0].thinking, Some(Thinking::Visible));
 }
@@ -346,7 +218,7 @@ fn a_stored_turn_carries_no_reasoning() {
     let args = agent_run(&["sandbx", "agent-run", "--show-thinking", "--", "hi"]);
     let sessions = sessions();
 
-    let Driven { code, .. } = one_round(
+    let Shown { code, .. } = one_round(
         &args,
         vec![
             AgentEvent::Thinking {
@@ -384,14 +256,14 @@ fn a_stored_turn_carries_no_reasoning() {
 fn a_resumed_history_precedes_the_new_prompt() {
     let args = agent_run(&["sandbx", "agent-run", "--", "and the second?"]);
     let sessions = sessions();
-    let Driven { code, .. } = one_round(
+    let Shown { code, .. } = one_round(
         &args,
         vec![text("the first answer"), stop(StopReason::EndTurn)],
         sessions.started("the first question"),
     );
     code.expect("clean turn");
 
-    let Driven { sent, code, .. } = one_round(
+    let Shown { sent, code, .. } = one_round(
         &args,
         vec![text("the second answer"), stop(StopReason::EndTurn)],
         sessions.resumed(&args.to_prompt()),
@@ -417,12 +289,13 @@ fn the_request_carries_the_granted_root_as_system() {
     let work = tempfile::tempdir().expect("a temp dir");
     let named = work.path().canonicalize().expect("it exists");
 
-    let Driven { sent, code, .. } = under(
+    let Shown { sent, code, .. } = shown(
+        &args,
         SandboxPolicy::default()
             .allow_read(vetted(work.path()))
             .allow_write(vetted(work.path())),
-        &args,
-        vec![vec![text("ok"), stop(StopReason::EndTurn)]],
+        None,
+        rounds(vec![vec![text("ok"), stop(StopReason::EndTurn)]]),
         off(&args.to_prompt()),
     );
     code.expect("clean turn");
@@ -441,7 +314,7 @@ fn the_request_carries_the_granted_root_as_system() {
 fn the_request_names_the_tools_the_run_approved() {
     let args = agent_run(&["sandbx", "agent-run", "--allow-tool", "edit", "--", "go"]);
 
-    let Driven { sent, code, .. } = one_round(
+    let Shown { sent, code, .. } = one_round(
         &args,
         vec![text("ok"), stop(StopReason::EndTurn)],
         off(&args.to_prompt()),
@@ -463,7 +336,15 @@ fn a_failed_turn_leaves_the_transcript_alone() {
     let conversation = sessions.started("hi");
     let before = fs::read(sessions.transcript()).expect("the transcript exists");
 
-    let error = failed_round(&args, conversation).expect_err("a turn that never opened");
+    let error = shown(
+        &args,
+        SandboxPolicy::default(),
+        None,
+        vec![Round::Fails],
+        conversation,
+    )
+    .code
+    .expect_err("a turn that never opened");
 
     assert!(matches!(error, AgentError::Turn(_)), "got {error:?}");
     let after = fs::read(sessions.transcript()).expect("the transcript exists");
@@ -481,7 +362,7 @@ fn a_transcript_holds_no_api_key_material() {
     let conversation = sessions.started("remember sentinel-9f3a");
     let path = sessions.transcript();
 
-    let Driven { code, .. } = one_round(
+    let Shown { code, .. } = one_round(
         &args,
         vec![text("noted, sentinel-9f3a"), stop(StopReason::EndTurn)],
         conversation,
@@ -507,7 +388,7 @@ fn a_turn_with_no_reply_keeps_the_turns_own_exit_code() {
     let sessions = sessions();
     let store = &sessions.store;
 
-    let Driven { code, said, .. } = one_round(
+    let Shown { code, said, .. } = one_round(
         &args,
         vec![stop(StopReason::MaxTokens)],
         sessions.started(&args.to_prompt()),
@@ -538,7 +419,7 @@ fn a_turn_with_no_reply_keeps_the_turns_own_exit_code() {
 fn a_truncated_answer_exits_incomplete() {
     let args = agent_run(&["sandbx", "agent-run", "--", "hi"]);
 
-    let Driven {
+    let Shown {
         written: out, code, ..
     } = one_round(
         &args,
@@ -550,26 +431,11 @@ fn a_truncated_answer_exits_incomplete() {
     assert_eq!(code.expect("a reported turn"), INCOMPLETE);
 }
 
-/// The policy grants nothing, so the call comes back `is_error` — still a
-/// `tool_result`, which is what makes the turn re-enter and meet the cap.
-fn asking_for_ls() -> Vec<AgentEvent> {
-    vec![
-        text("looking"),
-        AgentEvent::ToolCallRequested {
-            id: "call_1".to_owned(),
-            name: "ls".to_owned(),
-            input: serde_json::json!({ "path": "/nowhere" }),
-        },
-        stop(StopReason::ToolUse),
-    ]
-}
-
 /// A round-limited run, scripted as the two requests it sends.
-fn capped(args: &AgentRun, wrap_up: Vec<AgentEvent>, conversation: Conversation) -> Driven {
-    under(
-        SandboxPolicy::default(),
+fn capped(args: &AgentRun, wrap_up: Vec<AgentEvent>, conversation: Conversation) -> Shown {
+    streams(
         args,
-        vec![asking_for_ls(), wrap_up],
+        vec![asking_for_ls(StopReason::ToolUse), wrap_up],
         conversation,
     )
 }
@@ -603,7 +469,7 @@ fn a_discarded_wrap_up_round_owns_what_it_wrote() {
     let conversation = sessions.started(&args.to_prompt());
     let path = sessions.transcript();
 
-    let Driven {
+    let Shown {
         sent,
         written,
         code,
@@ -647,12 +513,18 @@ fn a_lost_terminal_exits_three_without_asking_again() {
         .allow_read(vetted(root.path()))
         .allow_write(vetted(root.path()));
 
-    let Driven {
+    let Shown {
         sent,
         written,
         code,
         ..
-    } = asked_on(&args, policy, hung_up(), asking_to_write(&file), off("go"));
+    } = shown(
+        &args,
+        policy,
+        Some(hung_up()),
+        rounds(asking_to_write(&file)),
+        off("go"),
+    );
 
     assert_eq!(code.expect("a reported turn"), 3);
     assert_eq!(
@@ -691,11 +563,11 @@ fn a_lost_terminal_still_stores_the_turn() {
     let conversation = sessions.started("go");
     let path = sessions.transcript();
 
-    let Driven { code, .. } = asked_on(
+    let Shown { code, .. } = shown(
         &args,
         policy,
-        hung_up(),
-        asking_to_write(&file),
+        Some(hung_up()),
+        rounds(asking_to_write(&file)),
         conversation,
     );
     assert_eq!(code.expect("a reported turn"), 3);
@@ -722,7 +594,7 @@ fn a_lost_terminal_still_stores_the_turn() {
 fn a_turn_out_of_rounds_exits_two_with_an_answer() {
     let args = agent_run(&["sandbx", "agent-run", "--max-rounds", "1", "--", "go"]);
 
-    let Driven {
+    let Shown {
         sent,
         written,
         code,
@@ -741,7 +613,7 @@ fn a_turn_out_of_rounds_exits_two_with_an_answer() {
 fn the_wrap_up_round_forbids_tools_and_adds_no_turn() {
     let args = agent_run(&["sandbx", "agent-run", "--max-rounds", "1", "--", "go"]);
 
-    let Driven { sent, .. } = capped(&args, summarising(), off(&args.to_prompt()));
+    let Shown { sent, .. } = capped(&args, summarising(), off(&args.to_prompt()));
 
     assert!(sent[0].tool_choice.is_none(), "the first round was bound");
     assert!(!sent[1].tools.is_empty(), "got {:?}", sent[1].tools);
@@ -764,7 +636,7 @@ fn the_wrap_up_round_forbids_tools_and_adds_no_turn() {
 fn the_wrap_up_round_says_the_tools_are_gone() {
     let args = agent_run(&["sandbx", "agent-run", "--max-rounds", "1", "--", "go"]);
 
-    let Driven { sent, .. } = capped(&args, summarising(), off(&args.to_prompt()));
+    let Shown { sent, .. } = capped(&args, summarising(), off(&args.to_prompt()));
 
     // Not `is_none`: #197 gives the first round a prompt naming its approved tools,
     // so the property is that the nudge is absent there, not that nothing is.
@@ -792,15 +664,14 @@ fn no_wrap_up_still_stores_what_the_cap_reached() {
     let sessions = sessions();
     let store = &sessions.store;
 
-    let Driven {
+    let Shown {
         sent,
         written,
         code,
         ..
-    } = under(
-        SandboxPolicy::default(),
+    } = streams(
         &args,
-        vec![asking_for_ls()],
+        vec![asking_for_ls(StopReason::ToolUse)],
         sessions.started(&args.to_prompt()),
     );
 
@@ -825,7 +696,7 @@ fn a_turn_out_of_rounds_is_stored_and_resumable() {
     let sessions = sessions();
     let store = &sessions.store;
 
-    let Driven { code, .. } = capped(&args, summarising(), sessions.started(&args.to_prompt()));
+    let Shown { code, .. } = capped(&args, summarising(), sessions.started(&args.to_prompt()));
     assert_eq!(code.expect("a reported turn"), INCOMPLETE);
 
     let stored = store
@@ -848,7 +719,7 @@ fn a_failed_wrap_up_round_costs_the_turn_nothing() {
 
     // A round with no events at all ends without a `Stop`, which is the wrap-up
     // round failing without a provider that can be made to fail.
-    let Driven {
+    let Shown {
         sent,
         written,
         said,
@@ -882,16 +753,15 @@ fn a_prompt_resuming_an_unanswered_call_joins_it() {
         "--",
         "go",
     ]);
-    under(
-        SandboxPolicy::default(),
+    streams(
         &capping,
-        vec![asking_for_ls()],
+        vec![asking_for_ls(StopReason::ToolUse)],
         sessions.started(&capping.to_prompt()),
     )
     .code
     .expect("a reported turn");
 
-    let Driven { sent, code, .. } = one_round(
+    let Shown { sent, code, .. } = one_round(
         &args,
         vec![text("nothing"), stop(StopReason::EndTurn)],
         sessions.resumed(&args.to_prompt()),
@@ -988,7 +858,7 @@ fn a_resumed_session_keeps_its_cut() {
         } else {
             sessions.resumed(&args.to_prompt())
         };
-        let Driven {
+        let Shown {
             sent, code, said, ..
         } = one_round(&args, answered_at(input), conversation);
         code.expect("clean turn");
@@ -1002,7 +872,7 @@ fn a_resumed_session_keeps_its_cut() {
 
     // Thirteen messages, keep ten: the target is 3 and the first legal cut after it 4.
     let args = run("cut");
-    let Driven {
+    let Shown {
         sent, code, said, ..
     } = one_round(&args, answered_at(10), sessions.resumed(&args.to_prompt()));
     code.expect("clean turn");
@@ -1012,7 +882,7 @@ fn a_resumed_session_keeps_its_cut() {
 
     // Under budget now, but the floor holds: fifteen messages, the same four left out.
     let args = run("held");
-    let Driven {
+    let Shown {
         sent, code, said, ..
     } = one_round(&args, answered_at(10), sessions.resumed(&args.to_prompt()));
     code.expect("clean turn");
@@ -1022,7 +892,7 @@ fn a_resumed_session_keeps_its_cut() {
 
     // Off again, as its help says: the whole history goes out, and nothing claims a cut.
     let args = agent_run(&["sandbx", "agent-run", "--session", "--", "off"]);
-    let Driven {
+    let Shown {
         sent, code, said, ..
     } = one_round(&args, answered_at(10), sessions.resumed(&args.to_prompt()));
     code.expect("clean turn");
@@ -1081,24 +951,6 @@ fn only_compaction_claims_a_cut() {
         on.iter().any(|line| line.contains("oldest 2 messages")),
         "got {on:?}"
     );
-}
-
-/// The id of the one session in `store`.
-fn only_session(store: &SessionStore) -> sandbx_session_id::SessionId {
-    let mut ids: Vec<String> = fs::read_dir(store.root())
-        .expect("the store exists")
-        .map(|entry| {
-            entry
-                .expect("a readable entry")
-                .file_name()
-                .to_string_lossy()
-                .trim_end_matches(".jsonl")
-                .to_owned()
-        })
-        .collect();
-    ids.sort();
-    assert_eq!(ids.len(), 1, "expected one transcript, got {ids:?}");
-    ids[0].parse().expect("a stored name is a valid id")
 }
 
 #[test]

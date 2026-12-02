@@ -1,35 +1,36 @@
-//! `agent-run`'s argv surface, and the one sequence that consumes it.
+//! `agent-run`'s argv surface, and the lines it shows a turn on.
 //!
 //! Single-shot: the approval gate is decided from argv before the first request goes out,
 //! and `--approve call` narrows that answer per call on the controlling terminal rather
 //! than widening it. `--session` carries a conversation between runs as a transcript on
 //! disk, not a live session.
 //!
-//! One module on purpose: the pieces are already in `gate`, `prompt`, `render`, `tui`
-//! and `wrapup`. `AgentRun`'s doc comments are rendered `--help` text, not commentary.
+//! One module on purpose: the pieces are already in `drive`, `gate`, `prompt`, `render`,
+//! `tui` and `wrapup`. `AgentRun`'s doc comments are rendered `--help` text, not
+//! commentary.
 
-use std::io::Write;
-use std::{env, io};
+use std::future;
+use std::io::{self, Write};
 
-use sandbx_anthropic::AnthropicClient;
+use sandbx_approval::CallGate;
 use sandbx_core::SandboxPolicy;
-use sandbx_prompt::{Prompt, Thinking};
-use sandbx_provider::{EventStream, ProviderError};
+use sandbx_event::AgentEvent;
 use sandbx_screen::Reasoning;
 use sandbx_session_bridge::{Conversation, SessionChoice};
 use sandbx_session_error::SessionError;
 use sandbx_session_id::SessionId;
 use sandbx_session_message::TurnStop as StoredStop;
-use sandbx_tools::{BuiltinTool, ExecutionContext};
-use sandbx_turn::{Compaction, Turn, TurnLimits, TurnOutcome, TurnStop, run_turn};
+use sandbx_tools::BuiltinTool;
+use sandbx_tui_input::Stopped;
+use sandbx_turn::{Compaction, TurnError, TurnLimits, TurnOutcome};
 
 use crate::{AgentError, Grants, PolicyError};
 
-use super::ending::{self, Unfinished};
+use super::Device;
+use super::drive::{self, Front};
 use super::gate::{self, tool_name};
 use super::prompt::{Approve, Notes, Stderr, Terminal};
 use super::render::Render;
-use super::{Device, orientation, wrapup};
 
 /// The model asked when `--model` is not given.
 ///
@@ -45,25 +46,6 @@ const DEFAULT_MAX_TOKENS: u32 = 4096;
 /// Counted over the whole request, the turn's own messages included, so a turn long in tool
 /// rounds can leave out every earlier one. No flag: #302 found no use for one.
 const COMPACT_KEEP_RECENT: usize = 10;
-
-/// Where one run writes, and where it asks.
-///
-/// One argument, not two: stdout and stderr are the same operator seen twice, and a
-/// question has to go somewhere stdout's piping can't reach.
-struct Channels<W, E> {
-    /// The answer, streamed as it arrives.
-    out: W,
-
-    /// Everything about the answer: reasoning, and how the turn ended.
-    err: E,
-
-    /// Whether `err` renders an SGR escape. Not read off `err`, which a test fakes.
-    err_device: Device,
-
-    /// The controlling terminal, `Some` only under `--approve call`. No suite here opens
-    /// the real device ([`Terminal::open`]), nor the stderr an account falls back to.
-    terminal: Option<Terminal>,
-}
 
 /// `sandbx agent-run [--allow-…] -- <prompt>`
 #[derive(Debug, clap::Args)]
@@ -293,46 +275,12 @@ impl AgentRun {
 
         Stderr.note(&gate::approved_line(self.allow_tool.as_deref()));
 
-        // Ahead of the policy, and that placement is the whole point. The context needs a
-        // session — it is what `rooted_access` names — and nothing may sit between
-        // `self.policy()?`, which *vets* each granted root, and the context, which *pins*
-        // it: that window is time an attacker has to swap a root and force the run onto
-        // by-path resolution for good. This call's `eprintln!` can block outright on a
-        // stderr nobody drains, so it is the one that could not stay in the middle.
-        //
-        // The cost, taken deliberately: a refused policy below leaves a header-only
-        // transcript nothing deletes. A stray directory against a window in the sandbox's
-        // TOCTOU guarantee (`guide-sandboxing.md`, *Known gaps*).
-        let conversation = Conversation::open(self.session(), prompt, &|name| env::var_os(name))?;
-
-        let policy = self.policy()?;
-        // Read off once: a second `self.policy()?` re-reads `getcwd`, and a cwd that moved
-        // meanwhile would name the model a root the sandbox did not grant.
-        let system = orientation::system_prompt(&policy, self.allow_tool.as_deref(), self.system());
-        // Vetted above, pinned here, adjacent on purpose. `system_prompt` between them
-        // re-vets each granted path, but that is a bounded number of lookups on
-        // operator-named paths, nothing that blocks and no model-chosen input. What may
-        // not come between is anything an attacker can stall, hence the session above.
-        let ctx = match conversation.id() {
-            Some(id) => ExecutionContext::for_session(policy, id.to_string()),
-            None => ExecutionContext::new(policy),
-        };
-
-        // After the policy, so a refused policy never reads the credential.
-        let client = AnthropicClient::new(sandbx_auth::api_key()?)?;
-
-        self.drive(
-            |request| client.stream_chat(request),
-            &ctx,
-            system,
-            Channels {
-                out: io::stdout(),
-                err: io::stderr(),
-                err_device: Device::of(&io::stderr()),
-                terminal,
-            },
-            conversation,
-        )
+        drive::run(self, prompt, || {
+            let render = Render::with(io::stdout(), io::stderr())
+                .showing_thinking(self.reasoning())
+                .rendering(Device::of(&io::stderr()));
+            Ok(Lines::new(render, terminal))
+        })
         .await
     }
 
@@ -357,94 +305,6 @@ impl AgentRun {
                 Ok(Some(terminal))
             }
         }
-    }
-
-    /// Run one turn of `conversation` against `open`, writing the answer to `out` and
-    /// recording it.
-    ///
-    /// The opener and the channels are arguments so a test can drive a canned turn and
-    /// read back the request — the only way to check either without a key.
-    async fn drive<W: Write, E: Write>(
-        &self,
-        mut open: impl AsyncFnMut(Prompt) -> Result<EventStream, ProviderError>,
-        ctx: &ExecutionContext,
-        system: Option<String>,
-        channels: Channels<W, E>,
-        conversation: Conversation,
-    ) -> Result<i32, AgentError> {
-        let turn = Turn {
-            model: self.model.clone(),
-            max_output_tokens: self.max_tokens,
-            system,
-            tools: &BuiltinTool::ALL,
-            tool_choice: None, // The model's to make.
-            thinking: self.show_thinking.then_some(Thinking::Visible),
-            history: conversation.history(),
-            limits: self.limits(),
-            // Last measured by the resumed conversation; `None`/`0` without one.
-            observed: conversation.observed(),
-            withheld: conversation.withheld(),
-        };
-
-        let mut render = Render::with(channels.out, channels.err)
-            .showing_thinking(self.reasoning())
-            .rendering(channels.err_device);
-        let outcome = run_turn(
-            &mut open,
-            turn.clone(),
-            ctx,
-            |event| render.event(event),
-            gate::ArgvGate::new(self.allow_tool.as_deref(), channels.terminal),
-        )
-        .await;
-
-        // After the loop, where `render`'s borrow has ended: no event carries the turn's own stop.
-        let stop = outcome.as_ref().ok().map(|outcome| outcome.stop);
-
-        let (outcome, unfinished) = match (stop, outcome) {
-            (Some(TurnStop::RoundLimit { rounds }), Ok(first)) if !self.no_wrap_up => {
-                render.separate();
-                let (outcome, ending) = wrapup::run(
-                    &mut open,
-                    ctx,
-                    turn,
-                    &first,
-                    |event| render.event(event),
-                    gate::settled,
-                )
-                .await
-                .finish(first, rounds, &mut render);
-                (Ok(outcome), Some(ending))
-            }
-            (Some(TurnStop::RoundLimit { rounds }), outcome) => {
-                (outcome, Some(Unfinished::CutShort(rounds)))
-            }
-            // A lost gate skips the wrap-up with no flag to ask: that round is exactly the
-            // request there is no longer anyone to have asked for (#218).
-            (Some(TurnStop::Answered | TurnStop::GateAborted | TurnStop::Interrupted), outcome)
-            | (None, outcome) => (outcome, None),
-        };
-
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            // Closed before the turn's own error is propagated: a turn that died mid-stream
-            // has already written part of an answer, and left the line it was on open. Before
-            // the append too: a `TurnError` discards the turn's own messages, and a prompt
-            // persisted without its answer makes the next resume send two user turns in a row.
-            Err(error) => {
-                let _ = render.finish(&[]);
-                return Err(error.into());
-            }
-        };
-
-        let ending = ending::of(&outcome, unfinished);
-        let closed = render.finish(&ending.said);
-
-        self.save(conversation, outcome, ending.stored, &mut render)?;
-
-        // Last: an append still happens for a closed stdout — the transcript is the
-        // conversation, not what reached the terminal.
-        closed.map(|()| ending.code)
     }
 
     /// Record the finished turn in `conversation`'s session, if it has one.
@@ -488,6 +348,78 @@ impl AgentRun {
             }
             Err(error) => Err(error.into()),
         }
+    }
+}
+
+/// `agent-run`'s front: the answer on stdout, everything about it on stderr, asked on the
+/// controlling terminal under `--approve call`. Nothing stops it but the turn itself.
+pub(super) struct Lines<W, E> {
+    render: Render<W, E>,
+
+    /// The controlling terminal, `Some` only under `--approve call` until the turn's gate
+    /// takes it. No suite here opens the real device ([`Terminal::open`]), nor the stderr
+    /// an account falls back to.
+    terminal: Option<Terminal>,
+
+    /// What closing stdout came to, kept for the code.
+    closed: Result<(), AgentError>,
+}
+
+impl<W: Write, E: Write> Lines<W, E> {
+    pub(super) fn new(render: Render<W, E>, terminal: Option<Terminal>) -> Self {
+        Self {
+            render,
+            terminal,
+            closed: Ok(()),
+        }
+    }
+}
+
+impl<W: Write, E: Write> Front for Lines<W, E> {
+    /// The wrap-up round's gate finds the terminal taken, so it reports to stderr: that
+    /// round asks nobody.
+    fn split<'a>(
+        &'a mut self,
+        allowed: Option<&'a [BuiltinTool]>,
+    ) -> (
+        impl FnMut(&AgentEvent),
+        impl CallGate,
+        impl Future<Output = Stopped>,
+    ) {
+        let Self {
+            render, terminal, ..
+        } = self;
+        (
+            move |event: &AgentEvent| render.event(event),
+            gate::ArgvGate::new(allowed, terminal.take()),
+            future::pending(),
+        )
+    }
+
+    fn wrapping(&mut self, _: usize) {
+        self.render.separate();
+    }
+
+    fn close(&mut self, said: &[String]) {
+        self.closed = self.render.finish(said);
+    }
+
+    /// Closed before the turn's own error is propagated: a turn that died mid-stream has
+    /// already written part of an answer, and left the line it was on open.
+    fn failed(&mut self, _: &TurnError) {
+        let _ = self.render.finish(&[]);
+    }
+
+    /// A closed stdout last: the append has still happened, the transcript being the
+    /// conversation and not what reached the terminal.
+    fn give_back(self, code: Result<i32, AgentError>) -> Result<i32, AgentError> {
+        code.and_then(|code| self.closed.map(|()| code))
+    }
+}
+
+impl<W: Write, E: Write> Notes for Lines<W, E> {
+    fn note(&mut self, line: &str) {
+        Notes::note(&mut self.render, line);
     }
 }
 

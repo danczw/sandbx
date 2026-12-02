@@ -1,13 +1,15 @@
 //! `agent-run`: one prompt, one streamed answer, tool calls through the boundary.
 //!
-//! [`agent_run`] is the argv surface and the sequence that consumes it; [`tui`] is the same
-//! turn drawn on a screen. [`gate`] decides which calls may run, [`prompt`] asks the
+//! [`agent_run`] is the argv surface; [`tui`] is the same turn drawn on a screen; [`drive`]
+//! runs the turn for both. [`gate`] decides which calls may run, [`prompt`] asks the
 //! operator about one and [`modal`] asks it on that screen, [`render`] reports what
 //! happened and [`ending`] what it exits with, [`orientation`] and [`wrapup`] bracket the
 //! turn.
 
 #[path = "agent_run.rs"]
 mod agent_run;
+#[path = "agent_drive.rs"]
+mod drive;
 #[path = "agent_ending.rs"]
 mod ending;
 #[path = "agent_gate.rs"]
