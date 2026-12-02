@@ -73,6 +73,13 @@ pub enum PolicyError {
         name: &'static str,
     },
 
+    /// The mount table every grant is checked against for a second spelling of an owned
+    /// path could not be read.
+    MountsUnreadable {
+        /// Why the read failed.
+        source: io::Error,
+    },
+
     /// A path every run is granted covered somewhere sandbx keeps state of its own.
     ///
     /// Separate from [`GrantReachesOwned`](Self::GrantReachesOwned): no flag granted it, so
@@ -235,6 +242,12 @@ impl fmt::Display for PolicyError {
                  a process the model chose the arguments for — drop the flag, or use \
                  sandbox-run, where the program and its arguments are yours"
             ),
+            // No `ADVICE`: no flag would change it, and nothing here was granted.
+            Self::MountsUnreadable { source } => write!(
+                f,
+                "refusing to run: /proc/self/mountinfo could not be read, and every grant is \
+                 checked against it for a second name of what sandbx keeps: {source}"
+            ),
             // No `ADVICE`: no flag granted the floor, so none can be changed to escape it.
             Self::FloorReachesOwned {
                 floor,
@@ -244,7 +257,7 @@ impl fmt::Display for PolicyError {
                 f,
                 "refusing to run: {} is granted to every command, and it reaches {}, where \
                  sandbx keeps {holds}; run with HOME, XDG_STATE_HOME and XDG_CONFIG_HOME \
-                 outside it",
+                 outside it, and with no mount showing them there",
                 floor.display(),
                 owned.display()
             ),
@@ -377,6 +390,7 @@ impl std::error::Error for PolicyError {
                 Some(source)
             }
             Self::UnpinnableGrant { source, .. } => Some(source),
+            Self::MountsUnreadable { source } => Some(source),
         }
     }
 }

@@ -100,8 +100,8 @@ use std::{env, fs, io};
 use sandbx_core::{SandboxPolicy, VettedPath};
 
 use super::{
-    Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, mounts, named_homes,
-    owned_paths, reaches_owned, resolved, spellings, vetted_root,
+    Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, mount_table, mounts,
+    named_homes, owned_paths, reaches_owned, resolved, spellings, vetted_root,
 };
 use crate::PolicyError;
 
@@ -166,7 +166,7 @@ pub(crate) fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> +
 
 /// The owned paths a host with this `$HOME` and nothing else set would have.
 fn owned_under(home: &str) -> Vec<OwnedPath> {
-    owned_paths(&env(&[("HOME", home)]))
+    owned_paths(&env(&[("HOME", home)]), &[])
 }
 
 /// Whether `granted` reaches one of `owned`, the cwd a test runs from being readable.
@@ -560,7 +560,7 @@ fn both_owned_roots_are_derived_from_home() {
 #[test]
 fn a_host_with_no_home_owns_no_path() {
     assert!(
-        owned_paths(&env(&[])).is_empty(),
+        owned_paths(&env(&[]), &[]).is_empty(),
         "a host with no HOME claimed an owned path anyway"
     );
 }
@@ -622,7 +622,7 @@ fn a_relative_grant_is_resolved_before_comparing() {
     let config = home.join(".config").join("sandbx");
     fs::create_dir_all(&config).expect("a config directory to stand in");
 
-    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]));
+    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]), &[]);
     let relative = config.join("..").join("sandbx");
 
     assert!(
@@ -637,10 +637,11 @@ fn a_relative_grant_is_resolved_before_comparing() {
 #[test]
 fn a_relative_grant_resolves_before_it_exists() {
     let cwd = std::env::current_dir().expect("a test runs from a real directory");
-    let owned = vec![OwnedPath {
-        path: cwd.join("nothing-stored-yet/sandbx/sessions"),
-        holds: "the session transcripts a resumed run replays to the model",
-    }];
+    let owned = vec![OwnedPath::new(
+        cwd.join("nothing-stored-yet/sandbx/sessions"),
+        "the session transcripts a resumed run replays to the model",
+        &[],
+    )];
 
     assert!(
         reaches("nothing-stored-yet", &owned),
@@ -691,7 +692,7 @@ fn a_symlinked_home_still_refuses_an_owned_root() {
     unix_fs::symlink(&real, &link).expect("a symlinked home");
 
     // Owned under the link, granted through the real path: two strings, one directory.
-    let owned = owned_paths(&env(&[("HOME", link.to_str().expect("a UTF-8 home"))]));
+    let owned = owned_paths(&env(&[("HOME", link.to_str().expect("a UTF-8 home"))]), &[]);
 
     assert!(
         reaches(&real, &owned),
@@ -745,11 +746,14 @@ fn a_home_outside_the_system_floor_passes_it() {
 /// with the default environment resumes from, and `~/.config` the key it spends.
 #[test]
 fn an_xdg_override_still_owns_the_default_roots() {
-    let owned: Vec<PathBuf> = owned_paths(&env(&[
-        ("HOME", "/home/u"),
-        ("XDG_STATE_HOME", "/srv/p/state"),
-        ("XDG_CONFIG_HOME", "/srv/p/config"),
-    ]))
+    let owned: Vec<PathBuf> = owned_paths(
+        &env(&[
+            ("HOME", "/home/u"),
+            ("XDG_STATE_HOME", "/srv/p/state"),
+            ("XDG_CONFIG_HOME", "/srv/p/config"),
+        ]),
+        &[],
+    )
     .into_iter()
     .map(|owned| owned.path)
     .collect();
@@ -789,7 +793,7 @@ fn a_hard_link_to_the_credential_file_is_refused() {
     let link = home.join("not-the-key.toml");
     fs::hard_link(config.join("credentials.toml"), &link).expect("a hard link");
 
-    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]));
+    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]), &[]);
 
     assert!(
         reaches(&link, &owned),
@@ -809,7 +813,7 @@ fn an_unrelated_object_reaches_no_owned_path() {
     fs::create_dir_all(&sibling).expect("a project directory");
     fs::write(home.join("notes.txt"), "").expect("a file under the home");
 
-    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]));
+    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]), &[]);
 
     for granted in [sibling, home.join("notes.txt")] {
         assert!(
@@ -847,18 +851,43 @@ fn a_bind_source_is_a_spelling_of_what_it_holds() {
 /// The btrfs top-level subvolume mounted for maintenance holds `@home` as a directory, with
 /// the same device in mountinfo whatever `stat` says of each subvolume.
 #[test]
-fn a_top_level_subvolume_is_a_spelling_of_every_subvolume() {
+fn a_top_level_subvolume_spells_every_subvolume() {
     let mountinfo = b"30 1 0:31 /@ / rw - btrfs /dev/sda2 rw\n\
                       31 30 0:31 /@home /home rw - btrfs /dev/sda2 rw\n\
                       32 30 0:31 / /mnt/top rw - btrfs /dev/sda2 rw\n";
 
-    assert_eq!(
-        spelled("/home/u/.config/sandbx", mountinfo),
-        [
-            PathBuf::from("/home/u/.config/sandbx"),
-            PathBuf::from("/mnt/top/@home/u/.config/sandbx"),
-        ],
+    assert!(
+        spelled("/home/u/.config/sandbx", mountinfo)
+            .contains(&PathBuf::from("/mnt/top/@home/u/.config/sandbx")),
         "the top-level mount is not a spelling of the subvolume under it"
+    );
+}
+
+/// A mount stacked over `/` after `/home` was mounted hides it, so the deepest mount point
+/// is not the one holding the path; every mount above it is taken as a holder instead,
+/// which can only add spellings.
+#[test]
+fn a_shadowed_mount_hides_no_spelling() {
+    let mountinfo = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                      40 22 8:2 / /home rw - ext4 /dev/sda2 rw\n\
+                      50 22 8:3 / / rw - ext4 /dev/sda3 rw\n\
+                      60 50 8:3 /home /srv/h rw - ext4 /dev/sda3 rw\n";
+
+    assert!(
+        spelled("/home/u/.config", mountinfo).contains(&PathBuf::from("/srv/h/u/.config")),
+        "the mount stacked on top was not taken for a holder"
+    );
+}
+
+/// The table is what every grant is checked against for a second spelling, so one that
+/// cannot be read refuses the run rather than checking against no mounts at all.
+#[test]
+fn an_unreadable_mount_table_refuses() {
+    let error = mount_table(&missing()).expect_err("a mount table that does not exist");
+
+    assert!(
+        matches!(error, PolicyError::MountsUnreadable { .. }),
+        "{error} is not the unreadable-mount-table refusal"
     );
 }
 
