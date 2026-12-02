@@ -8,7 +8,7 @@
 use std::env;
 
 use sandbx_anthropic::AnthropicClient;
-use sandbx_approval::CallGate;
+use sandbx_approval::{CallGate, Settled};
 use sandbx_event::AgentEvent;
 use sandbx_prompt::{Prompt, Thinking};
 use sandbx_provider::{EventStream, ProviderError};
@@ -29,8 +29,9 @@ pub(super) trait Front: Notes {
     /// The turn's three seams, borrowed together for one request loop: where each event
     /// goes, the gate every call is put to, and the stop it is raced against.
     ///
-    /// Called again for the wrap-up round, whose gate is asked nothing and only reports.
-    /// `allowed` is the driver's to pass, so one `--allow-tool` cannot be read twice.
+    /// Called once per turn: `agent-run`'s gate takes the terminal it asks on, and a second
+    /// one would allow every argv-approved call unasked. `allowed` is the driver's to pass,
+    /// so one `--allow-tool` cannot be read twice.
     fn split<'a>(
         &'a mut self,
         allowed: Option<&'a [BuiltinTool]>,
@@ -40,8 +41,17 @@ pub(super) trait Front: Notes {
         impl Future<Output = Stopped>,
     );
 
-    /// The turn ran out after `rounds`, and the wrap-up round is about to be asked.
-    fn wrapping(&mut self, rounds: usize);
+    /// The wrap-up round's seams, the turn having run out after `rounds`: where each event
+    /// goes, where a refused call is reported, and the stop. A sink and not a gate, that
+    /// round's gate being `wrapup`'s and allowing nothing.
+    fn wrap_up(
+        &mut self,
+        rounds: usize,
+    ) -> (
+        impl FnMut(&AgentEvent),
+        impl FnMut(Settled<'_>),
+        impl Future<Output = Stopped>,
+    );
 
     /// The turn ended, and `said` accounts for how.
     fn close(&mut self, said: &[String]);
@@ -157,21 +167,14 @@ pub(super) async fn drive<F: Front>(
                 (first, stop(stopped, false))
             }
             TurnStop::RoundLimit { rounds } if !args.no_wrap_up => {
-                front.wrapping(rounds);
-
                 // A stop of its own and not the first round's: the turn before it has
                 // finished, so a stop here costs the wrap-up's prose and nothing else.
                 let wrapped = {
-                    let (observe, mut gate, stop) = front.split(allowed);
+                    let (observe, settle, stop) = front.wrap_up(rounds);
                     tokio::select! {
-                        wrapped = wrapup::run(
-                            &mut open,
-                            ctx,
-                            turn,
-                            &first,
-                            observe,
-                            |call| gate.settled(call),
-                        ) => Ok(wrapped),
+                        wrapped = wrapup::run(&mut open, ctx, turn, &first, observe, settle) => {
+                            Ok(wrapped)
+                        }
                         stopped = stop => Err(stopped),
                     }
                 };
