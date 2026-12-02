@@ -267,7 +267,25 @@ impl Front for Recording<'_> {
         )
     }
 
-    fn wrapping(&mut self, _: usize) {}
+    fn wrap_up(
+        &mut self,
+        _: usize,
+    ) -> (
+        impl FnMut(&AgentEvent),
+        impl FnMut(Settled<'_>),
+        impl Future<Output = Stopped>,
+    ) {
+        let Record { written, said } = &mut *self.record;
+        (
+            move |event: &AgentEvent| {
+                if let AgentEvent::Text { delta } = event {
+                    written.push_str(delta);
+                }
+            },
+            move |call: Settled<'_>| said.push(gate::line(call)),
+            self.stop.stopped(),
+        )
+    }
 
     fn close(&mut self, said: &[String]) {
         self.record.said.extend_from_slice(said);

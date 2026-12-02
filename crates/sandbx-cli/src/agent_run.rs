@@ -12,7 +12,7 @@
 use std::future;
 use std::io::{self, Write};
 
-use sandbx_approval::CallGate;
+use sandbx_approval::{CallGate, Settled};
 use sandbx_core::SandboxPolicy;
 use sandbx_event::AgentEvent;
 use sandbx_screen::Reasoning;
@@ -29,7 +29,7 @@ use crate::{AgentError, Grants, PolicyError};
 use super::Device;
 use super::drive::{self, Front};
 use super::gate::{self, tool_name};
-use super::prompt::{Approve, Notes, Stderr, Terminal};
+use super::prompt::{Approve, Notes, Stderr, Terminal, to_stderr};
 use super::render::Render;
 
 /// The model asked when `--model` is not given.
@@ -376,8 +376,6 @@ impl<W: Write, E: Write> Lines<W, E> {
 }
 
 impl<W: Write, E: Write> Front for Lines<W, E> {
-    /// The wrap-up round's gate finds the terminal taken, so it reports to stderr: that
-    /// round asks nobody.
     fn split<'a>(
         &'a mut self,
         allowed: Option<&'a [BuiltinTool]>,
@@ -396,8 +394,22 @@ impl<W: Write, E: Write> Front for Lines<W, E> {
         )
     }
 
-    fn wrapping(&mut self, _: usize) {
-        self.render.separate();
+    /// Refusals to stderr: that round asks nobody, so it has no terminal to write to either.
+    fn wrap_up(
+        &mut self,
+        _: usize,
+    ) -> (
+        impl FnMut(&AgentEvent),
+        impl FnMut(Settled<'_>),
+        impl Future<Output = Stopped>,
+    ) {
+        let render = &mut self.render;
+        render.separate();
+        (
+            move |event: &AgentEvent| render.event(event),
+            |call: Settled<'_>| to_stderr(&gate::line(call)),
+            future::pending(),
+        )
     }
 
     fn close(&mut self, said: &[String]) {

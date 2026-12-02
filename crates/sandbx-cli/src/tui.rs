@@ -217,13 +217,30 @@ impl Front for Drawn {
         )
     }
 
-    /// Ahead of the request: the status bar counts this round too, and would otherwise read
-    /// one past `--max-rounds` with nothing saying why.
-    fn wrapping(&mut self, rounds: usize) {
+    /// A refused call has no row to replace, so its line lands as a note.
+    fn wrap_up(
+        &mut self,
+        rounds: usize,
+    ) -> (
+        impl FnMut(&AgentEvent),
+        impl FnMut(Settled<'_>),
+        impl Future<Output = Stopped>,
+    ) {
+        // Ahead of the request: the status bar counts this round too, and would otherwise
+        // read one past `--max-rounds` with nothing saying why.
         self.note(&format!(
             "sandbx: out of rounds after {}; asking once more, with no tool",
             counted(rounds)
         ));
+
+        let Self { pane, keys, .. } = self;
+        let pane = &*pane;
+        let mut notes = pane;
+        (
+            move |event: &AgentEvent| paint(pane, |transcript| transcript.event(event)),
+            move |call: Settled<'_>| notes.note(&gate::line(call)),
+            keys.stop(),
+        )
     }
 
     /// Noted from here on and never drawn: the screen is about to go, and a paint here is a
