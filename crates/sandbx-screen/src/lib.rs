@@ -121,10 +121,13 @@ impl<B: Backend<Error = io::Error>> View<B> {
     }
 
     /// Put `lines` up as the question, and say whether the operator can read it: drawn, on a
-    /// screen still open, in a window that fits it.
+    /// screen still open, in a window that fits it. No lines is no question, so never true:
+    /// `question_fits` says an absent question fits.
+    #[must_use]
     fn ask(&mut self, lines: &[&str]) -> bool {
         self.paint(|transcript| transcript.ask(lines));
-        !self.closed && self.failed.is_none() && self.fits()
+        // After the paint, so a failure of the question's own draw counts.
+        !lines.is_empty() && !self.closed && self.failed.is_none() && self.fits()
     }
 
     /// False where the window is too small for the question, or cannot be read.
