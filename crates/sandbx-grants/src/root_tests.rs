@@ -776,3 +776,46 @@ fn the_default_environment_adds_no_duplicate() {
         "the default environment repeated a root"
     );
 }
+
+/// #546: a hard link is a second spelling of the key with no ancestor in common, so only
+/// the object it names can tell. Unprivileged, so it runs where the bind case cannot.
+#[test]
+fn a_hard_link_to_the_credential_file_is_refused() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let home = directory.path().canonicalize().expect("a resolved home");
+    let config = home.join(".config").join("sandbx");
+    fs::create_dir_all(&config).expect("a config directory");
+    fs::write(config.join("credentials.toml"), "").expect("a credential file");
+    let link = home.join("not-the-key.toml");
+    fs::hard_link(config.join("credentials.toml"), &link).expect("a hard link");
+
+    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]));
+
+    assert!(
+        reaches(&link, &owned),
+        "a hard link to the credential file reached no owned path"
+    );
+}
+
+/// Identity adds refusals and claims nothing else: a sibling of the home, a file under
+/// it and the home's own parent's other children all stay grantable.
+#[test]
+fn an_unrelated_object_reaches_no_owned_path() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let base = directory.path().canonicalize().expect("a resolved base");
+    let home = base.join("home");
+    let sibling = base.join("project");
+    fs::create_dir_all(home.join(".config").join("sandbx")).expect("a config directory");
+    fs::create_dir_all(&sibling).expect("a project directory");
+    fs::write(home.join("notes.txt"), "").expect("a file under the home");
+
+    let owned = owned_paths(&env(&[("HOME", home.to_str().expect("a UTF-8 home"))]));
+
+    for granted in [sibling, home.join("notes.txt")] {
+        assert!(
+            !reaches(&granted, &owned),
+            "{} was taken for an owned path",
+            granted.display()
+        );
+    }
+}

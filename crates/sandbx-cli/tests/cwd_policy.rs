@@ -322,3 +322,78 @@ fn an_xdg_override_still_refuses_the_default_store() {
         "{stderr} does not name the default store"
     );
 }
+
+/// Whether this host denies the bind mount the next test makes, which then asserts nothing.
+/// Reads the sysctl rather than catching `EPERM`, which would skip on a regression too; the
+/// same gate as `sandbx-helper`'s `enforcement_resolver.rs`, root exempt from it.
+fn host_forbids_the_bind() -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    const RESTRICTION: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+    let root = std::fs::metadata("/proc/self").is_ok_and(|proc_self| proc_self.uid() == 0);
+    let restricted = !root
+        && std::fs::read_to_string(RESTRICTION)
+            .is_ok_and(|value| value.trim().parse::<u32>().is_ok_and(|flag| flag != 0));
+
+    if restricted {
+        eprintln!(
+            "SKIPPED: {RESTRICTION} is set, so an unprivileged user namespace holds no \
+             CAP_SYS_ADMIN to bind-mount with, and the second-spelling refusal is untested here"
+        );
+    }
+
+    restricted
+}
+
+/// #546: a bind mount of the home reaches the same objects under a spelling no lexical
+/// comparison relates, in both directions: over the home, and at one transcript inside it.
+#[test]
+fn a_bind_mounted_home_is_refused_in_both_directions() {
+    if host_forbids_the_bind() {
+        return;
+    }
+
+    let base = tempfile::tempdir().expect("a temporary directory");
+    let base = base.path();
+    let home = base.join("home");
+    let alias = base.join("alias");
+    let sessions = home.join(".local/state/sandbx/sessions");
+    std::fs::create_dir_all(&sessions).expect("a session directory");
+    std::fs::create_dir(&alias).expect("a mount point");
+    std::fs::write(sessions.join("01JA.jsonl"), "").expect("a transcript");
+    let home = home.to_str().expect("a UTF-8 home");
+    let alias = alias.to_str().expect("a UTF-8 alias");
+
+    for (granted, reached) in [
+        (
+            alias.to_owned(),
+            format!("{home}/.local/state/sandbx/sessions"),
+        ),
+        (
+            format!("{alias}/.local/state/sandbx/sessions/01JA.jsonl"),
+            format!("{home}/.local/state/sandbx/sessions"),
+        ),
+    ] {
+        let output = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg(r#"mount --bind "$1" "$2" && exec "$3" sandbox-run --allow-read "$4" -- true"#)
+            .args(["sh", home, alias, env!("CARGO_BIN_EXE_sandbx"), &granted])
+            .current_dir(PACKAGE)
+            .env("HOME", home)
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .expect("unshare should start");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert!(
+            !output.status.success(),
+            "{granted} reached the store through a bind mount and was honoured: {stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("refusing to grant {granted}")) && stderr.contains(&reached),
+            "{stderr} is not the owned-path refusal of {granted}, reaching {reached}"
+        );
+    }
+}
