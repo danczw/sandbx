@@ -347,19 +347,21 @@ fn host_allows_the_bind(source: &str, target: &str) -> bool {
 }
 
 /// #546: a bind mount of the home reaches the same objects under a spelling no lexical
-/// comparison relates, in both directions (over the home, and at one transcript inside it),
-/// and from above the mount point, which Landlock lets a command walk through.
+/// comparison relates: over the alias, at one transcript inside it, from above the mount
+/// point, which Landlock lets a command walk through, and from above the bind's source.
 #[test]
 fn a_bind_mounted_home_is_refused_in_both_directions() {
     let base = tempfile::tempdir().expect("a temporary directory");
     let base = base.path();
-    let home = base.join("home");
+    let source = base.join("src");
+    let home = source.join("home");
     let outer = base.join("outer");
     let alias = outer.join("alias");
     let sessions = home.join(".local/state/sandbx/sessions");
     std::fs::create_dir_all(&sessions).expect("a session directory");
     std::fs::create_dir_all(&alias).expect("a mount point");
     std::fs::write(sessions.join("01JA.jsonl"), "").expect("a transcript");
+    let source = source.to_str().expect("a UTF-8 source");
     let home = home.to_str().expect("a UTF-8 home");
     let outer = outer.to_str().expect("a UTF-8 parent");
     let alias = alias.to_str().expect("a UTF-8 alias");
@@ -368,23 +370,27 @@ fn a_bind_mounted_home_is_refused_in_both_directions() {
         return;
     }
 
-    let reached = format!("{home}/.local/state/sandbx/sessions");
-    for granted in [
-        alias.to_owned(),
-        format!("{alias}/.local/state/sandbx/sessions/01JA.jsonl"),
-        outer.to_owned(),
+    for (named_home, granted) in [
+        (home, alias.to_owned()),
+        (
+            home,
+            format!("{alias}/.local/state/sandbx/sessions/01JA.jsonl"),
+        ),
+        (home, outer.to_owned()),
+        (alias, source.to_owned()),
     ] {
         let output = Command::new("unshare")
             .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
             .arg(r#"mount --bind "$1" "$2" && exec "$3" sandbox-run --allow-read "$4" -- true"#)
             .args(["sh", home, alias, env!("CARGO_BIN_EXE_sandbx"), &granted])
             .current_dir(PACKAGE)
-            .env("HOME", home)
+            .env("HOME", named_home)
             .env_remove("XDG_STATE_HOME")
             .env_remove("XDG_CONFIG_HOME")
             .output()
             .expect("unshare should start");
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let reached = format!("{named_home}/.local/state/sandbx/sessions");
 
         assert!(
             !output.status.success(),

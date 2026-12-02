@@ -339,73 +339,111 @@ pub(crate) fn bound_by_resolver(typed: &Path, granted: &Path) -> bool {
 /// Either direction, since Landlock rights cover a subtree. Both callers pass what they
 /// grant: vetting one spelling and granting another is the window this closes.
 ///
-/// By spelling, and then by object, since a bind mount or a second mount of `/home` reaches
-/// the same inodes under a spelling no component comparison relates (#546). A mount point
-/// below the grant counts as the grant's own object, since Landlock lets a command walk
-/// through it. The objects are measured now rather than pinned: a second spelling is a mount
-/// or a hard link, and a sandboxed command can make neither, `mount` being refused by seccomp
-/// and a link out of a directory no rule reaches by Landlock.
+/// Every spelling the mount table gives an owned path is compared, since a bind mount, a
+/// second mount of `/home` or a btrfs top-level mount reaches the same files under a name no
+/// resolving relates (#546). A hard link is one more spelling, of a file, which only the
+/// object tells; it is caught where the grant names it, not where a granted tree holds it.
+/// Both are read now rather than pinned to the vet: a sandboxed command can make neither,
+/// `mount` being refused by seccomp and a link out of a directory no rule reaches by Landlock.
 pub(crate) fn reaches_owned<'a>(
     granted: &ResolvedPath,
     owned: &'a [OwnedPath],
 ) -> Option<&'a OwnedPath> {
     let granted = granted.path();
-    // No `/proc` means no mounts to read, and no run either: the helper is re-executed
-    // through `/proc/self/exe` (#149).
-    let mounts = fs::read_to_string(MOUNTINFO)
-        .map(|mountinfo| mount_points(&mountinfo))
+    // No `/proc` means no mount table, and no run either: the helper is re-executed through
+    // `/proc/self/exe` (#149).
+    let mounts = fs::read(MOUNTINFO)
+        .map(|mountinfo| mounts(&mountinfo))
         .unwrap_or_default();
-    let exposed: Vec<(u64, u64)> = iter::once(granted)
-        .chain(
-            mounts
-                .iter()
-                .map(PathBuf::as_path)
-                .filter(|mount| mount.starts_with(granted)),
-        )
-        .filter_map(object)
-        .collect();
+    let granted_object = object(granted);
 
     owned.iter().find(|owned| {
         let path = resolved(&owned.path);
         let path = path.path();
 
-        path.starts_with(granted)
-            || granted.starts_with(path)
-            // Each object against the other's lineage, never lineage against lineage: both
-            // hold `/`, which would make every grant reach.
-            || lineage(path).any(|held| exposed.contains(&held))
-            || object(path).is_some_and(|owned| lineage(granted).any(|held| held == owned))
+        iter::once(path.to_path_buf())
+            .chain(spellings(path, &mounts))
+            .any(|spelling| spelling.starts_with(granted) || granted.starts_with(&spelling))
+            || granted_object.is_some_and(|granted| object(path) == Some(granted))
     })
 }
 
 /// Where the kernel lists this process's mounts.
 const MOUNTINFO: &str = "/proc/self/mountinfo";
 
-/// Every mount point in `mountinfo`, its fifth field, with the kernel's `\ooo` escapes for
-/// space, tab, newline and backslash undone.
-pub(crate) fn mount_points(mountinfo: &str) -> Vec<PathBuf> {
+/// One line of [`MOUNTINFO`]: which filesystem, which directory of it, and where it shows.
+#[derive(Debug)]
+pub(crate) struct Mount {
+    device: Vec<u8>,
+    root: PathBuf,
+    point: PathBuf,
+}
+
+/// The mounts `mountinfo` lists, in its order. Bytes, not `str`: the kernel passes every
+/// byte but the four it escapes raw, so one mount point that is not UTF-8 would otherwise
+/// cost the whole table.
+pub(crate) fn mounts(mountinfo: &[u8]) -> Vec<Mount> {
     mountinfo
-        .lines()
-        .filter_map(|line| line.split(' ').nth(4))
-        .map(|field| {
-            let field = field.as_bytes();
-            let mut path = Vec::with_capacity(field.len());
-            let mut at = 0;
-            while at < field.len() {
-                let escaped = field
-                    .get(at + 1..at + 4)
-                    .filter(|_| field[at] == b'\\')
-                    .and_then(|digits| std::str::from_utf8(digits).ok())
-                    .and_then(|digits| u8::from_str_radix(digits, 8).ok());
-                if let Some(byte) = escaped {
-                    path.push(byte);
-                    at += 4;
-                } else {
-                    path.push(field[at]);
-                    at += 1;
-                }
-            }
-            PathBuf::from(OsString::from_vec(path))
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| {
+            // `id parent major:minor root point …`
+            let mut fields = line.split(|&byte| byte == b' ').skip(2);
+            Some(Mount {
+                device: fields.next()?.to_vec(),
+                root: unescaped(fields.next()?),
+                point: unescaped(fields.next()?),
+            })
+        })
+        .collect()
+}
+
+/// A mountinfo path field with the kernel's `\ooo` escapes for space, tab, newline and
+/// backslash undone.
+fn unescaped(field: &[u8]) -> PathBuf {
+    let mut path = Vec::with_capacity(field.len());
+    let mut at = 0;
+    while let Some(&byte) = field.get(at) {
+        let escaped = field
+            .get(at + 1..at + 4)
+            .filter(|_| byte == b'\\')
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+        if let Some(byte) = escaped {
+            path.push(byte);
+            at += 4;
+        } else {
+            path.push(byte);
+            at += 1;
+        }
+    }
+    PathBuf::from(OsString::from_vec(path))
+}
+
+/// Where else `path` shows, through `mounts`: under every other mount of the filesystem
+/// holding it whose root holds it, and at every mount point of something inside it.
+///
+/// The holding mount is the last listed at the deepest point, the one on top. The kernel
+/// lists each mount once with the device of its superblock, so btrfs subvolumes share one,
+/// unlike what `stat` reports of them.
+pub(crate) fn spellings(path: &Path, mounts: &[Mount]) -> Vec<PathBuf> {
+    let Some(holding) = mounts
+        .iter()
+        .filter(|mount| path.starts_with(&mount.point))
+        .max_by_key(|mount| mount.point.components().count())
+    else {
+        return Vec::new();
+    };
+    let Ok(below) = path.strip_prefix(&holding.point) else {
+        return Vec::new();
+    };
+    let inner = holding.root.join(below);
+
+    mounts
+        .iter()
+        .filter(|mount| mount.device == holding.device)
+        .filter_map(|mount| match inner.strip_prefix(&mount.root) {
+            Ok(rest) => Some(mount.point.join(rest)),
+            Err(_) => mount.root.starts_with(&inner).then(|| mount.point.clone()),
         })
         .collect()
 }
@@ -415,11 +453,6 @@ fn object(path: &Path) -> Option<(u64, u64)> {
     fs::metadata(path)
         .ok()
         .map(|metadata| (metadata.dev(), metadata.ino()))
-}
-
-/// The objects `path` and each of its ancestors name now, skipping any that name nothing.
-fn lineage(path: &Path) -> impl Iterator<Item = (u64, u64)> + '_ {
-    path.ancestors().filter_map(object)
 }
 
 /// Whether a path every run is granted, `floor`, reaches one of `owned`.
