@@ -133,14 +133,15 @@ impl SandboxedCommand {
         self
     }
 
-    /// Build the exact command line that will be run. Spawning it yourself carries two
-    /// obligations: the argv contains `AUDIT_STDIN_FLAG`, telling the helper its stdin is a
-    /// channel for audit records, and only [`output`](Self::output) sets that pipe up — with
-    /// fd 0 a terminal, a degradation is written there as if the command had produced it. And
-    /// the start directory is not in the argv: `output` chdirs to the policy's
-    /// [`working_root`](SandboxPolicy::working_root), so spawning from here inherits your own
-    /// and may begin somewhere the policy refuses — spawn it from this process too, since the
-    /// default helper path resolves against whichever process execs it.
+    /// Build the exact command line that will be run. Spawning it yourself carries three
+    /// obligations. Spawn it from this process: the argv names this process as the helper's
+    /// parent, which the helper refuses to run without, and the default helper path resolves
+    /// against whichever process execs it. The argv contains `AUDIT_STDIN_FLAG`, telling the
+    /// helper its stdin is a channel for audit records, and only [`output`](Self::output)
+    /// sets that pipe up — with fd 0 a terminal, a degradation is written there as if the
+    /// command had produced it. And the start directory is not in the argv: `output` chdirs
+    /// to the policy's [`working_root`](SandboxPolicy::working_root), so spawning from here
+    /// inherits your own and may begin somewhere the policy refuses.
     pub fn command_line(&self) -> Result<CommandLine, SandboxError> {
         // Here and not in `output`: an embedder spawning this argv itself has to meet the
         // same refusal, `SECURITY.md`'s claim being made at this level.
@@ -154,10 +155,13 @@ impl SandboxedCommand {
         }
 
         let helper = self.helper.clone().map_or_else(self_exe, Ok)?;
-        // Ahead of the policy, where `exec_sandboxed` splits it off before decoding, and
-        // unconditional because both spawn paths below set the pipe up.
-        let mut argv: Vec<OsString> =
-            vec![HELPER_FLAG.into(), crate::helper::AUDIT_STDIN_FLAG.into()];
+        // Ahead of the policy, where `exec_sandboxed` splits both off before decoding. The
+        // audit flag is unconditional because both spawn paths below set the pipe up.
+        let mut argv: Vec<OsString> = vec![
+            HELPER_FLAG.into(),
+            std::process::id().to_string().into(),
+            crate::helper::AUDIT_STDIN_FLAG.into(),
+        ];
 
         argv.extend(HelperArgs::encode(
             &self.policy,

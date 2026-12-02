@@ -1,6 +1,7 @@
 //! Applies a sandbox policy to itself, then runs the requested command as its child. Usage:
-//! `sandbx-helper --sandbx-core-exec [POLICY]... -- PROGRAM [ARGS]...`, the policy flags
-//! being whatever [`sandbx_core::HelperArgs`] encodes, in a two-stage supervisor the second
+//! `sandbx-helper --sandbx-core-exec PARENT_PID [POLICY]... -- PROGRAM [ARGS]...`, the
+//! parent pid being the caller's own and the policy flags whatever
+//! [`sandbx_core::HelperArgs`] encodes, in a two-stage supervisor the second
 //! stage ([`sandbx_core::HELPER_INNER_FLAG`]) describes. Standalone so the enforcement path
 //! tests end-to-end; a shipped sandbx re-execs into [`sandbx_core::with_helper_dispatch`] instead.
 

@@ -8,7 +8,7 @@
 //! requirement across a module boundary.
 
 use super::hardening::{
-    bind_lifetime_to_supervisor, confirm_supervisor, prepare_supervisor, set_no_new_privs,
+    bind_lifetime_to_parent, confirm_parent, prepare_supervisor, set_no_new_privs,
 };
 use super::ruleset::{
     FsRule, Requested, RequestedNet, enforcement_verdict, landlock_failed, open_grant, requested,
@@ -68,10 +68,16 @@ fn report(records: &str) {
 /// channel, and every refusal inside here is a
 /// [`HelperRefusal`](crate::HelperRefusal), so nothing it returns is dropped unreported.
 fn start_inner_stage(
+    harness: &OsStr,
     exe: PathBuf,
     argv: &[OsString],
     audit_on_stdin: bool,
 ) -> Result<Child, SandboxError> {
+    // First, for the window `bind_lifetime_to_parent` describes; inside the region that
+    // reports, so a harness found gone is a refusal on the trail and not an exit 1.
+    bind_lifetime_to_parent()?;
+    confirm_parent(harness)?;
+
     // Decoded for this stage's own use: the unshare flags depend on whether the policy
     // grants network. The argv is passed on verbatim — a re-encode would be a second chance
     // for the policy to drift on its way to the stage that enforces it.
@@ -132,9 +138,15 @@ fn start_inner_stage(
 /// return is an error, and the caller must exit non-zero rather than fall through to
 /// running the command unrestricted.
 pub(crate) fn exec_sandboxed(argv: &[OsString]) -> Result<Infallible, SandboxError> {
+    // The harness's pid, positional ahead of the policy as the supervisor's is in
+    // `exec_inner`, and for the same reason.
+    let (harness, argv) = argv.split_first().ok_or(SandboxError::BadHelperArgs {
+        detail: "helper mode without a parent pid",
+    })?;
+
     // Split off before `decode`, which refuses a flag it does not recognise. Not part of
-    // the policy grammar, for the reason the supervisor pid is not (see `exec_inner`): it
-    // describes how to report, not what the command may do.
+    // the policy grammar, for the reason the pid above is not: it describes how to report,
+    // not what the command may do.
     let (audit_on_stdin, argv) = match argv.split_first() {
         Some((flag, rest)) if flag == AUDIT_STDIN_FLAG => (true, rest),
         _ => (false, argv),
@@ -145,7 +157,7 @@ pub(crate) fn exec_sandboxed(argv: &[OsString]) -> Result<Infallible, SandboxErr
     // than a second lookup of the name.
     let exe = crate::command::self_exe()?;
 
-    let started = start_inner_stage(exe, argv, audit_on_stdin);
+    let started = start_inner_stage(harness, exe, argv, audit_on_stdin);
 
     // Without this the trail cannot tell a refusal from a command that ran and exited 1:
     // this stage exits non-zero and the parent has only that status (#160).
@@ -269,13 +281,13 @@ fn restrict_and_spawn(
 ) -> Result<nix::unistd::Pid, SandboxError> {
     let request = HelperArgs::decode(argv)?;
 
-    bind_lifetime_to_supervisor()?;
-    confirm_supervisor(supervisor)?;
+    bind_lifetime_to_parent()?;
+    confirm_parent(supervisor)?;
 
     // A check, not a re-narrowing: `spawn::command` narrows by construction, so clearing
     // again would leave `environ` identical and say nothing. A caller reaching this stage
     // directly (`HELPER_INNER_FLAG` is no trust boundary) arrives with a full environment
-    // and is refused here rather than narrowed. Not folded into `confirm_supervisor`, a
+    // and is refused here rather than narrowed. Not folded into `confirm_parent`, a
     // liveness check and no trust boundary either.
     //
     // An error and not an `assert!`: a helper run must end by running the command or by

@@ -168,6 +168,7 @@ fn malformed_arguments_do_not_run_the_command() {
     let output = Command::new(env!("CARGO_BIN_EXE_sandbx-helper"))
         .args([
             sandbx_core::HELPER_FLAG,
+            &std::process::id().to_string(),
             "--not-a-flag",
             "--",
             "/bin/touch",
@@ -184,7 +185,7 @@ fn malformed_arguments_do_not_run_the_command() {
 }
 
 /// The stage refuses unless the pid it was told to expect is still its parent;
-/// `confirm_supervisor` has why, and why it reads `/proc/self/stat`.
+/// `confirm_parent` has why, and why it reads `/proc/self/stat`.
 #[test]
 fn the_inner_stage_refuses_a_foreign_supervisor() {
     // Bound, not a temporary: `tempdir().path()` drops the directory at the end of the
@@ -215,8 +216,41 @@ fn the_inner_stage_refuses_a_foreign_supervisor() {
     // unrecognised flag instead.
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("supervisor"),
+        stderr.contains("is gone"),
         "the refusal must say the supervisor is the reason, got: {stderr}"
+    );
+}
+
+/// Stage 1 holds its own parent to the same check, so a harness gone before the parent
+/// death signal was armed leaves no command running (#540). Pid 1 is never the test's own.
+#[test]
+fn the_outer_stage_refuses_a_foreign_harness() {
+    let dir = scratch();
+    let marker = dir.path().join("should-not-exist");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_sandbx-helper"))
+        .args([
+            sandbx_core::HELPER_FLAG,
+            "1",
+            "--",
+            "/bin/touch",
+            marker.to_str().unwrap(),
+        ])
+        .output()
+        .expect("helper should start");
+
+    assert!(
+        !output.status.success(),
+        "the outer stage ran without the harness watching it"
+    );
+    assert!(
+        !marker.exists(),
+        "the outer stage ran the command despite having no harness"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("is gone"),
+        "the refusal must say the harness is the reason, got: {stderr}"
     );
 }
 
@@ -636,6 +670,7 @@ fn a_symlinked_policy_root_is_refused_and_its_target_is_not() {
 
     let via_link = Command::new(env!("CARGO_BIN_EXE_sandbx-helper"))
         .arg(sandbx_core::HELPER_FLAG)
+        .arg(std::process::id().to_string())
         .args(&forged)
         .output()
         .expect("helper should start");
@@ -998,6 +1033,7 @@ fn an_imposed_value_beats_an_allowlisted_one() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_sandbx-helper"))
         .arg(sandbx_core::HELPER_FLAG)
+        .arg(std::process::id().to_string())
         .args(HelperArgs::encode(&policy, "/usr/bin/env", &[], None))
         .env("RES_OPTIONS", "attempts:9")
         .output()

@@ -51,12 +51,12 @@ fn a_paren_in_the_executable_name_truncates_nothing() {
     );
 }
 
-/// The one way [`confirm_supervisor`] could fail open: `) 1 2 3` makes the numeric fields
+/// The one way [`confirm_parent`] could fail open: `) 1 2 3` makes the numeric fields
 /// look like they start three tokens early, so a left-counting parse returns a short,
 /// plausible integer that could *agree* with the expected pid.
 ///
 /// Robustness, not a defence against a chosen name: the line is this process's own and
-/// `confirm_supervisor` runs before the `exec`, so field 2 is sandbx's helper binary.
+/// `confirm_parent` runs before the `exec`, so field 2 is sandbx's helper binary.
 #[test]
 fn an_executable_name_shaped_like_a_field_is_not_one() {
     let stat = stat_line(") 1 2 3");
@@ -69,7 +69,7 @@ fn an_executable_name_shaped_like_a_field_is_not_one() {
 }
 
 /// Counting from the left finds a fourth token in the first case, and would hand
-/// [`confirm_supervisor`] a pid out of an unparseable line.
+/// [`confirm_parent`] a pid out of an unparseable line.
 #[test]
 fn a_line_with_no_executable_name_yields_nothing() {
     for stat in ["4242 bash S 1234 4242", "not a stat line", ""] {
@@ -98,7 +98,7 @@ fn a_line_that_stops_before_the_parent_yields_nothing() {
 /// neighbouring field can equal the parent, and under a test harness `pgrp` usually does.
 ///
 /// Against `status` and not `getppid`, which reports 0 for PID 1 of a nested pid namespace —
-/// the skew [`confirm_supervisor`] works around — and so would break inside the sandbox.
+/// the skew [`confirm_parent`] works around — and so would break inside the sandbox.
 ///
 /// A parent exiting between the two reads would split the answer; unguarded, cargo being
 /// the parent and outliving the harness.

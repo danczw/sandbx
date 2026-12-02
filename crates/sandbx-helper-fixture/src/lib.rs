@@ -81,6 +81,7 @@ pub fn run_pinned(
 
     command
         .arg(sandbx_core::HELPER_FLAG)
+        .arg(std::process::id().to_string())
         .args(HelperArgs::encode(policy, program, &owned, pin))
         .output()
         .expect("helper should start")

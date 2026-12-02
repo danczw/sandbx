@@ -182,7 +182,7 @@ fn the_command_inherits_no_other_end_of_the_channel() {
 
 /// Driven by hand because `SandboxedCommand` builds a well-formed argv and a live
 /// supervisor by construction: pid 1 is a supervisor claim no stage can legally receive,
-/// so `confirm_supervisor` refuses on every host. `env_clear` removes the inner stage's
+/// so `confirm_parent` refuses on every host. `env_clear` removes the inner stage's
 /// environment check as a second reason this could fail, and the stderr assertion
 /// attributes the record, several steps here returning `namespace_setup_failed`.
 #[test]
@@ -221,7 +221,7 @@ fn a_refusal_before_the_exec_names_itself_on_the_channel() {
         "the stage ran the command instead of refusing a foreign supervisor: {stderr}"
     );
     assert!(
-        stderr.contains("the supervisor process is gone"),
+        stderr.contains("sandbox stage is gone"),
         "the stage refused for some other reason, so this says nothing about #157: {stderr}"
     );
     assert_eq!(
@@ -244,6 +244,7 @@ fn stage_1_names_its_own_refusal_on_the_channel() {
     helper
         .args([
             sandbx_core::HELPER_FLAG,
+            &std::process::id().to_string(),
             "--sandbx-audit-stdin",
             "--not-a-flag",
         ])
