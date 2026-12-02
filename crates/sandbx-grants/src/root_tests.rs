@@ -864,8 +864,7 @@ fn a_top_level_subvolume_spells_every_subvolume() {
 }
 
 /// A mount stacked over `/` after `/home` was mounted hides it, so the deepest mount point
-/// is not the one holding the path; every mount above it is taken as a holder instead,
-/// which can only add spellings.
+/// is not the one holding the path.
 #[test]
 fn a_shadowed_mount_hides_no_spelling() {
     let mountinfo = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
