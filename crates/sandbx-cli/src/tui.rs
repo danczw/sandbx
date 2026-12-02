@@ -191,9 +191,6 @@ impl Drawn {
 }
 
 impl Front for Drawn {
-    /// The modal is built after the keys, being what its answers are read from. The stop
-    /// kills a running `bash`, leaves a read-only call running and waits for a `write` or
-    /// `edit`, so the call it stood on settles, and is drawn, before the turn returns (#26).
     fn split<'a>(
         &'a mut self,
         allowed: Option<&'a [BuiltinTool]>,
