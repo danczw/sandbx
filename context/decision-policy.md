@@ -1092,13 +1092,15 @@ run the policy was derived for.
 A second mount is a spelling no resolving relates: a bind of `/home` at
 `/mnt/h`, the source it was bound from, the same filesystem mounted twice, or a
 btrfs top-level subvolume holding `@home` reaches the same files with no symlink
-between them (#546). So `spellings` reads `/proc/self/mountinfo`, finds the
-mount holding the owned path and where in its filesystem the path sits, and
-names it again under every other mount of that device whose root holds it, and
-at every mount point of something inside it. Each spelling then gets the same
-both-direction `starts_with` as the resolved path. `--allow-read /mnt` over the
-bind at `/mnt/h` is refused because a spelling sits under it, though Landlock
-would let the command walk there with neither name typed.
+between them (#546). So `spellings` reads `/proc/self/mountinfo`, takes every
+mount at or above the owned path as a holder and where in its filesystem the
+path sits, and names it again under every other mount of that device whose root
+holds it, and at every mount point of something inside it. Every holder and not
+only the deepest, because a mount stacked later on a shallower point hides the
+deeper one, and a holder too many only adds spellings. Each spelling then gets
+the same both-direction `starts_with` as the resolved path. `--allow-read /mnt`
+over the bind at `/mnt/h` is refused because a spelling sits under it, though
+Landlock would let the command walk there with neither name typed.
 
 The device is the mountinfo one, of the superblock, not what `stat` says: btrfs
 gives each subvolume its own `st_dev` but lists every mount of the filesystem
@@ -1119,10 +1121,14 @@ The same comparison decides a hard link, a spelling of a file that no table
 lists, where the grant names it. A hard link inside a granted tree stays a
 non-claim, since finding one means walking every file under the grant.
 
-The table and the objects are read at the comparison rather than pinned to the
-vet. A second spelling is a mount or a hard link, and the sandboxed command can
-make neither: `mount` is in the seccomp blocklist, and Landlock refuses a link
-out of a directory no rule reaches.
+The table is read once per run and the spellings and ancestor objects measured
+once, by `owned_paths`, so the floor, the working directory and every flag are
+judged against one snapshot. A table that cannot be read refuses the run
+(`MountsUnreadable`) rather than checking against no mounts, which would drop
+every second spelling silently. Read when the run starts rather than pinned to
+the vet: a second spelling is a mount or a hard link, and the sandboxed command
+can make neither, `mount` being in the seccomp blocklist and a link out of a
+directory no rule reaches refused by Landlock.
 
 A working directory that cannot be read refuses the relative grant rather than
 standing in as nothing, which would leave it matching no owned path (#203). An
@@ -1258,8 +1264,11 @@ the answer is to grant the trees the command needs.
 Nothing else narrows. A grant over a project tree, a scratch directory, `/usr`,
 `/tmp` or `/etc` derives as it would without the check, and no subcommand gains a
 policy difference. The exceptions are a `$HOME` under the system floor, which
-refuses every run, and a grant over the default roots under `$HOME` while an
-`XDG_*` override is set, which is refused like any other.
+refuses every run, a grant over the default roots under `$HOME` while an
+`XDG_*` override is set, and a grant over a second name the host's mounts give
+the store. That last one is met on every WSL2 host: `/mnt/wslg/distro` is a bind
+of `/`, so `--allow-read /mnt`, the reach for `/mnt/c`, is refused, correctly,
+since the command could walk to the key through it. Grant `/mnt/c` instead.
 
 ### What was rejected for an owned path
 
@@ -1318,9 +1327,10 @@ spellings dropped from reaches_owned
 
 object arm deleted
    ──► a_hard_link_to_the_credential_file_is_refused      fails
-       a_bound_parent_of_a_mounted_home_is_refused        fails
+       a_bound_parent_of_a_mounted_home_is_refused        fails   ◄── local only
 ```
 
-The bind case needs a bind mount in a user namespace, which CI's runners
-withhold, so it skips there; the `spellings` unit tests over a written mount
-table are what CI runs of it.
+Both bind tests need a bind mount in a user namespace, which CI's runners
+withhold, so they skip there. On CI the `spellings` unit tests over a written
+mount table guard the spellings, and the hard-link test alone guards the object
+arm.
