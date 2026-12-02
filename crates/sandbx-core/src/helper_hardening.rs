@@ -47,6 +47,9 @@ pub(super) fn prepare_supervisor(
         });
     }
 
+    // After the parent death signal is armed, which survives this: `commit_creds` clears it
+    // unless the new capabilities are a subset of the old, and a user namespace owned by our
+    // own euid counts as one (`cred_cap_issubset`). A uid change here would disarm it.
     degraded.extend(isolate(policy)?);
 
     // Between the unshare and the capability drops: the mounts need the namespace `isolate`
@@ -82,8 +85,8 @@ pub(super) fn prepare_supervisor(
 /// hold only while it never `exec`s and stays single-threaded — see
 /// [`exec_inner`](super::exec_inner).
 ///
-/// Set before anything else in a stage, so the window in which the parent could die
-/// unnoticed is as short as the kernel allows. [`confirm_parent`] is what closes it.
+/// Armed before the stage does any work of its own, keeping the window in which the parent
+/// could die unnoticed short; [`confirm_parent`] is what closes it.
 pub(super) fn bind_lifetime_to_parent() -> Result<(), SandboxError> {
     nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL).map_err(|errno| {
         SandboxError::NamespaceSetupFailed {

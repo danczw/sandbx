@@ -44,6 +44,8 @@ pub(crate) fn execute(input: BashInput, ctx: &ExecutionContext) -> Result<ToolOu
         .map_err(|error| sandbox_error(&input.command, error))?;
 
     let limits = ctx.limits();
+    // `sandboxed_command` keeps one byte past the bound, so more than it means the harness
+    // dropped the rest. A command printing exactly that one byte more reads as cut too.
     let cut = output.stdout.len().max(output.stderr.len()) > limits.max_bytes();
 
     // Borrowed: `from_utf8_lossy` copies nothing on the valid-UTF-8 path.
