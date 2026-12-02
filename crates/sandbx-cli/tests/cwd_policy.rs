@@ -402,3 +402,48 @@ fn a_bind_mounted_home_is_refused_in_both_directions() {
         );
     }
 }
+
+/// A home that is a mount of its own, under a parent bound elsewhere: the bind's root is the
+/// parent's inode, which Landlock's walk up from the store crosses into, so a grant over the
+/// bind reaches the store by its ordinary path with no spelling in the home's filesystem.
+#[test]
+fn a_bound_parent_of_a_mounted_home_is_refused() {
+    let base = tempfile::tempdir().expect("a temporary directory");
+    let base = base.path();
+    let parent = base.join("parent");
+    let alias = base.join("alias");
+    std::fs::create_dir_all(parent.join("u")).expect("a home mount point");
+    std::fs::create_dir_all(&alias).expect("a bind mount point");
+    let parent = parent.to_str().expect("a UTF-8 parent");
+    let alias = alias.to_str().expect("a UTF-8 alias");
+    let home = format!("{parent}/u");
+
+    if !host_allows_the_bind(parent, alias) {
+        return;
+    }
+
+    let output = Command::new("unshare")
+        .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+        .arg(
+            r#"mount -t tmpfs none "$1/u" && mkdir -p "$1/u/.local/state/sandbx/sessions" \
+               && mount --bind "$1" "$2" && exec "$3" sandbox-run --allow-read "$2" -- true"#,
+        )
+        .args(["sh", parent, alias, env!("CARGO_BIN_EXE_sandbx")])
+        .current_dir(PACKAGE)
+        .env("HOME", &home)
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .output()
+        .expect("unshare should start");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        !output.status.success(),
+        "{alias}, a bind of the parent of a mounted home, was honoured: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("refusing to grant {alias}"))
+            && stderr.contains(&format!("{home}/.local/state/sandbx/sessions")),
+        "{stderr} is not the owned-path refusal of {alias}"
+    );
+}

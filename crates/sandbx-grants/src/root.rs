@@ -341,8 +341,11 @@ pub(crate) fn bound_by_resolver(typed: &Path, granted: &Path) -> bool {
 ///
 /// Every spelling the mount table gives an owned path is compared, since a bind mount, a
 /// second mount of `/home` or a btrfs top-level mount reaches the same files under a name no
-/// resolving relates (#546). A hard link is one more spelling, of a file, which only the
-/// object tells; it is caught where the grant names it, not where a granted tree holds it.
+/// resolving relates (#546). A spelling's ancestors in a *parent* filesystem have names the
+/// table does not give, `/` bound at `/mnt/root` over a `/home` partition, so the grant's
+/// object is also compared with each ancestor's, the inodes Landlock's walk up from the store
+/// crosses. That catches a hard link too, where the grant names it, not where a granted tree
+/// holds it.
 /// Both are read now rather than pinned to the vet: a sandboxed command can make neither,
 /// `mount` being refused by seccomp and a link out of a directory no rule reaches by Landlock.
 pub(crate) fn reaches_owned<'a>(
@@ -361,10 +364,20 @@ pub(crate) fn reaches_owned<'a>(
         let path = resolved(&owned.path);
         let path = path.path();
 
-        iter::once(path.to_path_buf())
+        let spelled: Vec<PathBuf> = iter::once(path.to_path_buf())
             .chain(spellings(path, &mounts))
-            .any(|spelling| spelling.starts_with(granted) || granted.starts_with(&spelling))
-            || granted_object.is_some_and(|granted| object(path) == Some(granted))
+            .collect();
+
+        spelled
+            .iter()
+            .any(|spelling| spelling.starts_with(granted) || granted.starts_with(spelling))
+            // The grant's object against every ancestor of every spelling, never lineage
+            // against lineage: both hold `/`, and every grant would reach.
+            || granted_object.is_some_and(|granted| {
+                spelled
+                    .iter()
+                    .any(|spelling| lineage(spelling).any(|held| held == granted))
+            })
     })
 }
 
@@ -453,6 +466,11 @@ fn object(path: &Path) -> Option<(u64, u64)> {
     fs::metadata(path)
         .ok()
         .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+/// The objects `path` and each of its ancestors name now, skipping any that name nothing.
+fn lineage(path: &Path) -> impl Iterator<Item = (u64, u64)> + '_ {
+    path.ancestors().filter_map(object)
 }
 
 /// Whether a path every run is granted, `floor`, reaches one of `owned`.
