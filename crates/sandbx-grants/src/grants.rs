@@ -229,6 +229,20 @@ impl Grants {
             .allow_system_executables()
             .allow_standard_env();
 
+        // Every flag is vetted before the mount table is read, and this cannot be reordered:
+        // resolving a grant can trigger an automount, which must then be in the table the
+        // grant is judged against.
+        let mut flags = Vec::new();
+        for axis in Axis::ALL {
+            for path in self.paths(axis) {
+                // Granted as vetted, not as spelled: left relative, the helper would resolve
+                // it itself, against its own directory and whatever links point at by then (#205).
+                let typed = absolute(path, &env::current_dir)?;
+                let vetted = VettedPath::vet(&typed);
+                flags.push((axis, path, typed, vetted));
+            }
+        }
+
         let mounts = mount_table(Path::new(MOUNTINFO))?;
         let owned = owned_paths(&|name| env::var_os(name), &mounts);
         floor_reaches_owned(policy.executable_paths(), &owned)?;
@@ -243,40 +257,34 @@ impl Grants {
         // fundamental shapes: an operator with no egress at all should hear that first.
         let mut bound_file = None;
 
-        for axis in Axis::ALL {
-            for path in self.paths(axis) {
-                // Outside the branch above: every refusal in it guards only the default.
-                // Granted as vetted, not as spelled: left relative, the helper would resolve
-                // it itself, against its own directory and whatever links point at by then (#205).
-                let typed = absolute(path, &env::current_dir)?;
-                // Judged as vetted, so what is refused or granted is what is pinned; a path
-                // naming nothing is judged too, so reaching an owned path outranks the vet.
-                let vetted = VettedPath::vet(&typed);
-                let judged = vetted
-                    .as_ref()
-                    .map_or_else(|_| resolved(&typed), ResolvedPath::from);
-                if bound_file.is_none() && bound_by_resolver(&typed, judged.path()) {
-                    bound_file = Some(path.clone());
-                }
-                if let Some(found) = reaches_owned(&judged, &owned) {
-                    return Err(PolicyError::GrantReachesOwned {
-                        granted: path.clone(), // As typed, so the operator can go change it.
-                        owned: found.path.clone(),
-                        holds: found.holds,
-                    });
-                }
+        // Outside the branch above: every refusal in it guards only the default.
+        for (axis, path, typed, vetted) in flags {
+            // Judged as vetted, so what is refused or granted is what is pinned; a path
+            // naming nothing is judged too, so reaching an owned path outranks the vet.
+            let judged = vetted
+                .as_ref()
+                .map_or_else(|_| resolved(&typed), ResolvedPath::from);
+            if bound_file.is_none() && bound_by_resolver(&typed, judged.path()) {
+                bound_file = Some(path.clone());
+            }
+            if let Some(found) = reaches_owned(&judged, &owned) {
+                return Err(PolicyError::GrantReachesOwned {
+                    granted: path.clone(), // As typed, so the operator can go change it.
+                    owned: found.path.clone(),
+                    holds: found.holds,
+                });
+            }
 
-                let granted = vetted.map_err(|source| PolicyError::UnpinnableGrant {
-                    granted: path.clone(),
-                    source,
-                })?;
-                policy = policy.grant(axis, granted.clone());
+            let granted = vetted.map_err(|source| PolicyError::UnpinnableGrant {
+                granted: path.clone(),
+                source,
+            })?;
+            policy = policy.grant(axis, granted.clone());
 
-                // Beyond the flag's own axis: an unreadable rewrite target is a trap. Keyed to
-                // what the axis confers, not `Write`, so a later write-conferring axis inherits it.
-                if axis.grants().write {
-                    policy = policy.grant(Axis::Read, granted);
-                }
+            // Beyond the flag's own axis: an unreadable rewrite target is a trap. Keyed to
+            // what the axis confers, not `Write`, so a later write-conferring axis inherits it.
+            if axis.grants().write {
+                policy = policy.grant(Axis::Read, granted);
             }
         }
 
