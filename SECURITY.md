@@ -138,8 +138,10 @@ architecture the filter gates on.
   judged on every spelling the mount table gives an owned path, so a grant
   over a bind mount of `/home`, over its source, over a second mount of the same
   filesystem or over a btrfs top-level subvolume is refused, and so is a grant
-  over a mount of a transcript. A grant naming a hard link to the credential
-  file is refused by its `(dev, ino)`. The same key reached
+  over a mount of a transcript. A grant whose `(dev, ino)` is that of an owned
+  path or any ancestor of one is refused too, which covers a bind of `/` while
+  `/home` is a partition of its own, and a grant naming a hard link to the
+  credential file. The same key reached
   through procfs is closed differently: sandbx clears its own dumpable flag at
   startup, so `/proc/<harness-pid>/environ` is refused even to a reader running as
   you
