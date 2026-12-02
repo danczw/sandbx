@@ -126,8 +126,8 @@ impl ExecutionContext {
         &self.guard
     }
 
-    /// A command to spawn, with the policy, the helper, the timeout and the cancel token
-    /// already applied.
+    /// A command to spawn, with the policy, the helper, the timeout, the cancel token and the
+    /// output bound already applied.
     ///
     /// The only route to the policy, and one that spends it rather than lending it
     /// out: an accessor returning `&SandboxPolicy` would let an in-process tool read
@@ -136,7 +136,10 @@ impl ExecutionContext {
     /// a second spawning built-in cannot forget them.
     #[must_use]
     pub fn sandboxed_command(&self, program: String) -> SandboxedCommand {
+        // One byte past the bound, so a pipe holding more than it is how the tool learns its
+        // output was cut in the harness and the total is unknown.
         let mut command = SandboxedCommand::new(program, self.policy.clone())
+            .max_output(self.limits.max_bytes().saturating_add(1))
             .timeout(self.timeout)
             .cancel_on(self.cancel.clone());
         if let Some(helper) = &self.helper {

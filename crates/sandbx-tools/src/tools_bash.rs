@@ -43,6 +43,9 @@ pub(crate) fn execute(input: BashInput, ctx: &ExecutionContext) -> Result<ToolOu
         .output()
         .map_err(|error| sandbox_error(&input.command, error))?;
 
+    let limits = ctx.limits();
+    let cut = output.stdout.len().max(output.stderr.len()) > limits.max_bytes();
+
     // Borrowed: `from_utf8_lossy` copies nothing on the valid-UTF-8 path.
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -51,7 +54,7 @@ pub(crate) fn execute(input: BashInput, ctx: &ExecutionContext) -> Result<ToolOu
         // The command chooses how much it prints: uncapped, `cat` on a large file
         // returns every byte of it.
         return Ok(ToolOutput::new(
-            ctx.limits().cap_bytes(combine(&stdout, &stderr)),
+            limits.cap_bytes(combine(&stdout, &stderr), cut),
         ));
     }
 
@@ -64,7 +67,7 @@ pub(crate) fn execute(input: BashInput, ctx: &ExecutionContext) -> Result<ToolOu
                 .status
                 .code()
                 .map_or_else(|| "signal".to_string(), |c| c.to_string()),
-            ctx.limits().cap_bytes(combine(&stdout, &stderr))
+            limits.cap_bytes(combine(&stdout, &stderr), cut)
         ),
     })
 }
