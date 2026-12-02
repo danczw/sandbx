@@ -535,6 +535,7 @@ pub fn sandbx_core::SandboxedCommand::args<I, S>(self, I) -> Self where I: core:
 pub fn sandbx_core::SandboxedCommand::cancel_on(self, sandbx_core::Cancel) -> Self
 pub fn sandbx_core::SandboxedCommand::command_line(&self) -> core::result::Result<sandbx_core::CommandLine, sandbx_core::SandboxError>
 pub fn sandbx_core::SandboxedCommand::helper(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn sandbx_core::SandboxedCommand::max_output(self, usize) -> Self
 pub fn sandbx_core::SandboxedCommand::new(impl core::convert::Into<alloc::string::String>, sandbx_core::SandboxPolicy) -> Self
 pub fn sandbx_core::SandboxedCommand::output(&self) -> core::result::Result<std::process::Output, sandbx_core::SandboxError>
 pub fn sandbx_core::SandboxedCommand::pin_sha256(self, sandbx_core::Sha256Digest) -> Self
