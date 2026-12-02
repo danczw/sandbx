@@ -66,8 +66,7 @@ impl Screen {
         self.view.ask(lines)
     }
 
-    /// End the drawing: every later [`Screen::paint`] is kept for the reprint and not drawn,
-    /// so no write can stall on a paused terminal once the turn is over.
+    /// Stop drawing: every later [`Screen::paint`] is kept for the reprint and not drawn.
     pub fn close(&mut self) {
         self.view.close();
     }
@@ -91,8 +90,7 @@ struct View<B: Backend<Error = io::Error>> {
     /// last: a closed stdout fails once per event, and the last says only that it was gone.
     failed: Option<io::Error>,
 
-    /// Set once the turn is over: a change is kept for the reprint and never drawn, so no
-    /// write can stall on a paused terminal while the trail is held (#224).
+    /// Set by [`Screen::close`].
     closed: bool,
 
     transcript: Transcript,
