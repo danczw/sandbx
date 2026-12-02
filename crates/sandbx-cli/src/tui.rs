@@ -295,12 +295,9 @@ impl Front for Drawn {
     }
 }
 
-/// Not at all under a poisoned lock, as [`paint`] draws.
 impl Notes for Drawn {
     fn note(&mut self, line: &str) {
-        if let Ok(pane) = self.pane.get_mut() {
-            pane.note(line);
-        }
+        self.pane().note(line);
     }
 }
 
