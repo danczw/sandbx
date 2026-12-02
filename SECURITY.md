@@ -135,10 +135,11 @@ architecture the filter gates on.
   `XDG_CONFIG_HOME` under `/usr` refuses every run. An `XDG_STATE_HOME` or
   `XDG_CONFIG_HOME` adds a root rather than moving one: the default under `HOME`
   stays refused, since the next run without the override uses it. Reaching is
-  judged by spelling and then by object: the `(dev, ino)` of the grant and of
-  every mount point below it against the owned path's ancestors, and the owned
-  path's against the grant's. So a bind mount or a second mount of `/home` is
-  refused whether the grant is inside it or above it. The same key reached
+  judged on every spelling the mount table gives an owned path, so a grant
+  over a bind mount of `/home`, over its source, over a second mount of the same
+  filesystem or over a btrfs top-level subvolume is refused, and so is a grant
+  over a mount of a transcript. A grant naming a hard link to the credential
+  file is refused by its `(dev, ino)`. The same key reached
   through procfs is closed differently: sandbx clears its own dumpable flag at
   startup, so `/proc/<harness-pid>/environ` is refused even to a reader running as
   you
@@ -380,9 +381,7 @@ architecture the filter gates on.
   ([#173](https://github.com/danczw/sandbx/issues/173);
   [context/decision-on-disk-state.md](context/decision-on-disk-state.md)). Still
   unprotected: a copy, whether you move a transcript into a granted tree or
-  another program of yours reads it, a hard link to a transcript inside a
-  granted tree, and a bind mount of a transcript or of a directory inside the
-  store.
+  another program of yours reads it, and a hard link to a transcript.
 - **Under `tui`, a terminal stderr's audit trail is held until the screen goes.**
   Every `sandbx::audit` record of the turn waits in memory until the screen is
   given back, so none lands under the alternate screen; any terminal is held, not
@@ -517,7 +516,7 @@ architecture the filter gates on.
   `--allow-read ~/.config` and the file's own path alike
   ([#184](https://github.com/danczw/sandbx/issues/184)), and so is a grant
   naming a hard link to it. A hard link to it *inside* a granted tree is not:
-  only the grant and the mounts below it are compared, not every file. What
+  only the grant and the mount table are compared, not every file. What
   remains is anything reading the file as you outside sandbx — a shell, an
   editor, a backup. An OS keyring would not change that and is not offered
   ([context/decision-credentials.md](context/decision-credentials.md)).
@@ -610,12 +609,13 @@ Documented behaviour; reports of these will be closed as such:
   variable is unset, the flag being a statement of intent either way; and
   `sandbox-run` continuing to pass it.
 - A path grant refused for reaching the session store or the credential file,
-  `--allow-read ~` and `--allow-read /` included, on whichever axis and on a host
-  with nothing stored. The spelling verdict comes from the flags, not from what
-  is on disk; the object comparison only adds refusals, for a second spelling
-  that exists on this host — *What sandbx keeps for itself is out of a grant's
-  reach*. Every run refused while `HOME`, `XDG_STATE_HOME` or `XDG_CONFIG_HOME`
-  sits under `/usr`, `/bin`, `/lib` or `/lib64`, for the same reason.
+  `--allow-read ~` and `--allow-read /` included, on whichever axis and on a
+  host with nothing stored. The spelling verdict comes from the flags, not from
+  what is on disk; the mount table and a hard link only add refusals, for a
+  second spelling that exists on this host — *What sandbx keeps for itself is
+  out of a grant's reach*. Every run refused while `HOME`, `XDG_STATE_HOME` or
+  `XDG_CONFIG_HOME` sits under `/usr`, `/bin`, `/lib` or `/lib64`, for the same
+  reason.
 - No core dump of sandbx itself, and `gdb -p` or `strace -p` against a running
   sandbx being refused. What clearing the harness's own dumpable flag costs.
 - A command reading or executing files under a path you granted with

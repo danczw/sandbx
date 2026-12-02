@@ -1090,23 +1090,31 @@ decided the verdict, and it is the spelling `--session` creates during the very
 run the policy was derived for.
 
 A second mount is a spelling no resolving relates: a bind of `/home` at
-`/mnt/h`, or the same filesystem mounted twice, reaches the same inodes with no
-symlink between them (#546). So `reaches_owned` also compares objects, the
-grant's `(dev, ino)` against those of the owned path and each existing ancestor,
-and the owned path's against the grant's lineage. Object against lineage, never
-lineage against lineage: both contain `/`, and every grant would reach.
+`/mnt/h`, the source it was bound from, the same filesystem mounted twice, or a
+btrfs top-level subvolume holding `@home` reaches the same files with no symlink
+between them (#546). So `spellings` reads `/proc/self/mountinfo`, finds the
+mount holding the owned path and where in its filesystem the path sits, and
+names it again under every other mount of that device whose root holds it, and
+at every mount point of something inside it. Each spelling then gets the same
+both-direction `starts_with` as the resolved path. `--allow-read /mnt` over the
+bind at `/mnt/h` is refused because a spelling sits under it, though Landlock
+would let the command walk there with neither name typed.
 
-The grant's own object is not enough. `--allow-read /mnt` over a bind of `/home`
-at `/mnt/h` names neither spelling, and Landlock lets the command walk through
-the mount point all the same. So every mount point below the grant, read from
-`/proc/self/mountinfo`, counts as the grant's object too. A mount of something
-*inside* the store, and a hard link to an owned file inside a granted tree, stay
-non-claims: finding them means walking every file under the grant.
+The device is the mountinfo one, of the superblock, not what `stat` says: btrfs
+gives each subvolume its own `st_dev` but lists every mount of the filesystem
+under one, which is what relates `/mnt/top/@home` to `/home`. The table is read
+as bytes, since the kernel escapes four bytes and passes the rest raw, and one
+mount point that is not UTF-8 must not cost the whole table.
 
-The objects are measured at the comparison rather than pinned to the vet. A
-second spelling is a mount or a hard link, and the sandboxed command can make
-neither: `mount` is in the seccomp blocklist, and Landlock refuses a link out
-of a directory no rule reaches.
+A hard link is a spelling of a file that no table lists, so the object decides
+it: a grant whose `(dev, ino)` is the owned path's is refused. Only where the
+grant names it: a hard link inside a granted tree stays a non-claim, since
+finding one means walking every file under the grant.
+
+The table and the objects are read at the comparison rather than pinned to the
+vet. A second spelling is a mount or a hard link, and the sandboxed command can
+make neither: `mount` is in the seccomp blocklist, and Landlock refuses a link
+out of a directory no rule reaches.
 
 A working directory that cannot be read refuses the relative grant rather than
 standing in as nothing, which would leave it matching no owned path (#203). An
@@ -1144,10 +1152,10 @@ no test can pin without building the state it is testing for. The third is that
 the same argv then gets the same answer on every host, so an operator reporting a
 refusal reports something anybody can reproduce.
 
-The object comparison reads the disk, but it only adds refusals: the spelling
-comparison runs first and decides alone wherever no second spelling exists. What
-it reads is `$HOME` and its ancestors for a grant above, which exist on any host
-that runs sandbx; only the direction into the store needs a transcript to exist,
+The mount table and the hard-link object are read off the host, but they only
+add refusals: the resolved path is compared first and decides alone wherever no
+second spelling exists. A mount table names its spellings whether anything is
+stored under them, so only the hard-link case asks for an owned file to exist,
 and a grant naming one exists by then.
 
 ### There is no exact-path hatch
@@ -1293,21 +1301,17 @@ The three #546 checks each have their own:
 
 ```
 floor_reaches_owned call deleted
-   ──► a_home_under_the_system_floor_refuses_every_run  fails
-       a_home_under_the_system_floor_is_refused         passes  ◄── tests the helper
+   ──► a_home_under_the_system_floor_refuses_every_run    fails
+       a_home_under_the_system_floor_is_refused           passes  ◄── the helper
 
-object arm deleted, grant against the owned lineage
-   ──► a_bind_mounted_home_is_refused_in_both_directions  fails  ◄── over the home
-       a_hard_link_to_the_credential_file_is_refused      passes ◄── the other arm sees it
+spellings dropped from reaches_owned
+   ──► a_bind_mounted_home_is_refused_in_both_directions  fails
+       a_bind_source_is_a_spelling_of_what_it_holds       passes  ◄── the helper
 
-object arm deleted, owned against the grant lineage
-   ──► a_bind_mounted_home_is_refused_in_both_directions  fails  ◄── at a transcript
-       a_hard_link_to_the_credential_file_is_refused      passes
-
-mount points below the grant dropped from its objects
-   ──► a_bind_mounted_home_is_refused_in_both_directions  fails  ◄── above the mount
+object arm deleted
+   ──► a_hard_link_to_the_credential_file_is_refused      fails
 ```
 
 The bind case needs a bind mount in a user namespace, which CI's runners
-withhold, so it skips there and only a local run tells the two arms apart. The
-hard-link case runs everywhere and fails only with both arms gone.
+withhold, so it skips there; the `spellings` unit tests over a written mount
+table are what CI runs of it.
