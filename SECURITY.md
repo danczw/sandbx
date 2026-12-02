@@ -141,10 +141,13 @@ architecture the filter gates on.
   over a mount of a transcript. A grant whose `(dev, ino)` is that of an owned
   path or any ancestor of one is refused too, which covers a bind of `/` while
   `/home` is a partition of its own, and a grant naming a hard link to the
-  credential file. A mount table that cannot be read refuses the run. The same
-  key reached through procfs is closed differently: sandbx clears its own
-  dumpable flag at startup, so `/proc/<harness-pid>/environ` is refused even to
-  a reader running as you
+  credential file. A mount table that cannot be read refuses the run. An
+  automount not yet triggered when the run starts is not in the table, so a
+  grant above one is judged without what it would mount
+  ([#561](https://github.com/danczw/sandbx/issues/561)). The same key reached
+  through procfs is closed differently: sandbx clears its own dumpable flag at
+  startup, so `/proc/<harness-pid>/environ` is refused even to a reader running
+  as you
   ([context/decision-policy.md](context/decision-policy.md#what-the-harness-does-when-a-grant-covers-something-it-owns)).
   The non-claims below say what each of the two leaves open.
 - **The path a grant was vetted as is the path the kernel is told about.** Policy
