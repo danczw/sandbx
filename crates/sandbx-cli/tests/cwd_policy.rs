@@ -292,7 +292,8 @@ fn a_home_under_the_system_floor_refuses_every_run() {
 
         assert!(!ok, "a run with HOME under /usr was allowed: {stderr}");
         assert!(
-            stderr.contains("/usr/games/.local/state/sandbx/sessions") && stderr.contains("HOME"),
+            stderr.contains("/usr/games/.local/state/sandbx/sessions")
+                && stderr.contains("run with HOME,"),
             "{stderr} does not name what the floor reaches, or what to move"
         );
     }
