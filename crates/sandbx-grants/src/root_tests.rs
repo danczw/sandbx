@@ -797,8 +797,8 @@ fn a_hard_link_to_the_credential_file_is_refused() {
     );
 }
 
-/// Identity adds refusals and claims nothing else: a sibling of the home, a file under
-/// it and the home's own parent's other children all stay grantable.
+/// The object arm claims nothing but the owned object: a sibling of the home and a file
+/// under it stay grantable.
 #[test]
 fn an_unrelated_object_reaches_no_owned_path() {
     let directory = tempfile::tempdir().expect("a temporary directory");
