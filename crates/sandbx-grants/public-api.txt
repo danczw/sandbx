@@ -12,6 +12,10 @@ pub sandbx_grants::PolicyError::DnsWithResolverHint
 pub sandbx_grants::PolicyError::DnsWithUnixSockets
 pub sandbx_grants::PolicyError::DnsWithoutEgress
 pub sandbx_grants::PolicyError::FilesystemRoot
+pub sandbx_grants::PolicyError::FloorReachesOwned
+pub sandbx_grants::PolicyError::FloorReachesOwned::floor: std::path::PathBuf
+pub sandbx_grants::PolicyError::FloorReachesOwned::holds: &'static str
+pub sandbx_grants::PolicyError::FloorReachesOwned::owned: std::path::PathBuf
 pub sandbx_grants::PolicyError::GrantReachesOwned
 pub sandbx_grants::PolicyError::GrantReachesOwned::granted: std::path::PathBuf
 pub sandbx_grants::PolicyError::GrantReachesOwned::holds: &'static str
