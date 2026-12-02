@@ -19,13 +19,18 @@ use super::{Device, gate};
 /// prompt arrives on argv, so neither end is free to hold a conversation.
 const TTY: &str = "/dev/tty";
 
-/// Reset the graphic rendition, written before anything sandbx puts on this device.
+/// Reset the modes a model's answer could use to hide a line, written before anything
+/// sandbx puts on this device.
 ///
-/// The model's answer streams to the same terminal and may leave an SGR state behind —
-/// concealed, or black on black — so a question and an account of a call both start from a
-/// known one, and a later sink owes the same. Written outside the text the strip covers,
-/// this escape being sandbx's own.
-const RESET: &str = "\x1b[0m";
+/// A terminal stdout is stripped, but a piped one is not, and `| cat` draws it on this
+/// same terminal: autowrap off would leave a padded command's tail undrawn, a scroll
+/// region or origin mode would pen the question in, an SGR state conceal it (#538).
+/// So a question and an account of a call both start from known modes. The scroll region
+/// is reset inside a cursor save and restore, `\x1b[r` homing the cursor, and origin mode
+/// is off before the save so the restore does not turn it back on. Not undone: lines the
+/// answer already erased. Written outside the text the strip covers, this being sandbx's
+/// own.
+pub(super) const RESET: &str = "\x1b[?7h\x1b[?6l\x1b7\x1b[r\x1b8\x1b[0m";
 
 /// The flag that asks per call.
 ///

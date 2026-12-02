@@ -111,8 +111,8 @@ impl<W: Write, E: Write> Render<W, E> {
     /// Write one whole line about the answer, from a known rendition per `prompt::RESET`.
     ///
     /// Written once, so a line cannot interleave with the reasoning deltas reaching the
-    /// same device. The reset is there for an answer stdout does not strip: a terminal that
-    /// is not stderr's, or a pipe's reader that renders it.
+    /// same device. The reset is there for an answer stdout does not strip: a pipe whose
+    /// reader draws it on the terminal.
     fn note(&mut self, line: &str) {
         self.put(account(self.err_device, line).as_bytes());
     }

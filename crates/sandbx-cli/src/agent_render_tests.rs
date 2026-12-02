@@ -242,7 +242,10 @@ fn reasoning_that_renders_is_left_alone() {
 #[test]
 fn a_line_about_the_answer_resets_only_where_it_renders() {
     for (err, told) in [
-        (Device::Terminal, "\x1b[0msandbx: cut\n"),
+        (
+            Device::Terminal,
+            "\x1b[?7h\x1b[?6l\x1b7\x1b[r\x1b8\x1b[0msandbx: cut\n",
+        ),
         (Device::Redirected, "sandbx: cut\n"),
     ] {
         let mut render = captured().rendering(Device::Redirected, err);

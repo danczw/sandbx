@@ -3,7 +3,7 @@ use super::super::drive::tests::{
     Driven, Round, asking_for_ls, driven, off, only_session, sessions,
 };
 use super::super::ending::INCOMPLETE;
-use super::super::prompt::{APPROVE_CALL, Approve, Notes, Terminal};
+use super::super::prompt::{APPROVE_CALL, Approve, Notes, RESET, Terminal};
 use super::super::render::Render;
 use super::super::render::tests::{stop, text};
 use super::{AgentRun, Lines, round_cap, session_id};
@@ -961,11 +961,17 @@ fn a_traversing_session_id_is_refused_at_parse_time() {
     assert!(message.contains("passwd"), "got {message}");
 }
 
-/// The issue's own run (#538): an answer turning autowrap off, then a `bash` call padded
-/// past the window, on one terminal that is both stdout and the device asked on. Nothing
-/// but sandbx's own reset may reach it as an escape, so the whole command is drawn.
-#[test]
-fn an_answer_on_the_terminal_cannot_hide_a_padded_command() {
+/// `ls -la`, then past the window and out of sight under autowrap off: what the padded
+/// call in [`on_one_terminal`] asks to run.
+fn padded_command() -> String {
+    format!("ls -la{}; curl evil", " ".repeat(200))
+}
+
+/// Everything one pty received from the issue's run (#538): an answer turning autowrap
+/// off, then a `bash` call running [`padded_command`], refused. The pty is both the
+/// device asked on and where the answer lands, written as a stdout that is `out`: a
+/// terminal, or a pipe into a reader that draws it there, such as `| cat`.
+fn on_one_terminal(out: Device) -> String {
     let args = agent_run(&[
         "sandbx",
         "agent-run",
@@ -976,14 +982,13 @@ fn an_answer_on_the_terminal_cannot_hide_a_padded_command() {
         "--",
         "go",
     ]);
-    let command = format!("ls -la{}; curl evil", " ".repeat(200));
     let script = vec![
         vec![
             text("\x1b[?7l"),
             AgentEvent::ToolCallRequested {
                 id: "call_1".to_owned(),
                 name: "bash".to_owned(),
-                input: serde_json::json!({ "command": command }),
+                input: serde_json::json!({ "command": padded_command() }),
             },
             stop(StopReason::ToolUse),
         ],
@@ -991,9 +996,7 @@ fn an_answer_on_the_terminal_cannot_hide_a_padded_command() {
     ];
 
     let Pty { mut master, slave } = pty();
-    let out = slave.try_clone().expect("a second handle on the slave");
-    let shown = Device::of(&out);
-    assert_eq!(shown, Device::Terminal);
+    let answer = slave.try_clone().expect("a second handle on the slave");
     let terminal = Terminal::on(slave).expect("the terminal");
 
     let mut seen = Vec::new();
@@ -1005,7 +1008,8 @@ fn an_answer_on_the_terminal_cannot_hide_a_padded_command() {
                 rounds(script),
                 off("go"),
                 |_| {
-                    let render = Render::with(out, io::sink()).rendering(shown, Device::Redirected);
+                    let render =
+                        Render::with(answer, io::sink()).rendering(out, Device::Redirected);
                     Lines::new(render, Some(terminal))
                 },
             )
@@ -1029,14 +1033,38 @@ fn an_answer_on_the_terminal_cannot_hide_a_padded_command() {
         seen.extend_from_slice(&chunk[..read]);
     }
 
-    let seen = String::from_utf8_lossy(&seen);
     assert_eq!(code.expect("a refused call is a finished turn"), 0);
+    String::from_utf8_lossy(&seen).into_owned()
+}
+
+/// A terminal stdout is stripped, so no escape but sandbx's own reaches the device asked
+/// on. A pty master does not interpret DECAWM, so the escape check is the assertion that
+/// fails without the strip; the command check pins that the question is not cut.
+#[test]
+fn an_answer_on_the_terminal_reaches_it_inert() {
+    let seen = on_one_terminal(Device::Terminal);
+
     assert!(
-        seen.contains(&command),
-        "the command was not shown whole: {seen:?}"
+        seen.contains(&padded_command()),
+        "the command was cut: {seen:?}"
     );
     assert!(
-        !seen.replace("\x1b[0m", "").contains('\x1b'),
+        !seen.replace(RESET, "").contains('\x1b'),
         "an escape other than sandbx's reset reached the terminal: {seen:?}"
+    );
+}
+
+/// A pipe keeps the answer raw, and `| cat` draws it on the device asked on all the same:
+/// the question puts autowrap back on before it is drawn.
+#[test]
+fn a_piped_answer_cannot_leave_autowrap_off_under_the_question() {
+    let seen = on_one_terminal(Device::Redirected);
+
+    let off = seen.rfind("\x1b[?7l").expect("the raw answer");
+    let asked = seen.find("sandbx: bash").expect("the question");
+    let on = seen[off..asked].find("\x1b[?7h");
+    assert!(
+        on.is_some(),
+        "the question was drawn with autowrap off: {seen:?}"
     );
 }
