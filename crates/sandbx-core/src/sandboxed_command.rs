@@ -146,15 +146,15 @@ impl SandboxedCommand {
     }
 
     /// Build the exact command line that will be run. Spawning it yourself carries three
-    /// obligations. Spawn it from this process: the argv names this process as the helper's
-    /// parent, which the helper refuses to run without, and the default helper path resolves
-    /// against whichever process execs it. Spawn it from a thread that outlives the child,
-    /// too: the helper's parent death signal fires when the spawning *thread* exits. The argv contains `AUDIT_STDIN_FLAG`, telling the
-    /// helper its stdin is a channel for audit records, and only [`output`](Self::output)
-    /// sets that pipe up — with fd 0 a terminal, a degradation is written there as if the
-    /// command had produced it. And the start directory is not in the argv: `output` chdirs
-    /// to the policy's [`working_root`](SandboxPolicy::working_root), so spawning from here
-    /// inherits your own and may begin somewhere the policy refuses.
+    /// obligations. Spawn it from this process, on a thread that outlives the child: the argv
+    /// names this process as the helper's parent, which the helper refuses to run without,
+    /// its parent death signal fires when the spawning *thread* exits, and the default helper
+    /// path resolves against whichever process execs it. The argv contains `AUDIT_STDIN_FLAG`,
+    /// telling the helper its stdin is a channel for audit records, and only
+    /// [`output`](Self::output) sets that pipe up — with fd 0 a terminal, a degradation is
+    /// written there as if the command had produced it. And the start directory is not in the
+    /// argv: `output` chdirs to the policy's [`working_root`](SandboxPolicy::working_root), so
+    /// spawning from here inherits your own and may begin somewhere the policy refuses.
     pub fn command_line(&self) -> Result<CommandLine, SandboxError> {
         // Here and not in `output`: an embedder spawning this argv itself has to meet the
         // same refusal, `SECURITY.md`'s claim being made at this level.
