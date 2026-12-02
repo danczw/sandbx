@@ -253,8 +253,11 @@ const QUESTION: &[&str] = &[
 fn a_question_too_big_for_the_window_is_not_shown() {
     let (mut view, _fail, draws) = view(3);
 
-    assert!(!view.ask(QUESTION));
-    assert_eq!(draws.get(), 1, "the question was not drawn at all");
+    assert!(
+        !view.ask(QUESTION),
+        "a 40x3 window was said to fit three rows"
+    );
+    assert_eq!(draws.get(), 1, "drawn {} times, not once", draws.get());
 }
 
 /// The pair: the same question, one row taller, so the one above is the window.
@@ -262,7 +265,30 @@ fn a_question_too_big_for_the_window_is_not_shown() {
 fn a_question_that_fits_is_shown() {
     let (mut view, _fail, _draws) = view(4);
 
-    assert!(view.ask(QUESTION));
+    assert!(
+        view.ask(QUESTION),
+        "a 40x4 window was said not to fit three rows"
+    );
+}
+
+/// No lines is no question, and nothing on screen for a key to answer.
+#[test]
+fn an_empty_question_is_not_shown() {
+    let (mut view, _fail, _draws) = view(10);
+
+    assert!(!view.ask(&[]), "an empty question was shown");
+}
+
+/// The question's own draw failing, not only an earlier one, leaves it unshown.
+#[test]
+fn a_question_whose_draw_fails_is_not_shown() {
+    let (mut view, fail, _draws) = view(10);
+    fail.set(true);
+
+    assert!(
+        !view.ask(QUESTION),
+        "a question whose draw failed was shown"
+    );
 }
 
 /// The first failure stops every later draw, even once the terminal would take one, and is
@@ -283,7 +309,11 @@ fn a_failed_draw_latches() {
     let (printed, failed) = view.given();
     assert!(printed.contains("after"), "{printed}");
     let failed = failed.expect("the failure was given back");
-    assert_eq!(failed.kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(
+        failed.kind(),
+        io::ErrorKind::BrokenPipe,
+        "not the first failure: {failed}"
+    );
 }
 
 /// Once closed a change is kept for the reprint and never drawn, and nothing is asked.
@@ -302,5 +332,5 @@ fn nothing_is_drawn_after_close() {
     assert_eq!(draws.get(), drawn, "a draw was tried after the close");
     let (printed, failed) = view.given();
     assert!(printed.contains("after"), "{printed}");
-    assert!(failed.is_none());
+    assert!(failed.is_none(), "a close was given back as {failed:?}");
 }
