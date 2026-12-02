@@ -740,3 +740,39 @@ fn a_home_outside_the_system_floor_passes_it() {
         "the system floor was taken to reach /home/u"
     );
 }
+
+/// #546: under a per-project `XDG_STATE_HOME`, `~/.local/state` is still the store a later run
+/// with the default environment resumes from, and `~/.config` the key it spends.
+#[test]
+fn an_xdg_override_still_owns_the_default_roots() {
+    let owned: Vec<PathBuf> = owned_paths(&env(&[
+        ("HOME", "/home/u"),
+        ("XDG_STATE_HOME", "/srv/p/state"),
+        ("XDG_CONFIG_HOME", "/srv/p/config"),
+    ]))
+    .into_iter()
+    .map(|owned| owned.path)
+    .collect();
+
+    for path in [
+        "/srv/p/state/sandbx/sessions",
+        "/srv/p/config/sandbx/credentials.toml",
+        "/home/u/.local/state/sandbx/sessions",
+        "/home/u/.config/sandbx/credentials.toml",
+    ] {
+        assert!(
+            owned.contains(&PathBuf::from(path)),
+            "{path} is not owned under an XDG override: {owned:?}"
+        );
+    }
+}
+
+/// With no override the two environments agree, so each root is compared once.
+#[test]
+fn the_default_environment_adds_no_duplicate() {
+    assert_eq!(
+        owned_under("/home/u").len(),
+        2,
+        "the default environment repeated a root"
+    );
+}

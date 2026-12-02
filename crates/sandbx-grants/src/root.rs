@@ -215,25 +215,45 @@ pub(crate) struct OwnedPath {
 
 /// The paths sandbx itself owns, below whichever config and state homes are in play.
 ///
+/// Under the live environment and under it with the `XDG_*` overrides masked: the default
+/// store is the one a later run with no override resumes from and spends the key of, so an
+/// override adds a root rather than freeing one. Only moving `HOME` moves both.
+///
 /// A root that cannot be derived is one this host has nowhere to keep, so there is nothing
 /// to reach; `agent-run --session` and `auth login` refuse it on their own account.
 pub(crate) fn owned_paths(lookup: &impl Fn(&str) -> Option<OsString>) -> Vec<OwnedPath> {
     let mut owned = Vec::new();
 
-    if let Ok(path) = sandbx_session_paths::sessions_directory(lookup) {
-        owned.push(OwnedPath {
+    derive_owned(lookup, &mut owned);
+    derive_owned(
+        &|name| (!OVERRIDES.contains(&name)).then(|| lookup(name)).flatten(),
+        &mut owned,
+    );
+
+    owned
+}
+
+/// The variables that move an owned root away from its default under `HOME`.
+const OVERRIDES: [&str; 2] = ["XDG_STATE_HOME", "XDG_CONFIG_HOME"];
+
+/// The owned roots `lookup` derives, appended to `owned` where not already in it.
+fn derive_owned(lookup: &impl Fn(&str) -> Option<OsString>, owned: &mut Vec<OwnedPath>) {
+    let sessions = sandbx_session_paths::sessions_directory(lookup)
+        .ok()
+        .map(|path| OwnedPath {
             path,
             holds: "the session transcripts a resumed run replays to the model",
         });
-    }
-    if let Ok(path) = sandbx_auth::config_file(lookup) {
-        owned.push(OwnedPath {
-            path,
-            holds: "the provider key it spends",
-        });
-    }
+    let credentials = sandbx_auth::config_file(lookup).ok().map(|path| OwnedPath {
+        path,
+        holds: "the provider key it spends",
+    });
 
-    owned
+    for found in [sessions, credentials].into_iter().flatten() {
+        if !owned.iter().any(|known| known.path == found.path) {
+            owned.push(found);
+        }
+    }
 }
 
 /// `granted` made absolute, a relative flag being joined to the working directory.

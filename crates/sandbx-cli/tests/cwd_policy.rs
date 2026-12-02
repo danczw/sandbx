@@ -297,3 +297,28 @@ fn a_home_under_the_system_floor_refuses_every_run() {
         );
     }
 }
+
+/// #546: moving the live store does not free the default one, which the next run without
+/// the override resumes from.
+#[test]
+fn an_xdg_override_still_refuses_the_default_store() {
+    let home = unstored_home();
+    let default_store = format!("{home}/.local/state");
+    let elsewhere = format!("{}/owned-paths-xdg", env!("CARGO_TARGET_TMPDIR"));
+
+    let Ran { ok, stderr } = spawn(
+        SANDBOX_RUN,
+        PACKAGE,
+        &["--allow-write", &default_store],
+        |command| under(&home)(command).env("XDG_STATE_HOME", &elsewhere),
+    );
+
+    assert!(
+        !ok,
+        "a grant over the default store was honoured under XDG_STATE_HOME: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("{default_store}/sandbx/sessions")),
+        "{stderr} does not name the default store"
+    );
+}
