@@ -100,8 +100,8 @@ use std::{env, fs, io};
 use sandbx_core::{SandboxPolicy, VettedPath};
 
 use super::{
-    Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, named_homes, owned_paths,
-    reaches_owned, resolved, vetted_root,
+    Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, mount_points, named_homes,
+    owned_paths, reaches_owned, resolved, vetted_root,
 };
 use crate::PolicyError;
 
@@ -818,4 +818,24 @@ fn an_unrelated_object_reaches_no_owned_path() {
             granted.display()
         );
     }
+}
+
+/// The kernel escapes a space, tab, newline and backslash in a mount point as `\ooo`, so a
+/// mount at `/mnt/my home` is listed as `/mnt/my\040home` and compares as no path at all
+/// unless decoded.
+#[test]
+fn a_mount_point_is_read_with_its_escapes_undone() {
+    let mountinfo = "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n\
+                     40 22 8:1 /home /mnt/my\\040home rw - ext4 /dev/sda1 rw\n\
+                     41 22 8:1 /x /mnt/back\\134slash rw - ext4 /dev/sda1 rw\n";
+
+    assert_eq!(
+        mount_points(mountinfo),
+        [
+            PathBuf::from("/"),
+            PathBuf::from("/mnt/my home"),
+            PathBuf::from("/mnt/back\\slash"),
+        ],
+        "a mount point was misread"
+    );
 }

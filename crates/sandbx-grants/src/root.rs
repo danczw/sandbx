@@ -5,9 +5,10 @@
 //! arms gets. The comparisons need a [`ResolvedPath`], from [`resolved`] or a [`VettedPath`].
 
 use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::{env, fs, io, iter};
 
 use sandbx_core::{SandboxError, VettedPath};
 
@@ -339,15 +340,30 @@ pub(crate) fn bound_by_resolver(typed: &Path, granted: &Path) -> bool {
 /// grant: vetting one spelling and granting another is the window this closes.
 ///
 /// By spelling, and then by object, since a bind mount or a second mount of `/home` reaches
-/// the same inodes under a spelling no component comparison relates (#546). The objects are
-/// measured now rather than pinned: a second spelling of a directory is a mount, which needs
-/// privilege the run being judged does not have.
+/// the same inodes under a spelling no component comparison relates (#546). A mount point
+/// below the grant counts as the grant's own object, since Landlock lets a command walk
+/// through it. The objects are measured now rather than pinned: a second spelling is a mount
+/// or a hard link, and a sandboxed command can make neither, `mount` being refused by seccomp
+/// and a link out of a directory no rule reaches by Landlock.
 pub(crate) fn reaches_owned<'a>(
     granted: &ResolvedPath,
     owned: &'a [OwnedPath],
 ) -> Option<&'a OwnedPath> {
     let granted = granted.path();
-    let granted_object = object(granted);
+    // No `/proc` means no mounts to read, and no run either: the helper is re-executed
+    // through `/proc/self/exe` (#149).
+    let mounts = fs::read_to_string(MOUNTINFO)
+        .map(|mountinfo| mount_points(&mountinfo))
+        .unwrap_or_default();
+    let exposed: Vec<(u64, u64)> = iter::once(granted)
+        .chain(
+            mounts
+                .iter()
+                .map(PathBuf::as_path)
+                .filter(|mount| mount.starts_with(granted)),
+        )
+        .filter_map(object)
+        .collect();
 
     owned.iter().find(|owned| {
         let path = resolved(&owned.path);
@@ -357,9 +373,41 @@ pub(crate) fn reaches_owned<'a>(
             || granted.starts_with(path)
             // Each object against the other's lineage, never lineage against lineage: both
             // hold `/`, which would make every grant reach.
-            || granted_object.is_some_and(|granted| lineage(path).any(|held| held == granted))
+            || lineage(path).any(|held| exposed.contains(&held))
             || object(path).is_some_and(|owned| lineage(granted).any(|held| held == owned))
     })
+}
+
+/// Where the kernel lists this process's mounts.
+const MOUNTINFO: &str = "/proc/self/mountinfo";
+
+/// Every mount point in `mountinfo`, its fifth field, with the kernel's `\ooo` escapes for
+/// space, tab, newline and backslash undone.
+pub(crate) fn mount_points(mountinfo: &str) -> Vec<PathBuf> {
+    mountinfo
+        .lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .map(|field| {
+            let field = field.as_bytes();
+            let mut path = Vec::with_capacity(field.len());
+            let mut at = 0;
+            while at < field.len() {
+                let escaped = field
+                    .get(at + 1..at + 4)
+                    .filter(|_| field[at] == b'\\')
+                    .and_then(|digits| std::str::from_utf8(digits).ok())
+                    .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+                if let Some(byte) = escaped {
+                    path.push(byte);
+                    at += 4;
+                } else {
+                    path.push(field[at]);
+                    at += 1;
+                }
+            }
+            PathBuf::from(OsString::from_vec(path))
+        })
+        .collect()
 }
 
 /// The object `path` names now, as `(dev, ino)`, following every symlink in it.
