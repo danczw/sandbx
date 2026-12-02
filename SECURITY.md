@@ -130,7 +130,13 @@ architecture the filter gates on.
   credential file `auth login` writes. The CLI refuses a path grant reaching
   either, in either direction, on every path axis and both run subcommands,
   without asking whether anything is stored there. So `--allow-read ~` and
-  `--allow-read /` are refused, with no override flag. The same key reached
+  `--allow-read /` are refused, with no override flag. The system paths every
+  run is granted count as a grant, so a `HOME` under `/usr` refuses every run.
+  An `XDG_STATE_HOME` or `XDG_CONFIG_HOME` adds a root rather than moving one:
+  the default under `HOME` stays refused, since the next run without the
+  override uses it. Reaching is judged by spelling and by the `(dev, ino)` of
+  each side against the other's ancestors, so a bind mount or a second mount of
+  `/home` is refused as well. The same key reached
   through procfs is closed differently: sandbx clears its own dumpable flag at
   startup, so `/proc/<harness-pid>/environ` is refused even to a reader running as
   you
@@ -372,7 +378,8 @@ architecture the filter gates on.
   ([#173](https://github.com/danczw/sandbx/issues/173);
   [context/decision-on-disk-state.md](context/decision-on-disk-state.md)). Still
   unprotected: a copy, whether you move a transcript into a granted tree or
-  another program of yours reads it.
+  another program of yours reads it, and a hard link to a transcript from
+  outside the store.
 - **Under `tui`, a terminal stderr's audit trail is held until the screen goes.**
   Every `sandbx::audit` record of the turn waits in memory until the screen is
   given back, so none lands under the alternate screen; any terminal is held, not
@@ -600,7 +607,9 @@ Documented behaviour; reports of these will be closed as such:
 - A path grant refused for reaching the session store or the credential file,
   `--allow-read ~` and `--allow-read /` included, on whichever axis and on a host
   with nothing stored. The verdict comes from the flags, not from what is on disk
-  — *What sandbx keeps for itself is out of a grant's reach*.
+  — *What sandbx keeps for itself is out of a grant's reach*. Every run refused
+  while `HOME` sits under `/usr`, `/bin`, `/lib` or `/lib64`, for the same
+  reason.
 - No core dump of sandbx itself, and `gdb -p` or `strace -p` against a running
   sandbx being refused. What clearing the harness's own dumpable flag costs.
 - A command reading or executing files under a path you granted with
