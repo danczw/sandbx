@@ -26,11 +26,11 @@ const TTY: &str = "/dev/tty";
 /// same terminal: autowrap off would leave a padded command's tail undrawn, a scroll
 /// region or origin mode would pen the question in, an SGR state conceal it (#538).
 /// So a question and an account of a call both start from known modes. The scroll region
-/// is reset inside a cursor save and restore, `\x1b[r` homing the cursor, and origin mode
-/// is off before the save so the restore does not turn it back on. Not undone: lines the
-/// answer already erased. Written outside the text the strip covers, this being sandbx's
-/// own.
-pub(super) const RESET: &str = "\x1b[?7h\x1b[?6l\x1b7\x1b[r\x1b8\x1b[0m";
+/// is reset inside a cursor save and restore, `\x1b[r` homing the cursor. Origin mode is
+/// left alone: setting or clearing it homes the cursor too, past the restore, and under
+/// full-screen margins it changes nothing. Not undone: lines the answer already erased.
+/// Written outside the text the strip covers, this being sandbx's own.
+pub(super) const RESET: &str = "\x1b[?7h\x1b7\x1b[r\x1b8\x1b[0m";
 
 /// The flag that asks per call.
 ///
