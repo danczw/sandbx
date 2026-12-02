@@ -143,14 +143,6 @@ impl<T: Operator> CallGate for ArgvGate<'_, T> {
     }
 }
 
-/// Write the operator's line for one call, to stderr.
-///
-/// Shared with the wrap-up round's gate, which refuses for its own reason and owes the same
-/// account. That round asks nobody, so it has no terminal to write to either.
-pub(super) fn settled(call: Settled<'_>) {
-    to_stderr(&line(call));
-}
-
 /// The operator's whole line for one call, prefixed and stripped.
 ///
 /// Stripped at the sink and not only field by field, so a `Display` impl that starts
