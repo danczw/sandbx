@@ -130,7 +130,10 @@ fn the_transcript_comes_back_and_the_account_only_where_it_did_not_reach() {
     // Unless the reprint never landed: then stderr is the only sink the line has left, and
     // a terminal one is owed the reset `prompt::account` writes.
     let (lost, _) = given_to(&mut Dead, Ok(0), None, &said[..1], Device::Terminal);
-    assert_eq!(lost, "\x1b[0msandbx: ls /work — ran\n");
+    assert_eq!(
+        lost,
+        "\x1b[?7h\x1b[?6l\x1b7\x1b[r\x1b8\x1b[0msandbx: ls /work — ran\n"
+    );
 }
 
 /// A turn that failed outright still owes a log every call it made: the error is `main`'s
