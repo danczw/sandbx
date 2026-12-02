@@ -16,25 +16,21 @@
 //! reprint; repainted only when an event arrives, a line is noted or a call starts, so the
 //! screen does not move while a call runs.
 
-use std::env;
 use std::io::{self, Write};
 use std::sync::Mutex;
 
-use sandbx_anthropic::AnthropicClient;
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
-use sandbx_prompt::{Prompt, Thinking};
-use sandbx_provider::{EventStream, ProviderError};
-use sandbx_screen::{Screen, Transcript};
-use sandbx_session_bridge::Conversation;
-use sandbx_session_message::TurnStop as StoredStop;
-use sandbx_tools::{BuiltinTool, ExecutionContext};
+use sandbx_event::AgentEvent;
+use sandbx_screen::{Reasoning, Screen, Transcript};
+use sandbx_tools::BuiltinTool;
 use sandbx_tui_input::{Answers, Keys, Stopped};
-use sandbx_turn::{Turn, TurnError, TurnOutcome, TurnStop, run_turn_until};
+use sandbx_turn::TurnError;
 
-use super::ending::{self, Ending, INCOMPLETE, NO_CONSENT, Unfinished, counted};
+use super::drive::{self, Front};
+use super::ending::counted;
 use super::modal::{Modal, Shows};
 use super::prompt::{Notes, Stderr, account};
-use super::{AgentRun, Approve, Device, gate, orientation, wrapup};
+use super::{AgentRun, Approve, Device, gate};
 use crate::AgentError;
 
 /// `sandbx tui [--allow-…] -- <prompt>`
@@ -75,40 +71,25 @@ impl Tui {
         }
         // Before the screen as well as on it, so a redirected log has them ahead of every call
         // they approved. Not on a terminal stderr, where the reprint already carries them.
-        if Device::of(&io::stderr()) == Device::Redirected {
+        let shown = Device::of(&io::stderr());
+        if shown == Device::Redirected {
             for line in &approved {
                 Stderr.note(line);
             }
         }
 
-        // Ahead of the policy, for `AgentRun::execute`'s reason and with its trade: nothing
-        // may sit between the vet and the pin, and this call writes a directory and can
-        // block on stderr. The pane being the only place a command's text was drawn is why
-        // this path in particular needs the id on the trail.
-        let conversation = Conversation::open(self.run.session(), prompt.clone(), &|name| {
-            env::var_os(name)
-        })?;
-
-        let policy = self.run.policy()?;
-        let system =
-            orientation::system_prompt(&policy, self.run.allow_tool.as_deref(), self.run.system());
-        // Adjacent to the vet above, for `AgentRun::execute`'s reason: what is between them
-        // resolves paths but cannot be stalled.
-        let ctx = match conversation.id() {
-            Some(id) => ExecutionContext::for_session(policy, id.to_string()),
-            None => ExecutionContext::new(policy),
-        };
-
-        let client = AnthropicClient::new(sandbx_auth::api_key()?)?;
-
-        self.drive(
-            |request| client.stream_chat(request),
-            &ctx,
-            &prompt,
-            system,
-            &approved,
-            conversation,
-        )
+        // The session is opened ahead of the policy for `drive::run`'s reason; the pane being
+        // the only place a command's text was drawn is why this path in particular needs the
+        // id on the trail.
+        drive::run(&self.run, prompt.clone(), || {
+            Drawn::enter(
+                &prompt,
+                &approved,
+                shown,
+                self.run.reasoning(),
+                self.run.approve,
+            )
+        })
         .await
     }
 
@@ -128,51 +109,59 @@ impl Tui {
 
         Ok(())
     }
+}
 
-    /// Run one turn of `conversation` against `open`, drawing it under `prompt`, and record
-    /// it.
+/// The hold a turn takes on the audit trail, or `None` where stderr is not a terminal.
+///
+/// The alternate screen neither redirects a terminal stderr nor gives back what was
+/// written to it, so a record would land in the pane and die with it. Any terminal is
+/// held, not only the one drawn on. Anything else gets each record as it is emitted,
+/// where a signal cannot take it back (#485).
+fn held(stderr: Device) -> Option<sandbx_logging::Held> {
+    (stderr == Device::Terminal).then(sandbx_logging::hold)
+}
+
+/// `tui`'s front: the turn drawn on a screen, asked on it under `--approve call`, and
+/// stopped by a key.
+struct Drawn {
+    /// One lock because the turn hands out two writers, `observe` and the gate's `settled`,
+    /// that meet at the same transcript; a `Mutex`, not a `RefCell`, so the turn's future
+    /// stays `Send`.
+    pane: Mutex<Pane>,
+    keys: Keys,
+    /// Whether `--approve call` asks on the screen; argv is the whole answer otherwise.
+    asks: bool,
+    /// Where stderr goes, read before the screen covered it.
+    shown: Device,
+    audit: Option<sandbx_logging::Held>,
+}
+
+impl Drawn {
+    /// Take the screen, under `prompt` and the `approved` lines.
     ///
-    /// The stream opener is an argument for the same reason it is on
-    /// [`AgentRun::drive`](super::AgentRun): it is the only way to drive a turn without a
-    /// key.
-    async fn drive(
-        &self,
-        mut open: impl AsyncFnMut(Prompt) -> Result<EventStream, ProviderError>,
-        ctx: &ExecutionContext,
+    /// # Errors
+    ///
+    /// [`AgentError::Screen`] where the screen cannot be entered.
+    fn enter(
         prompt: &str,
-        system: Option<String>,
         approved: &[String],
-        conversation: Conversation,
-    ) -> Result<i32, AgentError> {
-        let mut transcript = Transcript::new(prompt, self.run.reasoning());
+        shown: Device,
+        reasoning: Reasoning,
+        approve: Approve,
+    ) -> Result<Self, AgentError> {
+        let mut transcript = Transcript::new(prompt, reasoning);
         for line in approved {
             transcript.note(line);
         }
 
-        let turn = Turn {
-            model: self.run.model().to_string(),
-            max_output_tokens: self.run.max_tokens(),
-            system,
-            tools: &BuiltinTool::ALL,
-            tool_choice: None,
-            thinking: self.run.show_thinking.then_some(Thinking::Visible),
-            history: conversation.history(),
-            limits: self.run.limits(),
-            observed: conversation.observed(),
-            withheld: conversation.withheld(),
-        };
-
         // Before the screen: a record written once it is up lands in the pane and dies
         // with it.
-        let shown = Device::of(&io::stderr());
         let audit = held(shown);
 
         // The screen before the keys: without raw mode ctrl-c is a signal, and the reader
-        // would never see the key that is supposed to stop the turn. One lock because the
-        // turn hands out two writers, `observe` and the gate's `settled`, that meet at the
-        // same transcript; a `Mutex`, not a `RefCell`, so the turn's future stays `Send`.
-        // The approved lines are in `said` only where `execute` did not already write them, so
-        // a reprint that fails still leaves them on a terminal stderr.
+        // would never see the key that is supposed to stop the turn. The approved lines are
+        // in `said` only where `execute` did not already write them, so a reprint that fails
+        // still leaves them on a terminal stderr.
         let pane = Mutex::new(Pane {
             screen: Screen::enter(transcript).map_err(AgentError::Screen)?,
             said: match shown {
@@ -180,111 +169,96 @@ impl Tui {
                 Device::Redirected => Vec::new(),
             },
         });
-        let mut keys = Keys::listen();
+        let keys = Keys::listen();
         paint(&pane, |_| {});
 
-        // Only under `--approve call`: without it argv is the whole answer and nothing is
-        // asked. Built after the keys, being what its answers are read from.
-        let modal =
-            matches!(self.run.approve, Approve::Call).then(|| Modal::new(&pane, keys.answers()));
+        Ok(Self {
+            pane,
+            keys,
+            asks: matches!(approve, Approve::Call),
+            shown,
+            audit,
+        })
+    }
 
-        // Inside the loop rather than raced against it, so the rounds before the stop come
-        // back to be stored. The stop kills a running `bash`, leaves a read-only call running
-        // and waits for a `write` or `edit`, so the call it stood on settles, and is drawn,
-        // before the turn returns (#26).
-        let mut seen = None;
-        let first = run_turn_until(
-            &mut open,
-            turn.clone(),
-            ctx,
-            |event| paint(&pane, |transcript| transcript.event(event)),
+    /// The pane, once the turn's futures and the borrows they held have ended. Every paint
+    /// ran on this task, so one that panicked would have unwound past here already.
+    fn pane(&mut self) -> &mut Pane {
+        self.pane
+            .get_mut()
+            .expect("a paint that panicked unwinds past this frame")
+    }
+}
+
+impl Front for Drawn {
+    /// The modal is built after the keys, being what its answers are read from. The stop
+    /// kills a running `bash`, leaves a read-only call running and waits for a `write` or
+    /// `edit`, so the call it stood on settles, and is drawn, before the turn returns (#26).
+    fn split<'a>(
+        &'a mut self,
+        allowed: Option<&'a [BuiltinTool]>,
+    ) -> (
+        impl FnMut(&AgentEvent),
+        impl CallGate,
+        impl Future<Output = Stopped>,
+    ) {
+        let Self {
+            pane, keys, asks, ..
+        } = self;
+        let pane = &*pane;
+        let modal = asks.then(|| Modal::new(pane, keys.answers()));
+        (
+            move |event: &AgentEvent| paint(pane, |transcript| transcript.event(event)),
             Gate {
-                argv: gate::ArgvGate::new(self.run.allow_tool.as_deref(), modal),
-                pane: &pane,
+                argv: gate::ArgvGate::new(allowed, modal),
+                pane,
             },
-            async { seen = Some(keys.stop().await) },
+            keys.stop(),
         )
-        .await;
+    }
 
-        let driven = match first {
-            Err(error) => Driven::Failed(error),
-            Ok(first) => match first.stop {
-                TurnStop::Interrupted => Driven::Stopped(
-                    seen.expect("only the keys resolve the stop that interrupted the turn"),
-                    first,
-                ),
-                TurnStop::RoundLimit { rounds } if !self.run.no_wrap_up => {
-                    // Ahead of the request: the status bar counts this round too, and would
-                    // otherwise read one past `--max-rounds` with nothing saying why.
-                    (&pane).note(&format!(
-                        "sandbx: out of rounds after {}; asking once more, with no tool",
-                        counted(rounds)
-                    ));
+    /// Ahead of the request: the status bar counts this round too, and would otherwise read
+    /// one past `--max-rounds` with nothing saying why.
+    fn wrapping(&mut self, rounds: usize) {
+        self.note(&format!(
+            "sandbx: out of rounds after {}; asking once more, with no tool",
+            counted(rounds)
+        ));
+    }
 
-                    // A stop of its own and not the first round's: the turn before it has
-                    // finished, so a stop here costs the wrap-up's prose and nothing else.
-                    let wrapped = tokio::select! {
-                        wrapped = wrapup::run(
-                            &mut open,
-                            ctx,
-                            turn,
-                            &first,
-                            |event| paint(&pane, |transcript| transcript.event(event)),
-                            |call| (&pane).note(&gate::line(call)),
-                        ) => Ok(wrapped),
-                        stopped = keys.stop() => Err(stopped),
-                    };
-                    match wrapped {
-                        Ok(wrapped) => {
-                            let (outcome, ending) = wrapped.finish(first, rounds, &mut &pane);
-                            Driven::Finished(outcome, Some(ending))
-                        }
-                        Err(stopped) => Driven::StoppedWrapping(stopped, first, rounds),
-                    }
-                }
-                TurnStop::RoundLimit { rounds } => {
-                    Driven::Finished(first, Some(Unfinished::CutShort(rounds)))
-                }
-                _ => Driven::Finished(first, None),
-            },
-        };
-
-        // The borrows the two seams held end with the futures above. Every paint ran on this
-        // task, so one that panicked would have unwound past here already.
-        let mut pane = pane
-            .into_inner()
-            .expect("a paint that panicked unwinds past this frame");
-
-        // Noted from here on and never drawn: the screen is about to go, and a paint here is
-        // a write that can stall on a paused terminal while the trail is still held.
+    /// Noted from here on and never drawn: the screen is about to go, and a paint here is a
+    /// write that can stall on a paused terminal while the trail is still held.
+    fn close(&mut self, said: &[String]) {
+        let pane = self.pane();
         pane.screen.close();
-
-        let (code, outcome, closing) = match accounted(driven) {
-            Ok(Accounted { code, kept, said }) => (Ok(code), kept, said),
-            Err(error) => {
-                // In the reprint only where stderr went elsewhere: `main` prints the error
-                // once it is returned, which a terminal would otherwise read twice.
-                if shown == Device::Redirected {
-                    let line = format!("sandbx: {}", crate::error_line(&error));
-                    pane.screen.paint(|transcript| transcript.note(&line));
-                }
-                (Err(AgentError::from(error)), None, Vec::new())
-            }
-        };
-
-        for line in &closing {
+        for line in said {
             pane.note(line);
         }
+    }
 
-        // Not `?`: a store that refused the turn must still leave the transcript and the
-        // trail, the answer being on the screen and nowhere else.
-        let saved = match outcome {
-            Some((outcome, stop)) => self.run.save(conversation, outcome, stop, &mut pane),
-            None => Ok(()),
-        };
-        let code = saved.and(code);
+    /// In the reprint only where stderr went elsewhere: `main` prints the error once it is
+    /// returned, which a terminal would otherwise read twice.
+    fn failed(&mut self, error: &TurnError) {
+        let shown = self.shown;
+        let pane = self.pane();
+        pane.screen.close();
+        if shown == Device::Redirected {
+            let line = format!("sandbx: {}", crate::error_line(error));
+            pane.screen.paint(|transcript| transcript.note(&line));
+        }
+    }
 
-        let Pane { screen, said } = pane;
+    fn give_back(self, code: Result<i32, AgentError>) -> Result<i32, AgentError> {
+        let Self {
+            pane,
+            keys: _keys,
+            shown,
+            audit,
+            ..
+        } = self;
+        let Pane { screen, said } = pane
+            .into_inner()
+            .expect("a paint that panicked unwinds past this frame");
         let (printed, failed) = screen.give_back();
 
         // A held trail is released the moment there is a stderr with no screen over it, and
@@ -304,120 +278,12 @@ impl Tui {
     }
 }
 
-/// The hold a turn takes on the audit trail, or `None` where stderr is not a terminal.
-///
-/// The alternate screen neither redirects a terminal stderr nor gives back what was
-/// written to it, so a record would land in the pane and die with it. Any terminal is
-/// held, not only the one drawn on. Anything else gets each record as it is emitted,
-/// where a signal cannot take it back (#485).
-fn held(stderr: Device) -> Option<sandbx_logging::Held> {
-    (stderr == Device::Terminal).then(sandbx_logging::hold)
-}
-
-/// What the turn's futures came to, before any of it is accounted for.
-enum Driven {
-    /// Stopped before the turn had finished, which keeps the rounds before the one it
-    /// stopped in, and that one too if it was running tools.
-    Stopped(Stopped, TurnOutcome),
-    /// Stopped in the wrap-up round of a turn that ran out after `usize` rounds, which is
-    /// kept as the cap left it.
-    StoppedWrapping(Stopped, TurnOutcome, usize),
-    Finished(TurnOutcome, Option<Unfinished>),
-    Failed(TurnError),
-}
-
-/// What a turn that did not fail keeps, the code it exits with, and every line accounting
-/// for both.
-struct Accounted {
-    code: i32,
-    /// The turn `save` is handed and how it is stored, `None` where nothing of it is kept.
-    kept: Option<(TurnOutcome, StoredStop)>,
-    said: Vec<String>,
-}
-
-/// Account for what the turn's futures came to.
-///
-/// Apart from `drive` so what a stop keeps is an assertion: the screen it is drawn on needs
-/// a terminal, and `SECURITY.md` claims the difference.
-fn accounted(driven: Driven) -> Result<Accounted, TurnError> {
-    Ok(match driven {
-        Driven::Stopped(stopped, outcome) => {
-            let Ending { code, said, stored } = stop(stopped, false);
-            Accounted {
-                code,
-                kept: Some((outcome, stored)),
-                said,
-            }
+/// Not at all under a poisoned lock, as [`paint`] draws.
+impl Notes for Drawn {
+    fn note(&mut self, line: &str) {
+        if let Ok(pane) = self.pane.get_mut() {
+            pane.note(line);
         }
-        // The cap's own lines too, as the same turn stored under `--no-wrap-up` has them. The
-        // stop's code stands: the cap's is 2, and a hangup's 3 must not be lowered by it.
-        Driven::StoppedWrapping(stopped, first, rounds) => {
-            let Ending { code, mut said, .. } = stop(stopped, true);
-            let capped = ending::of(&first, Some(Unfinished::CutShort(rounds)));
-            said.extend(capped.said);
-            Accounted {
-                code,
-                kept: Some((first, capped.stored)),
-                said,
-            }
-        }
-        Driven::Finished(outcome, unfinished) => {
-            let Ending { code, said, stored } = ending::of(&outcome, unfinished);
-            Accounted {
-                code,
-                kept: Some((outcome, stored)),
-                said,
-            }
-        }
-        Driven::Failed(error) => return Err(error),
-    })
-}
-
-/// How a stop is stored, a hangup apart from a keypress for [`stop`]'s reason.
-fn stored(stopped: Stopped) -> StoredStop {
-    match stopped {
-        Stopped::Pressed => StoredStop::Interrupted,
-        Stopped::Gone => StoredStop::HungUp,
-    }
-}
-
-/// The code a stop exits with, and its line. `wrapping` is whether it found the turn in
-/// its wrap-up round, which keeps every round before it, where any other stop loses the
-/// round it lands in if the model was still writing it.
-///
-/// A hangup has its own line and not the interrupt's: the operator did not stop this turn,
-/// and telling them they did is the one reading of a hangup that is certainly wrong (#264).
-/// It exits 3 and not 2, the code a lost gate already takes: a turn nobody could see is one
-/// nobody watched, and that is not the recoverable stop an interrupt is.
-fn stop(stopped: Stopped, wrapping: bool) -> Ending {
-    let (code, how) = match stopped {
-        Stopped::Pressed => (INCOMPLETE, "sandbx: interrupted"),
-        Stopped::Gone => (
-            NO_CONSENT,
-            "sandbx: the terminal went away, so the turn stopped where it stood",
-        ),
-    };
-    // Not "stored": nothing is without `--session`, and `save` has not run yet. No tool
-    // call to name in the wrap-up round, its gate letting none run.
-    let what = if wrapping {
-        format!(
-            "{how} in the wrap-up round. What it wrote is lost; under `--session`, the turn \
-             before it is kept as the cap left it"
-        )
-    } else {
-        format!(
-            "{how}. Under `--session` the rounds it finished are kept, and the one it stopped \
-             in is kept if it was running tools and is lost if the model was still writing. A \
-             `bash` command already running is killed, and a call that only reads is left \
-             running and not waited for; a `write` or `edit` already running finishes first, \
-             and what it did stays (#26)"
-        )
-    };
-
-    Ending {
-        code,
-        said: vec![what],
-        stored: stored(stopped),
     }
 }
 

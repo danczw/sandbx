@@ -211,8 +211,8 @@ pub(super) async fn drive<F: Front>(
     };
 
     let code = match ended {
-        // Before the append: a `TurnError` discards the turn's own messages, and a prompt
-        // persisted without its answer makes the next resume send two user turns in a row.
+        // Never saved: a `TurnError` discards the turn's own messages, and a prompt persisted
+        // without its answer makes the next resume send two user turns in a row.
         Err(error) => {
             front.failed(&error);
             Err(error.into())
@@ -224,6 +224,8 @@ pub(super) async fn drive<F: Front>(
         }
     };
 
+    // Whatever the save did: a store that refused the turn must still leave `tui`'s
+    // transcript and trail, the answer being on the screen and nowhere else.
     front.give_back(code)
 }
 
