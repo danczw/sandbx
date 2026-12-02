@@ -76,19 +76,22 @@ impl ToolLimits {
         self.max_bytes
     }
 
-    /// Trim `content` to the byte cap, reporting how much was dropped.
-    pub(crate) fn cap_bytes(&self, mut content: String) -> String {
-        if content.len() > self.max_bytes {
-            // Cutting at a byte offset can land mid-character; back up to a boundary.
-            let mut end = self.max_bytes;
-            while end > 0 && !content.is_char_boundary(end) {
-                end -= 1;
-            }
-
-            let total = content.len() as u64;
-            content.truncate(end);
-            content.push_str(&byte_marker(end, Some(total)));
+    /// Trim `content` to the byte cap, reporting how much was dropped. Content `cut` before
+    /// it got here has no known total, and the marker says so even with nothing left to trim.
+    pub(crate) fn cap_bytes(&self, mut content: String, cut: bool) -> String {
+        if !cut && content.len() <= self.max_bytes {
+            return content;
         }
+
+        // Cutting at a byte offset can land mid-character; back up to a boundary.
+        let mut end = self.max_bytes.min(content.len());
+        while end > 0 && !content.is_char_boundary(end) {
+            end -= 1;
+        }
+
+        let total = (!cut).then_some(content.len() as u64);
+        content.truncate(end);
+        content.push_str(&byte_marker(end, total));
         content
     }
 }

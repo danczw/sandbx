@@ -133,6 +133,24 @@ fn output_is_bounded() {
     );
 }
 
+/// Cut before it reached the tool, so the tool cannot know the total and must not invent
+/// one: what it kept is the bound, not the command's output.
+#[test]
+fn output_cut_in_the_harness_does_not_claim_a_total() {
+    let ctx = context(SandboxPolicy::default().allow_system_executables())
+        .with_limits(sandbx_tools::ToolLimits::default().with_max_bytes(200));
+
+    let out = BuiltinTool::Bash
+        .execute(json!({ "command": "seq 1 100000" }), &ctx)
+        .unwrap();
+
+    assert!(
+        out.content().contains("showing the first 200 bytes"),
+        "got: {}",
+        out.content()
+    );
+}
+
 #[test]
 fn a_command_that_outruns_the_timeout_says_so() {
     let started = Instant::now();
