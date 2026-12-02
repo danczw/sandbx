@@ -52,10 +52,10 @@ fn a_path_flag_suppresses_the_default() {
 fn every_path_axis_refuses_an_owned_root() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let home = directory.path();
-    let owned = owned_paths(&env(&[(
-        "HOME",
-        home.to_str().expect("a UTF-8 temporary path"),
-    )]));
+    let owned = owned_paths(
+        &env(&[("HOME", home.to_str().expect("a UTF-8 temporary path"))]),
+        &[],
+    );
 
     for axis in Axis::ALL {
         let mut grants = bare();

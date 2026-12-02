@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::{env, fs, io, iter};
+use std::{env, fs, io};
 
 use sandbx_core::{SandboxError, VettedPath};
 
@@ -213,6 +213,36 @@ pub(crate) struct OwnedPath {
     pub(crate) path: PathBuf,
     /// `&'static str`, so no shape of this can carry a key into a message.
     pub(crate) holds: &'static str,
+    /// `path` resolved, and every other name the mount table gives it.
+    spellings: Vec<PathBuf>,
+    /// The objects every ancestor of every spelling names, the inodes Landlock's walk up
+    /// from `path` crosses.
+    ancestors: Vec<(u64, u64)>,
+}
+
+impl OwnedPath {
+    /// Measured once, against one snapshot of `mounts`, so every check of a run judges by
+    /// the same table.
+    pub(crate) fn new(path: PathBuf, holds: &'static str, mounts: &[Mount]) -> Self {
+        let resolved = resolved(&path);
+        let mut spellings = spellings(resolved.path(), mounts);
+        spellings.push(resolved.path().to_path_buf());
+        spellings.sort();
+        spellings.dedup();
+        let mut ancestors: Vec<(u64, u64)> = spellings
+            .iter()
+            .flat_map(|spelling| spelling.ancestors().filter_map(object))
+            .collect();
+        ancestors.sort_unstable();
+        ancestors.dedup();
+
+        Self {
+            path,
+            holds,
+            spellings,
+            ancestors,
+        }
+    }
 }
 
 /// The paths sandbx itself owns, below whichever config and state homes are in play.
@@ -223,37 +253,47 @@ pub(crate) struct OwnedPath {
 ///
 /// A root that cannot be derived is one this host has nowhere to keep, so there is nothing
 /// to reach; `agent-run --session` and `auth login` refuse it on their own account.
-pub(crate) fn owned_paths(lookup: &impl Fn(&str) -> Option<OsString>) -> Vec<OwnedPath> {
-    let mut owned = Vec::new();
+pub(crate) fn owned_paths(
+    lookup: &impl Fn(&str) -> Option<OsString>,
+    mounts: &[Mount],
+) -> Vec<OwnedPath> {
+    let mut found = Vec::new();
 
-    derive_owned(lookup, &mut owned);
+    derive_owned(lookup, &mut found);
     derive_owned(
         &|name| (!OVERRIDES.contains(&name)).then(|| lookup(name)).flatten(),
-        &mut owned,
+        &mut found,
     );
 
-    owned
+    found
+        .into_iter()
+        .map(|(path, holds)| OwnedPath::new(path, holds, mounts))
+        .collect()
 }
 
 /// The variables that move an owned root away from its default under `HOME`.
 const OVERRIDES: [&str; 2] = ["XDG_STATE_HOME", "XDG_CONFIG_HOME"];
 
-/// The owned roots `lookup` derives, appended to `owned` where not already in it.
-fn derive_owned(lookup: &impl Fn(&str) -> Option<OsString>, owned: &mut Vec<OwnedPath>) {
+/// The owned roots `lookup` derives, appended to `found` where not already in it.
+fn derive_owned(
+    lookup: &impl Fn(&str) -> Option<OsString>,
+    found: &mut Vec<(PathBuf, &'static str)>,
+) {
     let sessions = sandbx_session_paths::sessions_directory(lookup)
         .ok()
-        .map(|path| OwnedPath {
-            path,
-            holds: "the session transcripts a resumed run replays to the model",
+        .map(|path| {
+            (
+                path,
+                "the session transcripts a resumed run replays to the model",
+            )
         });
-    let credentials = sandbx_auth::config_file(lookup).ok().map(|path| OwnedPath {
-        path,
-        holds: "the provider key it spends",
-    });
+    let credentials = sandbx_auth::config_file(lookup)
+        .ok()
+        .map(|path| (path, "the provider key it spends"));
 
-    for found in [sessions, credentials].into_iter().flatten() {
-        if !owned.iter().any(|known| known.path == found.path) {
-            owned.push(found);
+    for (path, holds) in [sessions, credentials].into_iter().flatten() {
+        if !found.iter().any(|(known, _)| *known == path) {
+            found.push((path, holds));
         }
     }
 }
@@ -346,43 +386,39 @@ pub(crate) fn bound_by_resolver(typed: &Path, granted: &Path) -> bool {
 /// object is also compared with each ancestor's, the inodes Landlock's walk up from the store
 /// crosses. That catches a hard link too, where the grant names it, not where a granted tree
 /// holds it.
-/// Both are read now rather than pinned to the vet: a sandboxed command can make neither,
-/// `mount` being refused by seccomp and a link out of a directory no rule reaches by Landlock.
+///
+/// Both are read when the run starts rather than pinned to the vet: a sandboxed command can
+/// make neither, `mount` being refused by seccomp and a link out of a directory no rule
+/// reaches by Landlock.
 pub(crate) fn reaches_owned<'a>(
     granted: &ResolvedPath,
     owned: &'a [OwnedPath],
 ) -> Option<&'a OwnedPath> {
     let granted = granted.path();
-    // No `/proc` means no mount table, and no run either: the helper is re-executed through
-    // `/proc/self/exe` (#149).
-    let mounts = fs::read(MOUNTINFO)
-        .map(|mountinfo| mounts(&mountinfo))
-        .unwrap_or_default();
     let granted_object = object(granted);
 
     owned.iter().find(|owned| {
-        let path = resolved(&owned.path);
-        let path = path.path();
-
-        let spelled: Vec<PathBuf> = iter::once(path.to_path_buf())
-            .chain(spellings(path, &mounts))
-            .collect();
-
-        spelled
+        owned
+            .spellings
             .iter()
             .any(|spelling| spelling.starts_with(granted) || granted.starts_with(spelling))
-            // The grant's object against every ancestor of every spelling, never lineage
-            // against lineage: both hold `/`, and every grant would reach.
-            || granted_object.is_some_and(|granted| {
-                spelled
-                    .iter()
-                    .any(|spelling| lineage(spelling).any(|held| held == granted))
-            })
+            // The grant's object against every ancestor's, never lineage against lineage:
+            // both hold `/`, and every grant would reach.
+            || granted_object.is_some_and(|granted| owned.ancestors.contains(&granted))
     })
 }
 
 /// Where the kernel lists this process's mounts.
-const MOUNTINFO: &str = "/proc/self/mountinfo";
+pub(crate) const MOUNTINFO: &str = "/proc/self/mountinfo";
+
+/// The mounts `path` lists, or a refusal: a table that cannot be read leaves every second
+/// spelling of what sandbx keeps unchecked, and a run without `/proc` could not re-execute
+/// its helper through `/proc/self/exe` (#149) anyway.
+pub(crate) fn mount_table(path: &Path) -> Result<Vec<Mount>, PolicyError> {
+    fs::read(path)
+        .map(|mountinfo| mounts(&mountinfo))
+        .map_err(|source| PolicyError::MountsUnreadable { source })
+}
 
 /// One line of [`MOUNTINFO`]: which filesystem, which directory of it, and where it shows.
 #[derive(Debug)]
@@ -432,33 +468,34 @@ fn unescaped(field: &[u8]) -> PathBuf {
     PathBuf::from(OsString::from_vec(path))
 }
 
-/// Where else `path` shows, through `mounts`: under every other mount of the filesystem
+/// Where else `path` shows, through `mounts`: under every other mount of a filesystem
 /// holding it whose root holds it, and at every mount point of something inside it.
 ///
-/// The holding mount is the last listed at the deepest point, the one on top. The kernel
-/// lists each mount once with the device of its superblock, so btrfs subvolumes share one,
+/// Every mount at or above `path` is taken as a holder, not only the deepest: a mount
+/// stacked later on a shallower point hides the deeper one, and an extra holder can only add
+/// spellings. The device is mountinfo's, of the superblock, so btrfs subvolumes share one,
 /// unlike what `stat` reports of them.
 pub(crate) fn spellings(path: &Path, mounts: &[Mount]) -> Vec<PathBuf> {
-    let Some(holding) = mounts
-        .iter()
-        .filter(|mount| path.starts_with(&mount.point))
-        .max_by_key(|mount| mount.point.components().count())
-    else {
-        return Vec::new();
-    };
-    let Ok(below) = path.strip_prefix(&holding.point) else {
-        return Vec::new();
-    };
-    let inner = holding.root.join(below);
+    let mut found = Vec::new();
 
-    mounts
-        .iter()
-        .filter(|mount| mount.device == holding.device)
-        .filter_map(|mount| match inner.strip_prefix(&mount.root) {
-            Ok(rest) => Some(mount.point.join(rest)),
-            Err(_) => mount.root.starts_with(&inner).then(|| mount.point.clone()),
-        })
-        .collect()
+    for holding in mounts {
+        let Ok(below) = path.strip_prefix(&holding.point) else {
+            continue;
+        };
+        let inner = holding.root.join(below);
+
+        for mount in mounts.iter().filter(|mount| mount.device == holding.device) {
+            if let Ok(rest) = inner.strip_prefix(&mount.root) {
+                found.push(mount.point.join(rest));
+            } else if mount.root.starts_with(&inner) {
+                found.push(mount.point.clone());
+            }
+        }
+    }
+
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// The object `path` names now, as `(dev, ino)`, following every symlink in it.
@@ -466,11 +503,6 @@ fn object(path: &Path) -> Option<(u64, u64)> {
     fs::metadata(path)
         .ok()
         .map(|metadata| (metadata.dev(), metadata.ino()))
-}
-
-/// The objects `path` and each of its ancestors name now, skipping any that name nothing.
-fn lineage(path: &Path) -> impl Iterator<Item = (u64, u64)> + '_ {
-    path.ancestors().filter_map(object)
 }
 
 /// Whether a path every run is granted, `floor`, reaches one of `owned`.

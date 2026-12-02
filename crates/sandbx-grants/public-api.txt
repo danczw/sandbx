@@ -29,6 +29,8 @@ pub sandbx_grants::PolicyError::HomeParent
 pub sandbx_grants::PolicyError::HomeParent::cwd: std::path::PathBuf
 pub sandbx_grants::PolicyError::ImposedVariable
 pub sandbx_grants::PolicyError::ImposedVariable::name: alloc::string::String
+pub sandbx_grants::PolicyError::MountsUnreadable
+pub sandbx_grants::PolicyError::MountsUnreadable::source: core::io::error::Error
 pub sandbx_grants::PolicyError::PinNeedsAbsoluteProgram
 pub sandbx_grants::PolicyError::PinNeedsAbsoluteProgram::program: alloc::string::String
 pub sandbx_grants::PolicyError::RepeatedPin

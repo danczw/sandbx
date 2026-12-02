@@ -5,13 +5,13 @@
 
 use std::env;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sandbx_core::{Axis, NAMESERVER_PORT, SandboxPolicy, VettedPath};
 
 use super::root::{
-    ResolvedPath, absolute, bound_by_resolver, current_root, floor_reaches_owned, owned_paths,
-    reaches_owned, resolved,
+    MOUNTINFO, ResolvedPath, absolute, bound_by_resolver, current_root, floor_reaches_owned,
+    mount_table, owned_paths, reaches_owned, resolved,
 };
 use crate::PolicyError;
 
@@ -229,7 +229,8 @@ impl Grants {
             .allow_system_executables()
             .allow_standard_env();
 
-        let owned = owned_paths(&|name| env::var_os(name));
+        let mounts = mount_table(Path::new(MOUNTINFO))?;
+        let owned = owned_paths(&|name| env::var_os(name), &mounts);
         floor_reaches_owned(policy.executable_paths(), &owned)?;
 
         if !self.paths_given() {
