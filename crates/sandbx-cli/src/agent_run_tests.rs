@@ -113,7 +113,7 @@ fn shown(
     let Driven { sent, code } = driven(args, policy, rounds, conversation, |_| {
         let render = Render::with(&mut out, &mut err)
             .showing_thinking(args.reasoning())
-            .rendering(Device::Redirected);
+            .rendering(Device::Redirected, Device::Redirected);
         Lines::new(render, terminal)
     });
 

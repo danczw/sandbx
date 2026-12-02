@@ -44,6 +44,9 @@ pub(super) struct Render<W, E> {
     /// lines do not continue one.
     thinking_mid_line: bool,
 
+    /// Whether stdout renders an escape, and so shares a device with the question.
+    out_device: Device,
+
     /// Whether stderr renders an SGR escape.
     err_device: Device,
 
@@ -61,14 +64,17 @@ impl<W: Write, E: Write> Render<W, E> {
             separating: false,
             reasoning: Reasoning::Hidden,
             thinking_mid_line: false,
+            out_device: Device::Redirected,
             err_device: Device::Redirected,
             failed: None,
         }
     }
 
-    /// Reset the rendition before each line about the answer, `err` being a terminal.
+    /// Strip the answer, `out` being a terminal; reset the rendition before each line
+    /// about it, `err` being one.
     #[must_use]
-    pub(super) fn rendering(mut self, err: Device) -> Self {
+    pub(super) fn rendering(mut self, out: Device, err: Device) -> Self {
+        self.out_device = out;
         self.err_device = err;
         self
     }
@@ -105,9 +111,8 @@ impl<W: Write, E: Write> Render<W, E> {
     /// Write one whole line about the answer, from a known rendition per `prompt::RESET`.
     ///
     /// Written once, so a line cannot interleave with the reasoning deltas reaching the
-    /// same device. The reset is there because stdout is not stripped — the answer is what a
-    /// pipe asked for — so it can leave an SGR state behind; it restores the rendition, not
-    /// lines the answer already erased.
+    /// same device. The reset is there for an answer stdout does not strip: a terminal that
+    /// is not stderr's, or a pipe's reader that renders it.
     fn note(&mut self, line: &str) {
         self.put(account(self.err_device, line).as_bytes());
     }
@@ -126,9 +131,15 @@ impl<W: Write, E: Write> Render<W, E> {
                     // Two newlines from mid-line, one from a line already terminated.
                     self.write(if self.mid_line { b"\n\n" } else { b"\n" });
                 }
-                self.write(delta.as_bytes());
-                if !delta.is_empty() {
-                    self.mid_line = !delta.ends_with('\n');
+                // Stripped where it renders, by `inert`'s reasoning: on a terminal the
+                // answer shares the device the question is asked on (#538).
+                let shown = match self.out_device {
+                    Device::Terminal => inert(delta),
+                    Device::Redirected => delta.clone(),
+                };
+                self.write(shown.as_bytes());
+                if !shown.is_empty() {
+                    self.mid_line = !shown.ends_with('\n');
                 }
             }
             // Stderr, stdout being the answer. Gated rather than trusted to be empty: the
@@ -207,11 +218,12 @@ impl<W: Write, E: Write> Notes for Render<W, E> {
 
 /// `delta` with everything that could rewrite the lines around it replaced with U+FFFD.
 ///
-/// Reasoning is model-chosen, and under `--show-thinking` it shares the terminal with the
-/// gate's verdicts: `\x1b[8m` would conceal every one, `\x1b[A\x1b[2K` erase the one before
-/// it (#239). Replaced rather than dropped, for the gate's reason. `\n` and `\t` survive,
-/// reasoning being prose over many lines, and U+2028 and U+2029 become the `\n` they
-/// stand for; uncapped, nothing being consented to on it.
+/// Reasoning and the answer are model-chosen, and on a terminal they share it with the
+/// gate's questions and verdicts: `\x1b[8m` would conceal every one, `\x1b[A\x1b[2K` erase
+/// the one before it (#239), `\x1b[?7l` leave a padded command's tail undrawn (#538).
+/// Replaced rather than dropped, for the gate's reason. `\n` and `\t` survive, both being
+/// prose over many lines, and U+2028 and U+2029 become the `\n` they stand for; uncapped,
+/// nothing being consented to on it.
 ///
 /// Per character, not per line, so streaming survives it: a delta is a `&str`, so an escape
 /// split across two deltas has its ESC whole in one of them, and what follows is inert text.

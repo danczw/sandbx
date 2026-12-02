@@ -245,7 +245,7 @@ fn a_line_about_the_answer_resets_only_where_it_renders() {
         (Device::Terminal, "\x1b[0msandbx: cut\n"),
         (Device::Redirected, "sandbx: cut\n"),
     ] {
-        let mut render = captured().rendering(err);
+        let mut render = captured().rendering(Device::Redirected, err);
         render.event(&text("hidden\x1b[8m"));
         render
             .finish(&["sandbx: cut".to_string()])
@@ -253,6 +253,40 @@ fn a_line_about_the_answer_resets_only_where_it_renders() {
 
         assert_eq!(String::from_utf8(render.err).expect("utf-8"), told);
     }
+}
+
+/// Everything stdout received from `deltas`, stdout being `out`.
+fn answered(out: Device, deltas: &[&str]) -> String {
+    let mut render = captured().rendering(out, Device::Redirected);
+    for delta in deltas {
+        render.event(&text(delta));
+    }
+    String::from_utf8(render.out).expect("utf-8")
+}
+
+/// On a terminal the answer shares the device the question is asked on, so autowrap off
+/// or an erased verdict line would forge what the operator approves (#538). A pipe asked
+/// for the answer as the model wrote it.
+#[test]
+fn an_answer_on_a_terminal_cannot_rewrite_the_lines_around_it() {
+    let rewriting = ["\x1b[?7l", "\x1b", "[A\x1b[2K", "\x1b]52;c;cHduZWQ=\x07"];
+
+    assert_eq!(
+        answered(Device::Terminal, &rewriting),
+        "\u{fffd}[?7l\u{fffd}[A\u{fffd}[2K\u{fffd}]52;c;cHduZWQ=\u{fffd}"
+    );
+    assert_eq!(answered(Device::Redirected, &rewriting), rewriting.concat());
+}
+
+/// Ended by what was written: a trailing separator is the newline that terminates it.
+#[test]
+fn a_trailing_line_separator_ends_the_answer_on_a_terminal() {
+    assert_eq!(answered(Device::Terminal, &["done\u{2029}"]), "done\n");
+
+    let mut render = captured().rendering(Device::Terminal, Device::Redirected);
+    render.event(&text("done\u{2029}"));
+    render.finish(&[]).expect("clean turn");
+    assert_eq!(String::from_utf8(render.out).expect("utf-8"), "done\n");
 }
 
 /// Everything stdout received across a cap, and the gap that marks it.
