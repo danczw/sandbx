@@ -278,7 +278,7 @@ impl AgentRun {
         drive::run(self, prompt, || {
             let render = Render::with(io::stdout(), io::stderr())
                 .showing_thinking(self.reasoning())
-                .rendering(Device::of(&io::stderr()));
+                .rendering(Device::of(&io::stdout()), Device::of(&io::stderr()));
             Ok(Lines::new(render, terminal))
         })
         .await
