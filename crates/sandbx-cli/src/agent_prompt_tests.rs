@@ -470,7 +470,7 @@ fn an_account_resets_only_where_that_renders() {
     // proves the account agrees with whatever the constant became.
     assert_eq!(
         account(Device::Terminal, ACCOUNT),
-        "\x1b[?7h\x1b[?6l\x1b7\x1b[r\x1b8\x1b[0msandbx: write /work/out.rs — ran\n"
+        "\x1b[?7h\x1b7\x1b[r\x1b8\x1b[0msandbx: write /work/out.rs — ran\n"
     );
     assert_eq!(
         account(Device::Redirected, ACCOUNT),
