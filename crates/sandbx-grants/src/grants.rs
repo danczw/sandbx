@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use sandbx_core::{Axis, NAMESERVER_PORT, SandboxPolicy, VettedPath};
 
 use super::root::{
-    ResolvedPath, absolute, bound_by_resolver, current_root, owned_paths, reaches_owned, resolved,
+    ResolvedPath, absolute, bound_by_resolver, current_root, floor_reaches_owned, owned_paths,
+    reaches_owned, resolved,
 };
 use crate::PolicyError;
 
@@ -229,6 +230,7 @@ impl Grants {
             .allow_standard_env();
 
         let owned = owned_paths(&|name| env::var_os(name));
+        floor_reaches_owned(policy.executable_paths(), &owned)?;
 
         if !self.paths_given() {
             // Inside the branch: a run that typed its own flags never depends on `HOME`.

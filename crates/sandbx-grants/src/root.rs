@@ -329,6 +329,27 @@ pub(crate) fn reaches_owned<'a>(
     })
 }
 
+/// Whether a path every run is granted, `floor`, reaches one of `owned`.
+///
+/// No flag suppresses `floor`, so a `$HOME` under `/usr` (Debian's `games` user) would hand
+/// both roots to every run; refusing is the only answer, since the floor is not optional.
+pub(crate) fn floor_reaches_owned(
+    floor: &[VettedPath],
+    owned: &[OwnedPath],
+) -> Result<(), PolicyError> {
+    for path in floor {
+        if let Some(found) = reaches_owned(&ResolvedPath::from(path), owned) {
+            return Err(PolicyError::FloorReachesOwned {
+                floor: path.path().to_path_buf(),
+                owned: found.path.clone(),
+                holds: found.holds,
+            });
+        }
+    }
+
+    Ok(())
+}
+
 /// [`vetted_root`] over this process's own state, and the working directory it judged, vetted.
 pub(crate) fn current_root(
     granted: &[VettedPath],

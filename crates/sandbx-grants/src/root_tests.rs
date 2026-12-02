@@ -100,8 +100,8 @@ use std::{env, fs, io};
 use sandbx_core::{SandboxPolicy, VettedPath};
 
 use super::{
-    Homes, OwnedPath, ResolvedPath, absolute, named_homes, owned_paths, reaches_owned, resolved,
-    vetted_root,
+    Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, named_homes, owned_paths,
+    reaches_owned, resolved, vetted_root,
 };
 use crate::PolicyError;
 
@@ -712,5 +712,31 @@ fn a_root_inside_an_owned_path_is_refused() {
     assert!(
         matches!(error, PolicyError::CwdReachesOwned { .. }),
         "{error} is not the owned-path refusal"
+    );
+}
+
+/// Debian's `games` user has `HOME=/usr/games`, and every run grants read on `/usr`: no flag
+/// names the store, and it is reached all the same.
+#[test]
+fn a_home_under_the_system_floor_is_refused() {
+    let error = floor_reaches_owned(&granted(), &owned_under("/usr/games"))
+        .expect_err("a home under /usr, which every run may read");
+
+    assert!(
+        matches!(error, PolicyError::FloorReachesOwned { .. }),
+        "{error} is not the floor refusal"
+    );
+    assert!(
+        error.to_string().contains("HOME"),
+        "{error} does not say what to move"
+    );
+}
+
+/// An ordinary home is out of the floor's reach, so the check refuses nothing else.
+#[test]
+fn a_home_outside_the_system_floor_passes_it() {
+    assert!(
+        floor_reaches_owned(&granted(), &owned_under("/home/u")).is_ok(),
+        "the system floor was taken to reach /home/u"
     );
 }
