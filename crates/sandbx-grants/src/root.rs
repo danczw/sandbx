@@ -5,8 +5,9 @@
 //! arms gets. The comparisons need a [`ResolvedPath`], from [`resolved`] or a [`VettedPath`].
 
 use std::ffi::OsString;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::{env, io};
+use std::{env, fs, io};
 
 use sandbx_core::{SandboxError, VettedPath};
 
@@ -336,17 +337,41 @@ pub(crate) fn bound_by_resolver(typed: &Path, granted: &Path) -> bool {
 ///
 /// Either direction, since Landlock rights cover a subtree. Both callers pass what they
 /// grant: vetting one spelling and granting another is the window this closes.
+///
+/// By spelling, and then by object, since a bind mount or a second mount of `/home` reaches
+/// the same inodes under a spelling no component comparison relates (#546). The objects are
+/// measured now rather than pinned: a second spelling of a directory is a mount, which needs
+/// privilege the run being judged does not have.
 pub(crate) fn reaches_owned<'a>(
     granted: &ResolvedPath,
     owned: &'a [OwnedPath],
 ) -> Option<&'a OwnedPath> {
     let granted = granted.path();
+    let granted_object = object(granted);
 
     owned.iter().find(|owned| {
         let path = resolved(&owned.path);
+        let path = path.path();
 
-        path.path().starts_with(granted) || granted.starts_with(path.path())
+        path.starts_with(granted)
+            || granted.starts_with(path)
+            // Each object against the other's lineage, never lineage against lineage: both
+            // hold `/`, which would make every grant reach.
+            || granted_object.is_some_and(|granted| lineage(path).any(|held| held == granted))
+            || object(path).is_some_and(|owned| lineage(granted).any(|held| held == owned))
     })
+}
+
+/// The object `path` names now, as `(dev, ino)`, following every symlink in it.
+fn object(path: &Path) -> Option<(u64, u64)> {
+    fs::metadata(path)
+        .ok()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+/// The objects `path` and each of its ancestors name now, skipping any that name nothing.
+fn lineage(path: &Path) -> impl Iterator<Item = (u64, u64)> + '_ {
+    path.ancestors().filter_map(object)
 }
 
 /// Whether a path every run is granted, `floor`, reaches one of `owned`.
