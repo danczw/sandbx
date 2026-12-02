@@ -32,6 +32,7 @@ pub struct SandboxedCommand {
     helper: Option<PathBuf>,
     timeout: Option<Duration>,
     cancel: Option<Cancel>,
+    max_output: Option<usize>,
     pin: Option<Sha256Digest>,
     session: Option<String>,
 }
@@ -62,6 +63,7 @@ impl SandboxedCommand {
             helper: None,
             timeout: None,
             cancel: None,
+            max_output: None,
             pin: None,
             session: None,
         }
@@ -112,6 +114,16 @@ impl SandboxedCommand {
     #[must_use]
     pub fn cancel_on(mut self, cancel: Cancel) -> Self {
         self.cancel = Some(cancel);
+        self
+    }
+
+    /// Keep at most `bytes` of each of stdout and stderr; unset by default. The rest is read
+    /// and dropped, so a command that floods its output neither stalls on a full pipe nor
+    /// grows this process until it is OOM-killed, which would take the kill chain with it
+    /// (#540). Puts the run on the polled path, the unpolled one reading through `std`.
+    #[must_use]
+    pub fn max_output(mut self, bytes: usize) -> Self {
+        self.max_output = Some(bytes);
         self
     }
 
@@ -214,14 +226,17 @@ impl SandboxedCommand {
         )
         .emit();
 
-        let result = match (self.timeout, &self.cancel) {
-            (None, None) => run_to_completion(&helper, &argv, &self.policy, write_end),
-            (limit, cancel) => run_supervised(
+        let result = match (self.timeout, &self.cancel, self.max_output) {
+            (None, None, None) => run_to_completion(&helper, &argv, &self.policy, write_end),
+            (limit, cancel, cap) => run_supervised(
                 &helper,
                 &argv,
                 &self.policy,
-                limit,
-                cancel.as_ref(),
+                Supervision {
+                    limit,
+                    cancel: cancel.as_ref(),
+                    cap: cap.unwrap_or(usize::MAX),
+                },
                 write_end,
             ),
         };
@@ -343,15 +358,21 @@ fn record_reports(
     refused
 }
 
+/// What [`run_supervised`] watches for, and how much of each pipe it keeps.
+struct Supervision<'a> {
+    limit: Option<Duration>,
+    cancel: Option<&'a Cancel>,
+    cap: usize,
+}
+
 /// Spawn the helper and wait for it, giving up after `limit` or once `cancel` is raised.
-/// Not `output()`: `std::process` has no timed wait, so this drains both pipes on their own
-/// threads and polls for exit, for the deadline and the token alike.
+/// Not `output()`: `std::process` has no timed wait and no cap, so this drains both pipes on
+/// their own threads and polls for exit, for the deadline and the token alike.
 fn run_supervised(
     helper: &Path,
     argv: &[OsString],
     policy: &SandboxPolicy,
-    limit: Option<Duration>,
-    cancel: Option<&Cancel>,
+    Supervision { limit, cancel, cap }: Supervision<'_>,
     write_end: PipeWriter,
 ) -> Result<Output, SandboxError> {
     use std::os::unix::process::CommandExt;
@@ -379,8 +400,8 @@ fn run_supervised(
     let group = child.id();
 
     // Concurrently, or a reader blocked on stdout deadlocks on a full stderr buffer.
-    let out = drain(child.stdout.take());
-    let err = drain(child.stderr.take());
+    let out = drain(child.stdout.take(), cap);
+    let err = drain(child.stderr.take(), cap);
 
     let expiry = limit.map(|limit| (Instant::now() + limit, limit));
     let finished = loop {
@@ -448,10 +469,11 @@ fn take(buffer: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
     mem::take(&mut *buffer.lock().expect(UNPOISONED))
 }
 
-/// Read one pipe on its own thread, into a buffer the caller can take early. Chunked into
-/// a shared buffer rather than `read_to_end`, which holds the bytes inside the thread
-/// until it returns — exactly when an abandoned reader cannot.
-fn drain<R>(pipe: Option<R>) -> Drained
+/// Read one pipe on its own thread to EOF, into a buffer the caller can take early, keeping
+/// at most `cap` bytes. Chunked into a shared buffer rather than `read_to_end`, which holds
+/// the bytes inside the thread until it returns — exactly when an abandoned reader cannot.
+/// Reading on past the cap is what keeps the writer from blocking on a full pipe.
+fn drain<R>(pipe: Option<R>, cap: usize) -> Drained
 where
     R: Read + Send + 'static,
 {
@@ -468,7 +490,9 @@ where
                     // Sliced before the lock, so a `read` overstating its count panics
                     // with the buffer unheld.
                     let bytes = &chunk[..read];
-                    sink.lock().expect(UNPOISONED).extend_from_slice(bytes);
+                    let mut kept = sink.lock().expect(UNPOISONED);
+                    let room = cap.saturating_sub(kept.len()).min(bytes.len());
+                    kept.extend_from_slice(&bytes[..room]);
                 }
             }
         }

@@ -638,3 +638,27 @@ fn a_killed_harness_takes_the_command_with_it() {
         "a command outlived the harness that started it"
     );
 }
+
+/// The harness holds at most the bound, however much the command prints, and the command is
+/// not stalled by a reader that stopped reading: `head` exits only once its write lands.
+#[test]
+fn output_past_the_bound_is_read_but_not_kept() {
+    let output = SandboxedCommand::new(
+        "/bin/sh",
+        SandboxPolicy::default().allow_system_executables(),
+    )
+    .arg("-c")
+    .arg("yes | head -c 4000000")
+    .helper(env!("CARGO_BIN_EXE_sandbx-helper"))
+    .max_output(1000)
+    .timeout(Duration::from_secs(30))
+    .output()
+    .expect("the command ran to the end");
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout.len(), 1000);
+}
