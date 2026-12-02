@@ -355,7 +355,9 @@ descriptor no task feeds, and nothing else is in flight during `approve`, since
   old frame.
 - **Drawn means drawn.** A question the screen could not take, a draw that has
   failed or a lock a panic poisoned, is not asked: a key pressed meanwhile would
-  answer something nobody saw, so the gate aborts instead of waiting.
+  answer something nobody saw, so the gate aborts instead of waiting. One call,
+  `Screen::ask`, draws the question and answers whether it was seen, and its
+  result is `#[must_use]`.
 - **A short pane cuts the middle.** The rows naming the call and the row saying
   what the keys do are the two a question cannot lose, so a pane too short for
   all of it keeps those and marks the cut with a `…` row. The transcript above
