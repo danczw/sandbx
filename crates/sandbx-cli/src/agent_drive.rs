@@ -16,7 +16,7 @@ use sandbx_session_bridge::Conversation;
 use sandbx_session_message::TurnStop as StoredStop;
 use sandbx_tools::{BuiltinTool, ExecutionContext};
 use sandbx_tui_input::Stopped;
-use sandbx_turn::{Turn, TurnError, TurnStop, run_turn_until};
+use sandbx_turn::{Turn, TurnError, TurnOutcome, TurnStop, run_turn_until};
 
 use super::ending::{self, Ending, INCOMPLETE, NO_CONSENT, Unfinished};
 use super::prompt::Notes;
@@ -184,18 +184,8 @@ pub(super) async fn drive<F: Front>(
                         let ending = ending::of(&outcome, Some(unfinished));
                         (outcome, ending)
                     }
-                    // The cap's own lines too, as the same turn stored under `--no-wrap-up`
-                    // has them. The stop's code stands: the cap's is 2, and a hangup's 3
-                    // must not be lowered by it.
                     Err(stopped) => {
-                        let Ending { code, mut said, .. } = stop(stopped, true);
-                        let capped = ending::of(&first, Some(Unfinished::CutShort(rounds)));
-                        said.extend(capped.said);
-                        let ending = Ending {
-                            code,
-                            said,
-                            stored: capped.stored,
-                        };
+                        let ending = stopped_wrapping(stopped, &first, rounds);
                         (first, ending)
                     }
                 }
@@ -277,6 +267,21 @@ fn stop(stopped: Stopped, wrapping: bool) -> Ending {
         code,
         said: vec![what],
         stored: stored(stopped),
+    }
+}
+
+/// A turn that ran out after `rounds` and was stopped in its wrap-up round, as the cap left
+/// it: the stop's line, then the cap's own, as the same turn stored under `--no-wrap-up` has
+/// them. The stop's code stands: the cap's is 2, and a hangup's 3 must not be lowered by it.
+fn stopped_wrapping(stopped: Stopped, first: &TurnOutcome, rounds: usize) -> Ending {
+    let Ending { code, mut said, .. } = stop(stopped, true);
+    let capped = ending::of(first, Some(Unfinished::CutShort(rounds)));
+    said.extend(capped.said);
+
+    Ending {
+        code,
+        said,
+        stored: capped.stored,
     }
 }
 
