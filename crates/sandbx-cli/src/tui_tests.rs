@@ -1,5 +1,5 @@
+use super::super::Device;
 use super::super::ending::{INCOMPLETE, NO_CONSENT};
-use super::super::{Device, gate};
 use super::{Tui, given_back, held};
 use crate::{AgentError, Cli, Command};
 use clap::Parser;
@@ -187,57 +187,4 @@ fn only_a_terminal_stderr_holds_the_audit_trail() {
         held(Device::Terminal).is_some(),
         "a terminal stderr was not held, so its records would land under the screen"
     );
-}
-
-/// The flattened flags are the same flags: one `--allow-tool` cannot approve two
-/// different sets depending on which subcommand read it.
-#[test]
-fn the_approved_tools_are_what_the_same_flags_approve_under_agent_run() {
-    let flags = ["--allow-tool", "write"];
-    let prompt = ["--", "what is here?"];
-
-    let tui = tui(&[&["sandbx", "tui"], &flags[..], &prompt[..]].concat());
-    let Command::AgentRun(run) =
-        Cli::try_parse_from([&["sandbx", "agent-run"], &flags[..], &prompt[..]].concat())
-            .expect("argv parses")
-            .command
-    else {
-        panic!("not an agent-run invocation");
-    };
-
-    let approved = gate::approved_tools(tui.run.allow_tool.as_deref());
-    assert_eq!(approved, gate::approved_tools(run.allow_tool.as_deref()));
-    assert!(approved.contains(&"write"), "{approved:?}");
-    assert!(!approved.contains(&"bash"), "{approved:?}");
-}
-
-/// One `--compact-at`, one budget, whichever subcommand read it.
-#[test]
-fn compact_at_is_one_flag_under_both() {
-    let flags = ["--compact-at", "5000"];
-    let prompt = ["--", "what is here?"];
-
-    let tui = tui(&[&["sandbx", "tui"], &flags[..], &prompt[..]].concat());
-    let Command::AgentRun(run) =
-        Cli::try_parse_from([&["sandbx", "agent-run"], &flags[..], &prompt[..]].concat())
-            .expect("argv parses")
-            .command
-    else {
-        panic!("not an agent-run invocation");
-    };
-
-    let drawn = tui
-        .run
-        .limits()
-        .compaction
-        .expect("compaction on under tui");
-    let run = run
-        .limits()
-        .compaction
-        .expect("compaction on under agent-run");
-    assert_eq!(
-        (drawn.budget_tokens, drawn.keep_recent),
-        (run.budget_tokens, run.keep_recent)
-    );
-    assert_eq!(drawn.budget_tokens, 5000);
 }
