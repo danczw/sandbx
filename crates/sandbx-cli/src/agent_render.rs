@@ -4,6 +4,7 @@
 //! how an answer is presented, not what was asked or allowed. It knows nothing of flags,
 //! policies or sessions.
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::{io, mem};
 
@@ -134,8 +135,8 @@ impl<W: Write, E: Write> Render<W, E> {
                 // Stripped where it renders, by `inert`'s reasoning: on a terminal the
                 // answer shares the device the question is asked on (#538).
                 let shown = match self.out_device {
-                    Device::Terminal => inert(delta),
-                    Device::Redirected => delta.clone(),
+                    Device::Terminal => Cow::Owned(inert(delta)),
+                    Device::Redirected => Cow::Borrowed(delta.as_str()),
                 };
                 self.write(shown.as_bytes());
                 if !shown.is_empty() {
