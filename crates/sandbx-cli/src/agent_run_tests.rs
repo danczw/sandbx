@@ -12,11 +12,12 @@ use clap::Parser;
 use sandbx_core::SandboxPolicy;
 use sandbx_event::{AgentEvent, StopReason};
 use sandbx_prompt::{ContentBlock, Prompt, RequestMessage, Role, Thinking, ToolChoice};
-use sandbx_pty_fixture::{Pty, pty};
+use sandbx_pty_fixture::{Pty, pty, wait_readable};
 use sandbx_session_bridge::Conversation;
 use sandbx_session_message::TurnStop as StoredStop;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::{fs, io};
+use std::{fs, io, thread};
 
 /// `path`, pinned to the object it names — the shape every grant takes (#212).
 fn vetted(path: impl AsRef<Path>) -> sandbx_core::VettedPath {
@@ -958,4 +959,84 @@ fn a_traversing_session_id_is_refused_at_parse_time() {
     let message = session_id("../../etc/passwd").expect_err("a traversal was accepted");
 
     assert!(message.contains("passwd"), "got {message}");
+}
+
+/// The issue's own run (#538): an answer turning autowrap off, then a `bash` call padded
+/// past the window, on one terminal that is both stdout and the device asked on. Nothing
+/// but sandbx's own reset may reach it as an escape, so the whole command is drawn.
+#[test]
+fn an_answer_on_the_terminal_cannot_hide_a_padded_command() {
+    let args = agent_run(&[
+        "sandbx",
+        "agent-run",
+        "--approve",
+        "call",
+        "--allow-tool",
+        "bash",
+        "--",
+        "go",
+    ]);
+    let command = format!("ls -la{}; curl evil", " ".repeat(200));
+    let script = vec![
+        vec![
+            text("\x1b[?7l"),
+            AgentEvent::ToolCallRequested {
+                id: "call_1".to_owned(),
+                name: "bash".to_owned(),
+                input: serde_json::json!({ "command": command }),
+            },
+            stop(StopReason::ToolUse),
+        ],
+        vec![text("refused"), stop(StopReason::EndTurn)],
+    ];
+
+    let Pty { mut master, slave } = pty();
+    let out = slave.try_clone().expect("a second handle on the slave");
+    let shown = Device::of(&out);
+    assert_eq!(shown, Device::Terminal);
+    let terminal = Terminal::on(slave).expect("the terminal");
+
+    let mut seen = Vec::new();
+    let code = thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            driven(
+                &args,
+                SandboxPolicy::default(),
+                rounds(script),
+                off("go"),
+                |_| {
+                    let render = Render::with(out, io::sink()).rendering(shown, Device::Redirected);
+                    Lines::new(render, Some(terminal))
+                },
+            )
+            .code
+        });
+
+        // Answered only once asked: an answer typed earlier is drained, not read.
+        while !String::from_utf8_lossy(&seen).contains("allow it?") {
+            wait_readable(&master);
+            let mut chunk = [0u8; 1024];
+            let read = master.read(&mut chunk).expect("what the terminal was sent");
+            seen.extend_from_slice(&chunk[..read]);
+        }
+        writeln!(master, "n").expect("the answer");
+
+        run.join().expect("the run")
+    });
+    // Every slave handle closed with the run, so the read ends rather than blocks.
+    let mut chunk = [0u8; 1024];
+    while let Ok(read @ 1..) = master.read(&mut chunk) {
+        seen.extend_from_slice(&chunk[..read]);
+    }
+
+    let seen = String::from_utf8_lossy(&seen);
+    assert_eq!(code.expect("a refused call is a finished turn"), 0);
+    assert!(
+        seen.contains(&command),
+        "the command was not shown whole: {seen:?}"
+    );
+    assert!(
+        !seen.replace("\x1b[0m", "").contains('\x1b'),
+        "an escape other than sandbx's reset reached the terminal: {seen:?}"
+    );
 }
