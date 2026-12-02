@@ -1,4 +1,4 @@
-use super::record_reports;
+use super::{drain, record_reports, take};
 use std::sync::{Arc, Mutex};
 use std::{fmt, io};
 
@@ -128,4 +128,23 @@ fn an_unknown_reason_does_not_reach_the_trail() {
         None,
         "the channel named a reason sandbx does not define"
     );
+}
+
+/// A flood is held to the cap and still read to EOF: the writer only finishes because the
+/// reader kept draining a pipe whose buffer is a fraction of what was written (#540).
+#[test]
+fn a_capped_drain_keeps_the_cap_and_reads_to_the_end() {
+    use std::io::Write;
+
+    let (reader, mut writer) = io::pipe().expect("a pipe");
+    let flood = std::thread::spawn(move || writer.write_all(&[b'x'; 1 << 20]));
+
+    let drained = drain(Some(reader), 1000);
+
+    flood
+        .join()
+        .expect("the writer does not panic")
+        .expect("the reader drained every byte");
+    drained.reader.join().expect("the reader does not panic");
+    assert_eq!(take(&drained.buffer).len(), 1000);
 }
