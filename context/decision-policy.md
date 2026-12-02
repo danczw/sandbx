@@ -1094,9 +1094,19 @@ A second mount is a spelling no resolving relates: a bind of `/home` at
 symlink between them (#546). So `reaches_owned` also compares objects, the
 grant's `(dev, ino)` against those of the owned path and each existing ancestor,
 and the owned path's against the grant's lineage. Object against lineage, never
-lineage against lineage: both contain `/`, and every grant would reach. The
-objects are measured at the comparison rather than pinned, since a second
-spelling of a directory is a mount and the run being judged cannot make one.
+lineage against lineage: both contain `/`, and every grant would reach.
+
+The grant's own object is not enough. `--allow-read /mnt` over a bind of `/home`
+at `/mnt/h` names neither spelling, and Landlock lets the command walk through
+the mount point all the same. So every mount point below the grant, read from
+`/proc/self/mountinfo`, counts as the grant's object too. A mount of something
+*inside* the store, and a hard link to an owned file inside a granted tree, stay
+non-claims: finding them means walking every file under the grant.
+
+The objects are measured at the comparison rather than pinned to the vet. A
+second spelling is a mount or a hard link, and the sandboxed command can make
+neither: `mount` is in the seccomp blocklist, and Landlock refuses a link out
+of a directory no rule reaches.
 
 A working directory that cannot be read refuses the relative grant rather than
 standing in as nothing, which would leave it matching no owned path (#203). An
@@ -1135,8 +1145,8 @@ the same argv then gets the same answer on every host, so an operator reporting 
 refusal reports something anybody can reproduce.
 
 The object comparison reads the disk, but it only adds refusals: the spelling
-comparison runs first and decides alone wherever no second mount exists. What it
-reads is `$HOME` and its ancestors for a grant above, which exist on any host
+comparison runs first and decides alone wherever no second spelling exists. What
+it reads is `$HOME` and its ancestors for a grant above, which exist on any host
 that runs sandbx; only the direction into the store needs a transcript to exist,
 and a grant naming one exists by then.
 
@@ -1293,8 +1303,11 @@ object arm deleted, grant against the owned lineage
 object arm deleted, owned against the grant lineage
    ──► a_bind_mounted_home_is_refused_in_both_directions  fails  ◄── at a transcript
        a_hard_link_to_the_credential_file_is_refused      passes
+
+mount points below the grant dropped from its objects
+   ──► a_bind_mounted_home_is_refused_in_both_directions  fails  ◄── above the mount
 ```
 
-The bind case needs `CAP_SYS_ADMIN` in a user namespace, which CI's runners
+The bind case needs a bind mount in a user namespace, which CI's runners
 withhold, so it skips there and only a local run tells the two arms apart. The
 hard-link case runs everywhere and fails only with both arms gone.
