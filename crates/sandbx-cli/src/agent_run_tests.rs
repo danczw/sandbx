@@ -3,7 +3,7 @@ use super::super::drive::tests::{
     Driven, Round, asking_for_ls, driven, off, only_session, sessions,
 };
 use super::super::ending::INCOMPLETE;
-use super::super::prompt::{APPROVE_CALL, Approve, Notes, RESET, Terminal};
+use super::super::prompt::{APPROVE_CALL, Approve, Notes, PREFIX_OFF, PREFIX_ON, RESET, Terminal};
 use super::super::render::Render;
 use super::super::render::tests::{stop, text};
 use super::{AgentRun, Lines, round_cap, session_id};
@@ -1049,8 +1049,12 @@ fn an_answer_on_the_terminal_reaches_it_inert() {
         "the command was cut: {seen:?}"
     );
     assert!(
-        !seen.replace(RESET, "").contains('\x1b'),
-        "an escape other than sandbx's reset reached the terminal: {seen:?}"
+        !seen
+            .replace(RESET, "")
+            .replace(PREFIX_ON, "")
+            .replace(PREFIX_OFF, "")
+            .contains('\x1b'),
+        "an escape other than sandbx's own reached the terminal: {seen:?}"
     );
 }
 

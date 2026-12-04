@@ -31,6 +31,15 @@ const TTY: &str = "/dev/tty";
 /// Written outside the text the strip covers, this being sandbx's own.
 pub(super) const RESET: &str = "\x1b[?7h\x1b7\x1b[r\x1b8\x1b[0m";
 
+/// Inverse video on, then off, around each question line's `sandbx:`.
+///
+/// The terminal soft-wraps model text, so a row of `content` padded to the right length
+/// starts a line reading `sandbx: this call reads a file`. The strip keeps every escape out
+/// of model text and `RESET` clears any rendition before the question, so only sandbx's own
+/// lines can wear this one.
+pub(super) const PREFIX_ON: &str = "\x1b[7m";
+pub(super) const PREFIX_OFF: &str = "\x1b[27m";
+
 /// The flag that asks per call.
 ///
 /// Named once because the refusal that needs it is written where no clap error is.
@@ -118,7 +127,11 @@ impl Consent {
             return ApprovalDecision::Allow;
         }
 
-        let text = question(call).join("\n");
+        let text = question(call)
+            .iter()
+            .map(|line| marked(line))
+            .collect::<Vec<_>>()
+            .join("\n");
         loop {
             // Flushed before the read: a question still in a buffer is an operator
             // staring at nothing, and the deadlock has no timeout to end it.
@@ -168,6 +181,14 @@ pub(super) fn question(call: ToolCall<'_>) -> Vec<String> {
         call.tool.name()
     ));
     lines
+}
+
+/// `line` with its leading `sandbx:` drawn as [`PREFIX_ON`] says.
+fn marked(line: &str) -> String {
+    match line.strip_prefix("sandbx:") {
+        Some(rest) => format!("{PREFIX_ON}sandbx:{PREFIX_OFF}{rest}"),
+        None => line.to_owned(),
+    }
 }
 
 /// What a tool's [`RiskLevel`] is, in the words the question is phrased in.

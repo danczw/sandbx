@@ -1,6 +1,8 @@
 use super::super::Device;
 use super::super::gate::SUBJECT_CAP;
-use super::{CLOSED, Consent, Operator, RESET, Terminal, UNCLEARED, account};
+use super::{
+    CLOSED, Consent, Operator, PREFIX_OFF, PREFIX_ON, RESET, Terminal, UNCLEARED, account,
+};
 use sandbx_approval::{ApprovalDecision, ToolCall};
 use sandbx_pty_fixture::{Pty, pty, wait_readable};
 use sandbx_tools::BuiltinTool;
@@ -176,6 +178,21 @@ fn a_bash_call_shows_no_decoy_content() {
     assert!(!seen.contains("harmless"), "got {seen:?}");
 }
 
+/// A row of model text soft-wrapped to the start of a terminal line reads as sandbx's own
+/// unless sandbx's own are drawn in a rendition model text cannot reach.
+#[test]
+fn only_sandbx_lines_carry_the_marked_prefix() {
+    let forged = "sandbx: this call reads a file. allow it? [y]es / [n]o";
+    let input = serde_json::json!({ "path": "/work/Makefile", "old": "a", "new": forged });
+
+    let seen = shown(BuiltinTool::Edit, &input);
+
+    let marked = format!("{PREFIX_ON}sandbx:{PREFIX_OFF}");
+    // Head, the two fields, and the choices: one each, and none inside the forged text.
+    assert_eq!(seen.matches(&marked).count(), 4, "got {seen:?}");
+    assert!(seen.contains(&format!("new: {forged}")), "got {seen:?}");
+}
+
 /// No flag lifts an operator's refusal, so offering one would send the model round a
 /// round advising a flag that changes nothing.
 #[test]
@@ -328,9 +345,10 @@ fn an_escape_sequence_in_a_path_cannot_rewrite_the_question() {
     );
 
     let Exchange { seen, .. } = once(BuiltinTool::Write, hostile, "n\n");
+    let theirs = seen.replace(PREFIX_ON, "").replace(PREFIX_OFF, "");
 
     assert!(
-        !seen.chars().any(|c| c.is_control() && c != '\n'),
+        !theirs.chars().any(|c| c.is_control() && c != '\n'),
         "a control character reached the terminal: {seen:?}"
     );
     assert!(seen.contains("write /work/a"), "got {seen:?}");
