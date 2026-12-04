@@ -322,8 +322,8 @@ architecture the filter gates on.
     ends the turn, and a screen whose keys cannot be read, or that cannot show
     the question, ends it at the first question rather than answering it
     ([#225](https://github.com/danczw/sandbx/issues/225)). A pane too short for
-    the whole question shows its first and last rows with a `…` row between, one
-    too small even for that counts as unable to show it. A resize while one waits
+    the whole question counts as unable to show it, so no row of a write or an
+    edit is answered unread. A resize while one waits
     redraws it within about a tenth of a second. A key pressed in that gap still
     answers the old frame, and one pressed once the redraw begins does not.
   - **A terminal that goes away *during* a run is fail-closed and noticed.** The
