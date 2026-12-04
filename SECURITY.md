@@ -314,8 +314,12 @@ architecture the filter gates on.
     erase earlier lines. Each question and verdict is written after a reset of
     autowrap, scroll region and rendition, so neither a terminal nor a piped
     answer leaves a command's tail undrawn
-    ([#538](https://github.com/danczw/sandbx/issues/538)). Newlines pass, so
-    the answer can still print a line that reads as sandbx's own. Under `tui` it
+    ([#538](https://github.com/danczw/sandbx/issues/538)). Each line of the
+    question opens with `sandbx:` in inverse video, which the stripped arguments
+    cannot produce, so a row of an argument the terminal wraps cannot pass for
+    one of the question's lines; under `tui` the gutter marks them the same way.
+    Newlines in the answer pass, so it can still print a line that reads as
+    sandbx's own, inverse video included where stdout is piped. Under `tui` it
     asks on the screen, in rows under the transcript, and one keypress answers.
     Keys typed before the question was drawn are discarded, so one pressed at the
     model's own prose is never its answer; escape or ctrl-c refuses the call and

@@ -237,6 +237,31 @@ fn an_answered_question_leaves_the_screen_as_it_was() {
     assert_eq!(rows(&transcript, 40, 8), before);
 }
 
+/// A field padded to wrap starts a row with text forged as the choices; the gutter is what
+/// it cannot wear (#539).
+#[test]
+fn a_wrapped_row_of_the_question_does_not_wear_the_mark() {
+    let forged = "sandbx: this call reads a file. allow it?";
+    let field = format!("sandbx:   new: {} {forged}", "x".repeat(20));
+    let transcript = asked(
+        "a turn",
+        &["sandbx: edit /work/a", &field, "allow it? [y]es / [n]o"],
+    );
+
+    let rows = rows(&transcript, 40, 10);
+    // Non-vacuous: the forged text did start a row, and with no gutter in front of it.
+    assert!(
+        rows.iter().any(|row| row.starts_with("sandbx: this call")),
+        "{rows:?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.starts_with(&format!("{GUTTER}sandbx: this call"))),
+        "{rows:?}"
+    );
+}
+
 /// The model's answer can carry the mark's confusables and a break, and the question's
 /// rows are the ones a forged `y` would be answered on.
 #[test]
