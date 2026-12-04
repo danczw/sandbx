@@ -118,11 +118,11 @@ impl Consent {
             return ApprovalDecision::Allow;
         }
 
-        let [head, tail] = question(call);
+        let text = question(call).join("\n");
         loop {
             // Flushed before the read: a question still in a buffer is an operator
             // staring at nothing, and the deadlock has no timeout to end it.
-            let asked = write!(out, "\n{head}\n{tail} > ").and_then(|()| out.flush());
+            let asked = write!(out, "\n{text} > ").and_then(|()| out.flush());
             if asked.is_err() {
                 return abort(CLOSED);
             }
@@ -150,20 +150,24 @@ impl Consent {
     }
 }
 
-/// The two lines a call is asked about in, before whatever each surface appends to say
-/// where the answer goes.
+/// The lines a call is asked about in, before whatever each surface appends to say where
+/// the answer goes.
 ///
-/// One text for both surfaces, so the cap and the strip `describe` carries cover the line
-/// prompt and the screen's alike, and an operator is asked the same thing on either.
-pub(super) fn question(call: ToolCall<'_>) -> [String; 2] {
-    [
-        format!("sandbx: {}", gate::describe(call.tool, call.input)),
-        format!(
-            "sandbx: this call {}. allow it? [y]es / [n]o / [a]ll `{}` calls",
-            verb(call.tool),
-            call.tool.name()
-        ),
-    ]
+/// One text for both surfaces, so the cap and the strip `describe` and `body` carry cover
+/// the line prompt and the screen's alike, and an operator is asked the same thing on either.
+pub(super) fn question(call: ToolCall<'_>) -> Vec<String> {
+    let mut lines = vec![format!("sandbx: {}", gate::describe(call.tool, call.input))];
+    lines.extend(
+        gate::body(call.tool, call.input)
+            .into_iter()
+            .map(|(key, value)| format!("sandbx:   {key}: {value}")),
+    );
+    lines.push(format!(
+        "sandbx: this call {}. allow it? [y]es / [n]o / [a]ll `{}` calls",
+        verb(call.tool),
+        call.tool.name()
+    ));
+    lines
 }
 
 /// What a tool's [`RiskLevel`] is, in the words the question is phrased in.

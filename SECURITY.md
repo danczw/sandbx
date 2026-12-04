@@ -303,8 +303,10 @@ architecture the filter gates on.
   - **`--approve call`** asks before each write and each command — `y` for the
     one call, `n` to refuse it, `a` for every later call to that tool — and
     `agent-run` refuses to start where there is no terminal to ask on. It
-    shows the arguments the model chose, cut at 512 characters: the tail of a
-    longer command is not shown, and no answer to the prompt reveals it
+    shows the arguments the model chose, each cut at 512 characters: a
+    command, a write's path and content, an edit's path and old and new text
+    ([#539](https://github.com/danczw/sandbx/issues/539)). The tail of a longer
+    argument is not shown, and no answer to the prompt reveals it
     ([#169](https://github.com/danczw/sandbx/issues/169)). The model's answer
     reaches a terminal stdout with its control characters replaced, so it cannot
     erase or rewrite the lines around it; a piped stdout gets it raw, and a pipe
