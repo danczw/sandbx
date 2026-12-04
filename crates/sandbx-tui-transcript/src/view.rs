@@ -24,9 +24,9 @@ const GUTTER: &str = "│ ";
 /// line, the question under that when one is being asked, and the status bar under that.
 ///
 /// The question takes its rows from the transcript and never the other way round. In a pane
-/// too short for all of it, its middle goes and a marked row stands in: the first rows name
-/// the call and the last say what the keys do, and a question missing either cannot be
-/// answered knowingly.
+/// too short for all of it, its middle goes and a marked row stands in, so the operator sees
+/// which call and why it is not asked; [`question_fits`] says a cut question is not
+/// answerable.
 pub fn draw(frame: &mut Frame, transcript: &Transcript) {
     let area = frame.area();
 
