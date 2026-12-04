@@ -16,11 +16,13 @@ use super::prompt::{APPROVE_CALL, Operator, to_stderr};
 /// the two accounts must not advise differently.
 pub(super) const ALLOW_TOOL: &str = "--allow-tool";
 
-/// How much of a model-chosen argument reaches a terminal.
+/// How much of each model-chosen argument reaches a terminal: a command, a path, a write's
+/// content, an edit's text.
 ///
 /// The only bound on this path: `ToolError::Failed` builds its subject from the command
 /// with none of its own, and its `detail` carries up to `max_bytes`. Cut here is cut
-/// unread, so a `bash` command an operator consents to should not reach it (#169).
+/// unread, so a `bash` command, or a write or edit, an operator consents to should not
+/// reach it (#169, #539).
 pub(super) const SUBJECT_CAP: usize = 512;
 
 /// Whether the model may call `tool` in this run.
