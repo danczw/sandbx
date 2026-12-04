@@ -109,6 +109,21 @@ fn refusal(decision: &ApprovalDecision) -> &str {
     }
 }
 
+/// The screen asks the same question as the line prompt: an edit with its text (#539).
+#[test]
+fn an_edit_is_drawn_with_its_old_and_new_text() {
+    let (mut modal, log) = modal(&[Reply::Key('n')]);
+    let input = serde_json::json!({ "path": "/work/Makefile", "old": "a", "new": "b" });
+
+    ask(&mut modal, BuiltinTool::Edit, &input);
+
+    assert_eq!(
+        log.borrow()[0],
+        "show sandbx: edit /work/Makefile / sandbx:   old: a / sandbx:   new: b / sandbx: \
+         this call writes a file. allow it? [y]es / [n]o / [a]ll `edit` calls"
+    );
+}
+
 /// Drawn before it is armed, or a key pressed while nothing was on screen would answer a
 /// question nobody had seen; and taken down once answered, or a stale one stays up over the
 /// next round.

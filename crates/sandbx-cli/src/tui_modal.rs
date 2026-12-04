@@ -84,12 +84,13 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
             return ApprovalDecision::Allow;
         }
 
-        let [head, tail] = question(call);
+        let owned = question(call);
+        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
         // Again after a resize, which leaves the first draw clipped or garbled at the new
         // size: the thread that would repaint it is the one parked in `wait`.
         let reply = loop {
             // Not asked over a question nobody saw: a key pressed meanwhile would answer it.
-            if !self.screen.show(&[&head, &tail]) {
+            if !self.screen.show(&lines) {
                 self.screen.clear();
                 return abort(UNDRAWN);
             }
