@@ -61,26 +61,15 @@ pub fn draw(frame: &mut Frame, transcript: &Transcript) {
     frame.render_widget(status(transcript), bar);
 }
 
-/// Whether a pane of `width` by `height` can show the question being asked well enough to
-/// answer it: whole, or cut to a head row, the mark and the choices. True where none is asked.
+/// Whether a pane of `width` by `height` shows the question being asked whole. True where
+/// none is asked.
 ///
 /// For a caller about to wait on keys: a question the pane cannot show is one the operator
-/// would answer blind, and [`draw`] shows what it can regardless.
+/// would answer blind, and [`draw`] shows what it can regardless. Whole, not cut: the rows a
+/// cut drops are a write's content or an edit's text, which is the decision (#539).
 pub fn question_fits(transcript: &Transcript, width: u16, height: u16) -> bool {
-    let Some(question) = question(transcript) else {
-        return true;
-    };
-
-    let room = usize::from(height.saturating_sub(1));
-    if question.line_count(width) <= room {
-        return true;
-    }
-
-    let Some(choices) = transcript.question().last() else {
-        return true;
-    };
-    // A head row, the mark, and the choices however they wrap.
-    room >= marked(choices).line_count(width) + 2
+    question(transcript)
+        .is_none_or(|question| question.line_count(width) <= usize::from(height.saturating_sub(1)))
 }
 
 /// A question that does not fit `dock`: its head, a row marking the cut, and its last row.
