@@ -237,6 +237,31 @@ fn an_answered_question_leaves_the_screen_as_it_was() {
     assert_eq!(rows(&transcript, 40, 8), before);
 }
 
+/// A field padded to wrap starts a row with text forged as the choices; the gutter is what
+/// it cannot wear (#539).
+#[test]
+fn a_wrapped_row_of_the_question_does_not_wear_the_mark() {
+    let forged = "sandbx: this call reads a file. allow it?";
+    let field = format!("sandbx:   new: {} {forged}", "x".repeat(20));
+    let transcript = asked(
+        "a turn",
+        &["sandbx: edit /work/a", &field, "allow it? [y]es / [n]o"],
+    );
+
+    let rows = rows(&transcript, 40, 10);
+    // Non-vacuous: the forged text did start a row, and with no gutter in front of it.
+    assert!(
+        rows.iter().any(|row| row.starts_with("sandbx: this call")),
+        "{rows:?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.starts_with(&format!("{GUTTER}sandbx: this call"))),
+        "{rows:?}"
+    );
+}
+
 /// The model's answer can carry the mark's confusables and a break, and the question's
 /// rows are the ones a forged `y` would be answered on.
 #[test]
@@ -499,18 +524,17 @@ fn a_pane_too_small_for_the_question_says_so() {
     assert!(question_fits(&turn("three files"), 40, 1));
     // Whole: blank row, three rows, and the bar.
     assert!(question_fits(&transcript, 40, 5));
-    // Cut to head, mark and choices: the smallest that is still a question.
-    assert!(question_fits(&transcript, 40, 4));
-    // Choices alone, or less.
+    // Cut to head, mark and choices: drawn, but the cut row could be a write's content,
+    // answered unread (#539).
     assert!(
-        !question_fits(&transcript, 40, 3),
-        "choices and a mark only"
+        !question_fits(&transcript, 40, 4),
+        "a cut question was answerable"
     );
-    assert!(!question_fits(&transcript, 40, 2));
+    assert!(!question_fits(&transcript, 40, 3));
     assert!(!question_fits(&transcript, 40, 1), "no room for anything");
 }
 
-/// The choices row wrapping takes room from the head, so what fits depends on the width.
+/// Rows wrap, so what fits depends on the width.
 #[test]
 fn a_narrow_pane_needs_more_rows_for_the_same_question() {
     let transcript = asked(
@@ -522,9 +546,9 @@ fn a_narrow_pane_needs_more_rows_for_the_same_question() {
         ],
     );
 
-    assert!(question_fits(&transcript, 40, 4));
+    assert!(question_fits(&transcript, 40, 5));
     assert!(
-        !question_fits(&transcript, 12, 4),
-        "a wrapped choices row left no head"
+        !question_fits(&transcript, 12, 5),
+        "a wrapped row was counted as one"
     );
 }

@@ -31,6 +31,15 @@ const TTY: &str = "/dev/tty";
 /// Written outside the text the strip covers, this being sandbx's own.
 pub(super) const RESET: &str = "\x1b[?7h\x1b7\x1b[r\x1b8\x1b[0m";
 
+/// Inverse video on, then off, around each question line's `sandbx:`.
+///
+/// The terminal soft-wraps model text, so a row of `content` padded to the right length
+/// starts a line reading `sandbx: this call reads a file`. The strip keeps every escape out
+/// of model text and `RESET` clears any rendition before the question, so only sandbx's own
+/// lines can wear this one.
+pub(super) const PREFIX_ON: &str = "\x1b[7m";
+pub(super) const PREFIX_OFF: &str = "\x1b[27m";
+
 /// The flag that asks per call.
 ///
 /// Named once because the refusal that needs it is written where no clap error is.
@@ -118,11 +127,15 @@ impl Consent {
             return ApprovalDecision::Allow;
         }
 
-        let [head, tail] = question(call);
+        let text = question(call)
+            .iter()
+            .map(|line| marked(line))
+            .collect::<Vec<_>>()
+            .join("\n");
         loop {
             // Flushed before the read: a question still in a buffer is an operator
             // staring at nothing, and the deadlock has no timeout to end it.
-            let asked = write!(out, "\n{head}\n{tail} > ").and_then(|()| out.flush());
+            let asked = write!(out, "\n{text} > ").and_then(|()| out.flush());
             if asked.is_err() {
                 return abort(CLOSED);
             }
@@ -150,20 +163,32 @@ impl Consent {
     }
 }
 
-/// The two lines a call is asked about in, before whatever each surface appends to say
-/// where the answer goes.
+/// The lines a call is asked about in, before whatever each surface appends to say where
+/// the answer goes.
 ///
-/// One text for both surfaces, so the cap and the strip `describe` carries cover the line
-/// prompt and the screen's alike, and an operator is asked the same thing on either.
-pub(super) fn question(call: ToolCall<'_>) -> [String; 2] {
-    [
-        format!("sandbx: {}", gate::describe(call.tool, call.input)),
-        format!(
-            "sandbx: this call {}. allow it? [y]es / [n]o / [a]ll `{}` calls",
-            verb(call.tool),
-            call.tool.name()
-        ),
-    ]
+/// One text for both surfaces, so the cap and the strip `describe` and `body` carry cover
+/// the line prompt and the screen's alike, and an operator is asked the same thing on either.
+pub(super) fn question(call: ToolCall<'_>) -> Vec<String> {
+    let mut lines = vec![format!("sandbx: {}", gate::describe(call.tool, call.input))];
+    lines.extend(
+        gate::body(call.tool, call.input)
+            .into_iter()
+            .map(|(key, value)| format!("sandbx:   {key}: {value}")),
+    );
+    lines.push(format!(
+        "sandbx: this call {}. allow it? [y]es / [n]o / [a]ll `{}` calls",
+        verb(call.tool),
+        call.tool.name()
+    ));
+    lines
+}
+
+/// `line` with its leading `sandbx:` drawn as [`PREFIX_ON`] says.
+fn marked(line: &str) -> String {
+    match line.strip_prefix("sandbx:") {
+        Some(rest) => format!("{PREFIX_ON}sandbx:{PREFIX_OFF}{rest}"),
+        None => line.to_owned(),
+    }
 }
 
 /// What a tool's [`RiskLevel`] is, in the words the question is phrased in.

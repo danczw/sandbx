@@ -358,12 +358,12 @@ descriptor no task feeds, and nothing else is in flight during `approve`, since
   answer something nobody saw, so the gate aborts instead of waiting. One call,
   `Screen::ask`, draws the question and answers whether it was drawn and fits,
   and its result is `#[must_use]`.
-- **A short pane cuts the middle.** The rows naming the call and the row saying
-  what the keys do are the two a question cannot lose, so a pane too short for
-  all of it keeps those and marks the cut with a `…` row. The transcript above
-  it goes first. A pane that cannot keep both, at the first draw or after a
-  resize, is not asked on: `question_fits` says so, and the gate aborts as for
-  a draw that failed.
+- **A short pane is not asked on.** The middle rows of a write or an edit are
+  its content, or its old and new text, so a question answered with them cut
+  is answered unread (#539). The transcript above it goes first; a pane still
+  too short for the whole question, at the first draw or after a resize, draws
+  its head and choices with a `…` row between, `question_fits` says it does not
+  fit, and the gate aborts as for a draw that failed.
 - **The question opens when the reader is quiet.** The reader may already hold
   events it took off the terminal, and those predate the question. `arm` does
   not reach into crossterm for them: it marks the question pending, and the

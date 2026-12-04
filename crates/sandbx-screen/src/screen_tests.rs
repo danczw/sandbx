@@ -241,7 +241,7 @@ fn view(rows: u16) -> (View<Failing>, Rc<Shared<bool>>, Rc<Shared<usize>>) {
     (view, fail, draws)
 }
 
-/// Three rows: whole at 40 by 5, cut to head, mark and choices at 40 by 4, and not at 3.
+/// Three rows: whole at 40 by 5, and cut at 40 by 4.
 const QUESTION: &[&str] = &[
     "sandbx: write /work/a.rs",
     "second row",
@@ -251,11 +251,11 @@ const QUESTION: &[&str] = &[
 /// Drawn but too small: the operator would answer a question they cannot read.
 #[test]
 fn a_question_too_big_for_the_window_is_not_shown() {
-    let (mut view, _fail, draws) = view(3);
+    let (mut view, _fail, draws) = view(4);
 
     assert!(
         !view.ask(QUESTION),
-        "a 40x3 window was said to fit three rows"
+        "a 40x4 window, which cuts a row, was said to fit three"
     );
     assert_eq!(draws.get(), 1, "drawn {} times, not once", draws.get());
 }
@@ -263,11 +263,11 @@ fn a_question_too_big_for_the_window_is_not_shown() {
 /// The pair: the same question, one row taller, so the one above is the window.
 #[test]
 fn a_question_that_fits_is_shown() {
-    let (mut view, _fail, _draws) = view(4);
+    let (mut view, _fail, _draws) = view(5);
 
     assert!(
         view.ask(QUESTION),
-        "a 40x4 window was said not to fit three rows"
+        "a 40x5 window was said not to fit three rows"
     );
 }
 

