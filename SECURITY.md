@@ -40,7 +40,7 @@ through `SandboxedCommand`:
 | syscalls | seccomp-bpf | a denylist — process inspection, namespace manipulation, mounting, loading code into the kernel, the keyring, `io_uring`, `userfaultfd`, `memfd_create`, whole-host state — plus a foreign architecture killed outright. See *[The syscall denylist](#the-syscall-denylist)* |
 | process state | prctl, rlimit, capset | `no_new_privs`, `RLIMIT_CORE=0`, empty effective/permitted/inheritable/ambient capability sets (bounding set best-effort — see below) |
 | process lifetime | PID namespace whose init is sandbx's own process, never the command, bound to the call by the process group and `PR_SET_PDEATHSIG`, the signal armed in both helper stages so the outer one dies with the harness | every process the command spawned is killed when the call ends, or when the harness running it dies, including one that called `setsid` |
-| process signalling | PID namespace | a command cannot signal, or even name, a process outside its own namespace |
+| process signalling | PID namespace, the command in a process group made inside it, and Landlock signal scope from ABI 6 (Linux 6.12) | a command cannot signal, or even name, a process outside its own namespace, `kill(0, …)` included, which resolves the caller's group with no namespace check |
 
 ### What `--allow-dns` bounds
 
