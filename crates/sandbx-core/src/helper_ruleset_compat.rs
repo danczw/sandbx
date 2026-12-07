@@ -65,6 +65,19 @@ pub(super) fn handled_net_access(abi: landlock::ABI) -> landlock::BitFlags<landl
     landlock::AccessNet::from_all(abi)
 }
 
+/// Which scopes the kernel is asked to enforce at `abi`: signals, from ABI V6 (Linux 6.12).
+///
+/// A command could already name nothing outside its PID namespace except through
+/// `kill(0, …)`, which its own process group closes (#541); this is the second wall, gone on
+/// a 6.10 or 6.11 kernel with nothing reported. Not `Scope::from_all`, which would add
+/// `AbstractUnixSocket`, and empty below V6 because `HardRequirement` refuses a scope the
+/// rung lacks.
+pub(super) fn scoped(abi: landlock::ABI) -> landlock::BitFlags<landlock::Scope> {
+    use landlock::{Access, Scope};
+
+    Scope::from_all(abi) & Scope::Signal
+}
+
 /// Ask the kernel whether it will hard-require the whole of `abi`.
 ///
 /// The rung test behind [`negotiated_abi`]. `create()` builds a ruleset without applying it,
@@ -74,7 +87,7 @@ pub(super) fn handled_net_access(abi: landlock::ABI) -> landlock::BitFlags<landl
 /// question the real call will ask cannot disagree with it — which [`handled_access`] keeps
 /// true by construction.
 ///
-/// Both axes, and policy-independent in both, so the negotiated ABI stays a property of the
+/// Both axes and the scope, and policy-independent in all three, so the negotiated ABI stays a property of the
 /// kernel rather than of the run: a probe skipping the network axis could pick a rung whose
 /// network rights `apply` then hard-requires and is refused for, with no step-down left.
 ///
@@ -87,6 +100,10 @@ fn kernel_probe(abi: landlock::ABI) -> Result<(), landlock::RulesetError> {
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(handled_access(abi))
         .and_then(|ruleset| ruleset.handle_access(handled_net_access(abi)))
+        .and_then(|ruleset| match scoped(abi).is_empty() {
+            true => Ok(ruleset),
+            false => ruleset.scope(scoped(abi)),
+        })
         .and_then(|ruleset| ruleset.create())
         .map(|_| ())
 }
