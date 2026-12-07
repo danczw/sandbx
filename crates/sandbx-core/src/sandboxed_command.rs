@@ -194,8 +194,8 @@ impl SandboxedCommand {
     /// [`SandboxError::HelperRefused`] rather than the status it exited with, which is
     /// indistinguishable from the command's own.
     ///
-    /// Neither timed nor cancellable, nothing kills anything: no process group is made, and
-    /// namespace teardown is the only thing that ends a descendant.
+    /// Neither timed nor cancellable, nothing kills anything: sandbx makes no group to kill,
+    /// and namespace teardown is the only thing that ends a descendant.
     ///
     /// A run is two records (#96): `spawned`, then any `degraded`, then exactly one `exited`
     /// or `failed`, emitted here and nowhere else.

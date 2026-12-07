@@ -255,7 +255,7 @@ pub(crate) fn exec_inner(argv: &[OsString]) -> Result<Infallible, SandboxError> 
         false => None,
     };
 
-    let refusal = match restrict_and_spawn(supervisor, argv) {
+    let refusal = match restrict_and_spawn(supervisor, argv, audit_on_stdin) {
         Ok(command) => {
             // The command is running, so nothing is left to report on it.
             drop(channel);
@@ -277,9 +277,12 @@ pub(crate) fn exec_inner(argv: &[OsString]) -> Result<Infallible, SandboxError> 
 /// Restrict this process and start the command below it, or say why it could not.
 ///
 /// The channel is claimed before this is called; nothing here may claim it again.
+/// `own_group` is the audit flag, which every [`SandboxedCommand`](crate::SandboxedCommand)
+/// argv carries and a hand-invoked helper does not.
 fn restrict_and_spawn(
     supervisor: &OsStr,
     argv: &[OsString],
+    own_group: bool,
 ) -> Result<nix::unistd::Pid, SandboxError> {
     let request = HelperArgs::decode(argv)?;
 
@@ -329,9 +332,12 @@ fn restrict_and_spawn(
     command.args(&request.args);
     // A group made inside the namespace: `kill(0, …)` resolves to the caller's group with no
     // namespace check, and the inherited one holds stage 1, untimed sandbx itself (#541). This
-    // process stays behind in it, which is what lets `kill_group` reach the namespace. A
-    // background group, so a hand-invoked helper's command reading a terminal gets `SIGTTIN`.
-    command.process_group(0);
+    // process stays behind in it, which is what lets `kill_group` reach the namespace. Not for
+    // a hand-invoked helper, whose command keeps stdin and would stop on `SIGTTIN` reading a
+    // terminal from a background group; the signal scope in `apply` is its only wall.
+    if own_group {
+        command.process_group(0);
+    }
 
     // Before the command exists, which shares this process's Landlock domain and so could reach
     // its `/proc/<pid>/mem`. Holds because this process never `exec`s, which resets the flag.
