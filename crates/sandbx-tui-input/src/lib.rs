@@ -32,8 +32,8 @@ const GONE: PollFlags = PollFlags::POLLHUP
 /// the resize would wait for one. This is the longest an operator waits for the redraw.
 const RESIZE_LOOK: u16 = 100;
 
-/// How long the keys must have been still, and the question open, before a question takes
-/// a key as its answer (#556). Above Xorg's default auto-repeat delay of 660 ms, so where
+/// How long the question must have been open, and the keys still, before it takes a key as
+/// its answer (#556). Above Xorg's default auto-repeat delay of 660 ms, so where
 /// the kitty protocol does not mark repeats, a held key's first repeat still lands inside.
 const SETTLE: Duration = Duration::from_millis(700);
 
@@ -76,10 +76,9 @@ struct Wire {
 /// hangup thread has to take it to wake a wait, and is the one thing that ends the spin.
 #[derive(Default)]
 struct Slate {
-    /// When the question opened to answers; `None` while none is.
-    opened: Option<Instant>,
-    /// When a key was last pressed or repeated, question or not.
-    moved: Option<Instant>,
+    /// The question is open to answers, and the keys have been still since this: its
+    /// opening, or the last key pressed or repeated after it. `None` while none is open.
+    still: Option<Instant>,
     /// Asked for while the reader was inside a burst of events it had already taken off the
     /// terminal. Those predate the question, so it opens when the reader next goes quiet.
     pending: bool,
@@ -135,17 +134,21 @@ impl Wire {
         }
 
         let mut slate = self.slate();
-        let moved = slate.moved.replace(at);
-        // Kept only once the keys have been still for `SETTLE`: the second tap of the key
-        // that answered the call before, or that key held and repeating, is not an answer
-        // to a question nobody had time to read.
-        if let Some(opened) = slate.opened
-            && key.kind == KeyEventKind::Press
-            && at.saturating_duration_since(moved.map_or(opened, |moved| moved.max(opened)))
-                >= SETTLE
-            && let Some(answer) = answer(key, slate.accepts)
+        // A modifier alone is neither an answer nor the tap or the hold of one; under the
+        // kitty protocol it arrives as a key, and would restart the window.
+        if let Some(still) = slate.still
+            && !matches!(key.code, KeyCode::Modifier(_))
         {
-            slate.keys.push_back(answer);
+            slate.still = Some(at.max(still));
+            // Kept only once the keys have been still for `SETTLE`: the second tap of the
+            // key that answered the call before, or that key held and repeating, is not an
+            // answer to a question nobody had time to read.
+            if key.kind == KeyEventKind::Press
+                && at.saturating_duration_since(still) >= SETTLE
+                && let Some(answer) = answer(key, slate.accepts)
+            {
+                slate.keys.push_back(answer);
+            }
         }
         drop(slate);
         self.wake.notify_all();
@@ -167,7 +170,7 @@ impl Wire {
         if slate.pending {
             slate.pending = false;
             tcflush(tty, FlushArg::TCIFLUSH)?;
-            slate.opened = Some(Instant::now());
+            slate.still = Some(Instant::now());
         }
 
         Ok(())
@@ -228,7 +231,7 @@ impl Answers {
         let tty = self.tty.as_ref().ok_or(Errno::ENOTTY)?;
 
         let mut slate = self.wire.slate();
-        slate.opened = None;
+        slate.still = None;
         slate.pending = false;
         slate.keys.clear();
         slate.accepts = accepts;
@@ -237,7 +240,7 @@ impl Answers {
             // The reader is blocked and holds nothing: only the kernel can hold a key that
             // predates this. Under the lock, so none is read between the flush and the arm.
             tcflush(tty.as_fd(), FlushArg::TCIFLUSH)?;
-            slate.opened = Some(Instant::now());
+            slate.still = Some(Instant::now());
         } else {
             slate.pending = true;
         }
@@ -293,7 +296,7 @@ impl Answers {
                 .unwrap_or_else(PoisonError::into_inner);
         };
 
-        slate.opened = None;
+        slate.still = None;
         slate.pending = false;
         slate.resized = false;
         slate.keys.clear();

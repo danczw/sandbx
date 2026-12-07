@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use std::{io, thread};
 
 use nix::poll::{PollFlags, PollTimeout};
-use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode,
+};
 use sandbx_pty_fixture::{Pty, pty, wait_readable};
 
 use super::{
@@ -230,14 +232,12 @@ fn typed(c: char) -> KeyEvent {
 
 /// When the question `answers` holds opened, which is where the keys start settling.
 fn opened(answers: &Answers) -> Instant {
-    answers.wire.slate().opened.expect("an open question")
+    answers.wire.slate().still.expect("an open question")
 }
 
 /// A key pressed once the question has been open, and the keys still, long enough.
 fn answered(answers: &Answers, c: char) {
-    let opened = opened(answers);
-    let moved = answers.wire.slate().moved.unwrap_or(opened);
-    answers.wire.pressed(typed(c), opened.max(moved) + SETTLE);
+    answers.wire.pressed(typed(c), opened(answers) + SETTLE);
 }
 
 /// Waits on its own thread, bounded: a wait that never wakes would otherwise hang the
@@ -317,13 +317,13 @@ fn arming_mid_burst_waits_for_the_reader_to_go_quiet() {
 
     answers.arm(&['y']).expect("armed");
     assert!(
-        answers.wire.slate().opened.is_none(),
+        answers.wire.slate().still.is_none(),
         "keys of the burst in flight were let in"
     );
 
     quiet(&answers);
     assert!(
-        answers.wire.slate().opened.is_some(),
+        answers.wire.slate().still.is_some(),
         "the question never opened once the reader went quiet"
     );
 }
@@ -365,7 +365,7 @@ fn an_arm_that_could_not_clear_the_queue_is_refused() {
         "armed over an uncleared queue"
     );
     assert!(
-        answers.wire.slate().opened.is_none(),
+        answers.wire.slate().still.is_none(),
         "left armed after refusing"
     );
 }
@@ -485,7 +485,7 @@ fn the_reader_opens_the_question_when_it_goes_quiet() {
         // the reader abandons what is queued behind a hangup.
         scope.spawn(|| {
             let waited = Instant::now();
-            while answers.wire.slate().opened.is_none() && waited.elapsed() < Duration::from_secs(5)
+            while answers.wire.slate().still.is_none() && waited.elapsed() < Duration::from_secs(5)
             {
                 thread::yield_now();
             }
@@ -511,7 +511,7 @@ fn a_question_opened_after_a_burst_clears_what_was_typed_before() {
     let answers = answers(slave.try_clone().expect("a second handle"));
     answers.arm(&['y']).expect("armed");
     assert!(
-        answers.wire.slate().opened.is_none(),
+        answers.wire.slate().still.is_none(),
         "the arm was not pending"
     );
 
@@ -522,7 +522,7 @@ fn a_question_opened_after_a_burst_clears_what_was_typed_before() {
     let mut watched = [nix::poll::PollFd::new(slave.as_fd(), PollFlags::POLLIN)];
     let queued = nix::poll::poll(&mut watched, PollTimeout::ZERO).expect("poll");
     assert!(
-        answers.wire.slate().opened.is_some(),
+        answers.wire.slate().still.is_some(),
         "the question never opened"
     );
     assert_eq!(queued, 0, "the typeahead survived the question opening");
@@ -709,25 +709,42 @@ fn a_resize_wakes_a_wait_already_parked() {
     );
 }
 
+/// Open the question `answers` holds as if at `at`: a timeline of stamps runs ahead of the
+/// clock, and a question opened at the real now would sit before the keys it follows.
+fn opens_at(answers: &Answers, at: Instant) {
+    answers.arm(&['y']).expect("armed");
+    let mut slate = answers.wire.slate();
+    assert!(slate.still.is_some(), "not open: quiet the reader first");
+    slate.still = Some(at);
+}
+
+fn repeat(c: char) -> KeyEvent {
+    let mut repeat = typed(c);
+    repeat.kind = KeyEventKind::Repeat;
+    repeat
+}
+
 /// The whole of #556: the call after an answer is asked within milliseconds, and the second
-/// tap of a double tap lands on it ~100 ms after the first. Stamped from the next question's
-/// opening, which is later than the answer, so the real gap is shorter still.
+/// tap of a double tap lands on it ~100 ms after the first.
 #[test]
 fn a_second_tap_does_not_answer_the_next_question() {
     let Pty { master: _m, slave } = pty();
     let answers = answers(slave);
     quiet(&answers);
-    answers.arm(&['y']).expect("armed");
-    answered(&answers, 'y');
+    let first = Instant::now();
+    opens_at(&answers, first);
+    let tap = first + SETTLE;
+    answers.wire.pressed(typed('y'), tap);
     assert_eq!(
         waited(&answers),
         Reply::Key('y'),
         "the first tap did not answer the first question, so the second proves nothing"
     );
 
-    answers.arm(&['y']).expect("the next question armed");
-    let tapped = opened(&answers) + Duration::from_millis(100);
-    answers.wire.pressed(typed('y'), tapped);
+    opens_at(&answers, tap + Duration::from_millis(5));
+    answers
+        .wire
+        .pressed(typed('y'), tap + Duration::from_millis(100));
 
     assert!(
         answers.wire.slate().keys.is_empty(),
@@ -735,72 +752,16 @@ fn a_second_tap_does_not_answer_the_next_question() {
     );
 }
 
-/// Every 30 ms for 1.2 s, about as a terminal repeats a held key: each repeat restarts the
-/// window, so a fixed one from the opening would have kept every repeat past it. `kind` is
-/// how the terminal reports them: as presses, or as repeats under the kitty protocol.
-fn held(answers: &Answers, kind: KeyEventKind) -> Instant {
-    let opened = opened(answers);
-    let repeats: Vec<Instant> = (1..=40)
-        .map(|n| opened + Duration::from_millis(30 * n))
-        .collect();
-    let last = *repeats.last().expect("a repeat");
-    assert!(
-        last - opened > SETTLE,
-        "the repeats end inside the first window, so they test nothing a fixed one would miss"
-    );
-
-    for at in repeats {
-        let mut repeat = typed('y');
-        repeat.kind = kind;
-        answers.wire.pressed(repeat, at);
-    }
-
-    last
-}
-
-#[test]
-fn a_held_key_does_not_answer_the_question() {
-    let Pty { master: _m, slave } = pty();
-    let answers = answers(slave);
-    quiet(&answers);
-    answers.arm(&['y']).expect("armed");
-
-    for kind in [KeyEventKind::Press, KeyEventKind::Repeat] {
-        answers.arm(&['y']).expect("armed");
-        held(&answers, kind);
-
-        assert!(
-            answers.wire.slate().keys.is_empty(),
-            "a held key reported as {kind:?} answered the question"
-        );
-    }
-}
-
-/// The pair the two above need: once the keys have been still for the window, the next
-/// press answers, so the window ends rather than locking the operator out.
-#[test]
-fn a_press_after_the_keys_settle_is_the_answer() {
-    let Pty { master: _m, slave } = pty();
-    let answers = answers(slave);
-    quiet(&answers);
-    answers.arm(&['y']).expect("armed");
-    let released = held(&answers, KeyEventKind::Repeat);
-
-    answers.wire.pressed(typed('y'), released + SETTLE);
-
-    assert_eq!(waited(&answers), Reply::Key('y'));
-}
-
 /// Without the kitty protocol a held key's first repeat comes after the terminal's repeat
-/// delay, 660 ms under Xorg's default, with nothing before it to restart the window: it is
-/// the answer's own press that has to.
+/// delay, 660 ms under Xorg's default, and arrives as a press.
 #[test]
 fn a_first_repeat_after_the_delay_is_dropped() {
     let Pty { master: _m, slave } = pty();
     let answers = answers(slave);
     quiet(&answers);
-    answers.arm(&['y']).expect("armed");
-    let pressed = opened(&answers) + SETTLE;
+    let first = Instant::now();
+    opens_at(&answers, first);
+    let pressed = first + SETTLE;
     answers.wire.pressed(typed('y'), pressed);
     assert_eq!(
         waited(&answers),
@@ -808,7 +769,7 @@ fn a_first_repeat_after_the_delay_is_dropped() {
         "the press did not answer the first question"
     );
 
-    answers.arm(&['y']).expect("the next question armed");
+    opens_at(&answers, pressed + Duration::from_millis(5));
     answers
         .wire
         .pressed(typed('y'), pressed + Duration::from_millis(660));
@@ -819,6 +780,34 @@ fn a_first_repeat_after_the_delay_is_dropped() {
     );
 }
 
+/// Every 30 ms for 1.2 s, about as a terminal repeats a held key, reported as presses: each
+/// restarts the window, where a fixed one from the opening would keep those past it.
+#[test]
+fn a_held_key_does_not_answer_the_question() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    let opened = Instant::now();
+    opens_at(&answers, opened);
+    let repeats: Vec<Instant> = (1..=40)
+        .map(|n| opened + Duration::from_millis(30 * n))
+        .collect();
+    let last = *repeats.last().expect("a repeat");
+    assert!(
+        last - opened > SETTLE,
+        "the repeats end inside the first window, so they test nothing a fixed one would miss"
+    );
+
+    for at in repeats {
+        answers.wire.pressed(typed('y'), at);
+    }
+
+    assert!(
+        answers.wire.slate().keys.is_empty(),
+        "a held key's repeats answered the question"
+    );
+}
+
 /// Under the kitty protocol a repeat says so, and is never an answer however long the keys
 /// were still before it.
 #[test]
@@ -826,11 +815,10 @@ fn a_repeat_is_never_the_answer() {
     let Pty { master: _m, slave } = pty();
     let answers = answers(slave);
     quiet(&answers);
-    answers.arm(&['y']).expect("armed");
-    let mut repeat = typed('y');
-    repeat.kind = KeyEventKind::Repeat;
+    let opened = Instant::now();
+    opens_at(&answers, opened);
 
-    answers.wire.pressed(repeat, opened(&answers) + SETTLE * 10);
+    answers.wire.pressed(repeat('y'), opened + SETTLE * 10);
 
     assert!(
         answers.wire.slate().keys.is_empty(),
@@ -838,27 +826,70 @@ fn a_repeat_is_never_the_answer() {
     );
 }
 
-/// A key read while no question is open still counts: an operator typing as the question
-/// opens has not been still, whenever it opened.
+/// A repeat still restarts the window, and the window ends: a press 100 ms after the last
+/// repeat is dropped, and one a window after that answers.
 #[test]
-fn a_key_between_questions_restarts_the_window() {
+fn a_press_once_repeats_settle_is_the_answer() {
     let Pty { master: _m, slave } = pty();
     let answers = answers(slave);
     quiet(&answers);
-    let typing = Instant::now() + Duration::from_millis(400);
-    answers.wire.pressed(typed('x'), typing);
-    answers.arm(&['y']).expect("armed");
-    assert!(
-        opened(&answers) < typing,
-        "the arm took 400 ms, so the key is no longer one typed before the question opened"
-    );
+    let opened = Instant::now();
+    opens_at(&answers, opened);
+    let released = opened + SETTLE * 2;
+    answers.wire.pressed(repeat('y'), released);
 
-    answers.wire.pressed(typed('y'), opened(&answers) + SETTLE);
-
+    let early = released + Duration::from_millis(100);
+    answers.wire.pressed(typed('y'), early);
     assert!(
         answers.wire.slate().keys.is_empty(),
-        "a key typed just before the question opened did not restart the window"
+        "a press 100 ms after a repeat was kept, so the repeat did not restart the window"
     );
+
+    answers.wire.pressed(typed('y'), early + SETTLE);
+    assert_eq!(waited(&answers), Reply::Key('y'));
+}
+
+/// The window runs from the opening too: keys still for minutes do not make a question
+/// answerable the moment it is drawn.
+#[test]
+fn a_press_as_the_question_opens_is_dropped() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    let opened = Instant::now();
+    opens_at(&answers, opened);
+    let early = opened + Duration::from_millis(100);
+
+    answers.wire.pressed(typed('y'), early);
+    assert!(
+        answers.wire.slate().keys.is_empty(),
+        "a press 100 ms after the question opened was kept"
+    );
+
+    answers.wire.pressed(typed('y'), early + SETTLE);
+    assert_eq!(waited(&answers), Reply::Key('y'));
+}
+
+/// A modifier alone is reported as a key under the kitty protocol, and is not the
+/// operator's fingers on an answer.
+#[test]
+fn a_modifier_does_not_restart_the_window() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    let opened = Instant::now();
+    opens_at(&answers, opened);
+    let shift = key(
+        KeyCode::Modifier(ModifierKeyCode::LeftShift),
+        KeyModifiers::SHIFT,
+    );
+
+    answers
+        .wire
+        .pressed(shift, opened + SETTLE - Duration::from_millis(100));
+    answers.wire.pressed(typed('y'), opened + SETTLE);
+
+    assert_eq!(waited(&answers), Reply::Key('y'));
 }
 
 /// Through the reader: a repeat reaches the window and a release does not, a release
@@ -883,11 +914,14 @@ fn the_reader_counts_a_repeat_but_not_a_release() {
             Ok(Some(Event::Key(event))),
             Err(io::Error::from(io::ErrorKind::BrokenPipe)),
         ]);
+        quiet(&answers);
+        let opened = Instant::now() - Duration::from_millis(1);
+        opens_at(&answers, opened);
 
         read(&answers.wire, slave.as_fd(), slave.as_fd(), &mut source);
 
         assert_eq!(
-            answers.wire.slate().moved.is_some(),
+            answers.wire.slate().still != Some(opened),
             counted,
             "a {kind:?} was read as the keys moving, or not, the wrong way round"
         );
