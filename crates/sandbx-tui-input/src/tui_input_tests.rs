@@ -9,8 +9,8 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use sandbx_pty_fixture::{Pty, pty, wait_readable};
 
 use super::{
-    Answers, Reply, Seen, Source, Stopped, Tty, Wire, hangup, hung_up, interrupts, pressed, read,
-    stopped,
+    Answers, Reply, SETTLE, Seen, Source, Stopped, Tty, Wire, hangup, hung_up, interrupts, pressed,
+    read, stopped,
 };
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -228,6 +228,17 @@ fn typed(c: char) -> KeyEvent {
     key(KeyCode::Char(c), KeyModifiers::NONE)
 }
 
+/// When the question `answers` holds opened, which is where the keys start settling.
+fn opened(answers: &Answers) -> Instant {
+    answers.wire.slate().armed.expect("an open question")
+}
+
+/// A key pressed once the question has been on screen long enough to be read.
+fn answered(answers: &Answers, c: char) {
+    let at = opened(answers) + SETTLE;
+    answers.wire.pressed(typed(c), at);
+}
+
 /// Waits on its own thread, bounded: a wait that never wakes would otherwise hang the
 /// suite instead of failing it.
 fn waited(answers: &Answers) -> Reply {
@@ -249,7 +260,7 @@ fn a_key_read_while_the_reader_was_busy_is_not_an_answer() {
 
     // Busy, so the arm lands inside a read already under way.
     answers.arm(&['y', 'n']).expect("armed");
-    answers.wire.pressed(typed('y'));
+    answers.wire.pressed(typed('y'), Instant::now());
 
     assert!(
         answers.wire.slate().keys.is_empty(),
@@ -266,7 +277,7 @@ fn a_key_read_once_the_reader_is_quiet_is_the_answer() {
     answers.arm(&['y', 'n']).expect("armed");
     quiet(&answers);
 
-    answers.wire.pressed(typed('y'));
+    answered(&answers, 'y');
 
     assert_eq!(waited(&answers), Reply::Key('y'));
 }
@@ -285,14 +296,14 @@ fn only_the_keys_asked_for_are_kept() {
         key(KeyCode::Char('y'), KeyModifiers::ALT),
         key(KeyCode::Enter, KeyModifiers::NONE),
     ] {
-        answers.wire.pressed(ignored);
+        answers.wire.pressed(ignored, opened(&answers) + SETTLE);
     }
     assert!(
         answers.wire.slate().keys.is_empty(),
         "a key nobody asked for was kept"
     );
 
-    answers.wire.pressed(typed('n'));
+    answered(&answers, 'n');
     assert_eq!(waited(&answers), Reply::Key('n'));
 }
 
@@ -305,13 +316,13 @@ fn arming_mid_burst_waits_for_the_reader_to_go_quiet() {
 
     answers.arm(&['y']).expect("armed");
     assert!(
-        !answers.wire.slate().armed,
+        answers.wire.slate().armed.is_none(),
         "keys of the burst in flight were let in"
     );
 
     quiet(&answers);
     assert!(
-        answers.wire.slate().armed,
+        answers.wire.slate().armed.is_some(),
         "the question never opened once the reader went quiet"
     );
 }
@@ -352,7 +363,10 @@ fn an_arm_that_could_not_clear_the_queue_is_refused() {
         answers.arm(&['y']).is_err(),
         "armed over an uncleared queue"
     );
-    assert!(!answers.wire.slate().armed, "left armed after refusing");
+    assert!(
+        answers.wire.slate().armed.is_none(),
+        "left armed after refusing"
+    );
 }
 
 #[test]
@@ -362,10 +376,11 @@ fn an_interrupt_outranks_a_queued_answer() {
     quiet(&answers);
     answers.arm(&['y']).expect("armed");
 
-    answers.wire.pressed(typed('y'));
-    answers
-        .wire
-        .pressed(key(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    answered(&answers, 'y');
+    answers.wire.pressed(
+        key(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        Instant::now(),
+    );
 
     assert_eq!(waited(&answers), Reply::Interrupted);
 }
@@ -435,12 +450,15 @@ fn a_reader_that_has_exited_ends_the_wait() {
 /// question armed while it is busy is answered by the first key after it stops being.
 #[test]
 fn the_reader_opens_the_question_when_it_goes_quiet() {
-    /// Nothing waiting, then one `y`, then a failure to end the loop.
-    struct Quiet(Vec<io::Result<Option<Event>>>);
+    /// Nothing waiting, then one `y`, then a failure to end the loop. Each after its
+    /// pause: the quiet `y` is read once the question has been open long enough to be.
+    struct Quiet(Vec<(Duration, io::Result<Option<Event>>)>);
 
     impl Source for Quiet {
         fn next(&mut self) -> io::Result<Option<Event>> {
-            self.0.remove(0)
+            let (pause, event) = self.0.remove(0);
+            thread::sleep(pause);
+            event
         }
     }
 
@@ -450,10 +468,13 @@ fn the_reader_opens_the_question_when_it_goes_quiet() {
     let _keys = answers.wire.seen.subscribe();
     answers.arm(&['y']).expect("armed");
     let mut source = Quiet(vec![
-        Ok(Some(Event::Key(typed('y')))),
-        Ok(None),
-        Ok(Some(Event::Key(typed('y')))),
-        Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+        (Duration::ZERO, Ok(Some(Event::Key(typed('y'))))),
+        (Duration::ZERO, Ok(None)),
+        (SETTLE, Ok(Some(Event::Key(typed('y'))))),
+        (
+            Duration::ZERO,
+            Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+        ),
     ]);
 
     thread::scope(|scope| {
@@ -463,7 +484,8 @@ fn the_reader_opens_the_question_when_it_goes_quiet() {
         // the reader abandons what is queued behind a hangup.
         scope.spawn(|| {
             let waited = Instant::now();
-            while !answers.wire.slate().armed && waited.elapsed() < Duration::from_secs(5) {
+            while answers.wire.slate().armed.is_none() && waited.elapsed() < Duration::from_secs(5)
+            {
                 thread::yield_now();
             }
             writeln!(master, "x").expect("the typed line");
@@ -487,7 +509,10 @@ fn a_question_opened_after_a_burst_clears_what_was_typed_before() {
     let Pty { mut master, slave } = pty();
     let answers = answers(slave.try_clone().expect("a second handle"));
     answers.arm(&['y']).expect("armed");
-    assert!(!answers.wire.slate().armed, "the arm was not pending");
+    assert!(
+        answers.wire.slate().armed.is_none(),
+        "the arm was not pending"
+    );
 
     writeln!(master, "y").expect("the typed line");
     wait_readable(&slave);
@@ -495,7 +520,10 @@ fn a_question_opened_after_a_burst_clears_what_was_typed_before() {
 
     let mut watched = [nix::poll::PollFd::new(slave.as_fd(), PollFlags::POLLIN)];
     let queued = nix::poll::poll(&mut watched, PollTimeout::ZERO).expect("poll");
-    assert!(answers.wire.slate().armed, "the question never opened");
+    assert!(
+        answers.wire.slate().armed.is_some(),
+        "the question never opened"
+    );
     assert_eq!(queued, 0, "the typeahead survived the question opening");
 }
 
@@ -532,7 +560,9 @@ fn a_stop_already_latched_is_visible_without_waiting() {
         "a turn nobody stopped reads as stopped"
     );
 
-    answers.wire.pressed(key(KeyCode::Esc, KeyModifiers::NONE));
+    answers
+        .wire
+        .pressed(key(KeyCode::Esc, KeyModifiers::NONE), Instant::now());
     assert_eq!(answers.stopped(), Some(Reply::Interrupted));
 
     // An interrupt outranks a hangup, as in `wait`.
@@ -558,7 +588,7 @@ fn a_resize_wakes_a_wait_and_forgets_what_was_typed() {
     let answers = answers(slave);
     answers.arm(&['y']).expect("armed");
     quiet(&answers);
-    answers.wire.pressed(typed('y'));
+    answered(&answers, 'y');
 
     answers.wire.resized();
 
@@ -569,7 +599,7 @@ fn a_resize_wakes_a_wait_and_forgets_what_was_typed() {
     );
     answers.arm(&['y']).expect("armed again");
     quiet(&answers);
-    answers.wire.pressed(typed('y'));
+    answered(&answers, 'y');
     assert_eq!(waited(&answers), Reply::Key('y'));
 }
 
@@ -581,9 +611,10 @@ fn an_interrupt_outranks_a_resize() {
     quiet(&answers);
     answers.wire.resized();
 
-    answers
-        .wire
-        .pressed(key(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    answers.wire.pressed(
+        key(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        Instant::now(),
+    );
 
     assert_eq!(waited(&answers), Reply::Interrupted);
 }
@@ -675,4 +706,80 @@ fn a_resize_wakes_a_wait_already_parked() {
             .expect("the wait never returned"),
         Reply::Resized
     );
+}
+
+/// The whole of #556: the call after an answer is asked within milliseconds, and the second
+/// tap of a double tap lands on it ~100 ms after the first. Stamped from the next question's
+/// opening, which is later than the answer, so the real gap is shorter still.
+#[test]
+fn a_second_tap_does_not_answer_the_next_question() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    answers.arm(&['y']).expect("armed");
+    answered(&answers, 'y');
+    assert_eq!(
+        waited(&answers),
+        Reply::Key('y'),
+        "the first tap did not answer the first question, so the second proves nothing"
+    );
+
+    answers.arm(&['y']).expect("the next question armed");
+    let tapped = opened(&answers) + Duration::from_millis(100);
+    answers.wire.pressed(typed('y'), tapped);
+
+    assert!(
+        answers.wire.slate().keys.is_empty(),
+        "the second tap of a double tap answered the next question"
+    );
+}
+
+/// Every 30 ms for 1.2 s, about as a terminal repeats a held key: each repeat restarts the
+/// window, so a fixed one from the opening would have kept every repeat past it.
+fn held(answers: &Answers) -> Instant {
+    let opened = opened(answers);
+    let repeats: Vec<Instant> = (1..=40)
+        .map(|n| opened + Duration::from_millis(30 * n))
+        .collect();
+    let last = *repeats.last().expect("a repeat");
+    assert!(
+        last - opened > SETTLE,
+        "the repeats end inside the first window, so they test nothing a fixed one would miss"
+    );
+
+    for at in repeats {
+        answers.wire.pressed(typed('y'), at);
+    }
+
+    last
+}
+
+#[test]
+fn a_held_key_does_not_answer_the_question() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    answers.arm(&['y']).expect("armed");
+
+    held(&answers);
+
+    assert!(
+        answers.wire.slate().keys.is_empty(),
+        "a repeat of a held key answered the question"
+    );
+}
+
+/// The pair the two above need: once the keys have been still for the window, the next
+/// press answers, so the window ends rather than locking the operator out.
+#[test]
+fn a_press_after_the_keys_settle_is_the_answer() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    answers.arm(&['y']).expect("armed");
+    let released = held(&answers);
+
+    answers.wire.pressed(typed('y'), released + SETTLE);
+
+    assert_eq!(waited(&answers), Reply::Key('y'));
 }
