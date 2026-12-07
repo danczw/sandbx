@@ -29,7 +29,10 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    if let Err(errno) = nix::unistd::setsid() {
+    // A group leader cannot `setsid`, and the init makes the command one, already outside the
+    // group the kill reaches (#541); a session of its own is then a no-op this skips.
+    let leader = nix::unistd::getpgrp() == nix::unistd::getpid();
+    if let Some(Err(errno)) = (!leader).then(nix::unistd::setsid) {
         eprintln!("ORPHAN PROBE FAILED: setsid: {errno}");
         return ExitCode::FAILURE;
     }

@@ -225,7 +225,8 @@ pub fn exit_code(status: &ExitStatus) -> i32 {
 /// The command cannot be the init because it runs arbitrary code: `setsid` leaves the group
 /// the kill reaches, an `exec` from a second thread drops the death signal (#272), and the
 /// kernel clears it on a secure `exec`. Hence the shape of bubblewrap's `do_init`: never
-/// `setsid`, never `exec`, reap orphans until the command exits, then exit as it did.
+/// `setsid`, never `exec`, reap orphans until the command exits, then exit as it did. The
+/// command is the one that leaves, into a group of its own.
 ///
 /// On success this never returns: it exits as the command did. Any return is an error, and
 /// the caller must exit non-zero rather than fall through to running the command
@@ -325,6 +326,11 @@ fn restrict_and_spawn(
     // `$0` would be the procfs path, which `ps` and a multi-call binary both read.
     command.arg0(&request.program);
     command.args(&request.args);
+    // A group made inside the namespace: `kill(0, …)` resolves to the caller's group with no
+    // namespace check, and the inherited one holds stage 1, untimed sandbx itself (#541). This
+    // process stays behind in it, which is what lets `kill_group` reach the namespace. A
+    // background group, so a hand-invoked helper's command reading a terminal gets `SIGTTIN`.
+    command.process_group(0);
 
     // Before the command exists, which shares this process's Landlock domain and so could reach
     // its `/proc/<pid>/mem`. Holds because this process never `exec`s, which resets the flag.
