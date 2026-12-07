@@ -16,11 +16,11 @@ sandbox-integration = ["dep:io-uring", "sandbx-core/sandbox-integration"]
 [dependencies]
 sandbx-core = { path = "../sandbx-core" }
 # A real dependency and not a dev-dependency for the same reason `io-uring` is one:
-# three of these features are reached from `[[bin]]` probes, and a `[[bin]]` cannot see
+# two of these features are reached from `[[bin]]` probes, and a `[[bin]]` cannot see
 # dev-dependencies. `sched` for the pid-namespace probe, `fs` for `memfd` and
-# `truncate`, `process` for the orphan probe's `setsid`. `signal` is the exception —
-# only `tests/command.rs` reaches it, which could have seen a dev-dependency.
-nix = { version = "0.31.3", default-features = false, features = ["sched", "fs", "signal", "process"] }
+# `truncate`. `signal` is the exception — only `tests/command.rs` reaches it, which could
+# have seen a dev-dependency.
+nix = { version = "0.31.3", default-features = false, features = ["sched", "fs", "signal"] }
 # Optional rather than a dev-dependency because the probe that reaches
 # `io_uring_setup` is a `[[bin]]`, and a `[[bin]]` cannot see dev-dependencies.
 io-uring = { version = "0.7.15", optional = true }
