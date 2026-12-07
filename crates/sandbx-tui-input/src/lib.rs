@@ -35,8 +35,8 @@ const GONE: PollFlags = PollFlags::POLLHUP
 const RESIZE_LOOK: u16 = 100;
 
 /// How long the question must have been open, and the keys still, before it takes a key as
-/// its answer (#556). Above Xorg's default auto-repeat delay of 660 ms, so where
-/// the kitty protocol does not mark repeats, a held key's first repeat still lands inside.
+/// its answer (#556). Above Xorg's default auto-repeat delay of 660 ms, so where the kitty
+/// protocol does not mark repeats, a held key's first repeat still lands inside.
 const SETTLE: Duration = Duration::from_millis(700);
 
 /// What the reader has seen so far; `stop` and `gone` are sticky, the channel's one slot
