@@ -70,8 +70,7 @@ pub(super) fn handled_net_access(abi: landlock::ABI) -> landlock::BitFlags<landl
 /// A command could already name nothing outside its PID namespace except through
 /// `kill(0, …)`, which its own process group closes (#541); this is the second wall, gone on
 /// a 6.10 or 6.11 kernel with nothing reported. Not `Scope::from_all`, which would add
-/// `AbstractUnixSocket`, and empty below V6 because `HardRequirement` refuses a scope the
-/// rung lacks.
+/// `AbstractUnixSocket`.
 pub(super) fn scoped(abi: landlock::ABI) -> landlock::BitFlags<landlock::Scope> {
     use landlock::{Access, Scope};
 
