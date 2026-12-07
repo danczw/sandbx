@@ -8,10 +8,14 @@
 use std::io::{self, Stdout, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::panic;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ratatui::Terminal;
 use ratatui::backend::{Backend, ClearType, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
+use ratatui::crossterm::event::{
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
 use ratatui::layout::{Position, Size};
@@ -27,22 +31,23 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// Take the terminal: raw mode on, alternate screen entered. Raw mode makes ctrl-c reach
-    /// `sandbx_tui_input::Keys` as a key, not a `SIGINT` killing the process with the screen up.
+    /// Take the terminal: raw mode on, alternate screen entered, repeats marked. Raw mode
+    /// makes ctrl-c reach `sandbx_tui_input::Keys` as a key, not a `SIGINT` killing the
+    /// process with the screen up.
     pub fn enter(transcript: Transcript) -> io::Result<Self> {
         // First, before anything fallible, so a panic in `take_terminal` is covered too.
         // `try_restore` and not `restore`: inside a hook its `eprintln!` to the descriptor
         // that just died would be a panic while panicking, which aborts (#264).
         let reported = panic::take_hook();
         panic::set_hook(Box::new(move |panicked| {
-            let _ = ratatui::try_restore();
+            put_back();
             reported(panicked);
         }));
 
         let terminal = take_terminal().inspect_err(|_| {
             // `try_restore`, for the reason `Screen::drop` gives: a terminal that cannot be
             // entered may be one that cannot be reported to either.
-            let _ = ratatui::try_restore();
+            put_back();
         })?;
 
         Ok(Self {
@@ -149,11 +154,46 @@ impl<B: Backend<Error = io::Error>> View<B> {
 /// replacing it after still leaves a window where the aborting one is in force (#270).
 /// Copied from `init.rs:397-403` of ratatui `=0.30.2` — exactly pinned, so a bump re-reads
 /// that function rather than assuming it still says this.
+///
+/// Not ratatui's: the keyboard pushed after the alternate screen, whose stack it lands on.
 fn take_terminal() -> io::Result<Terminal<Measured<Stdout>>> {
     // Raw mode before the alt screen, so a failed second step leaves the first in force.
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen)?;
+    enhance(&mut io::stdout())?;
     Terminal::new(Measured::new(io::stdout())?)
+}
+
+/// What the kitty keyboard protocol is asked for, so a held key's repeats arrive marked as
+/// repeats, which never answer a question (#556). Both flags: with event types alone a text
+/// key's repeat is still sent as its plain bytes, the same as a press. A terminal without
+/// the protocol ignores the request, and its repeats read as presses.
+const KEYBOARD: KeyboardEnhancementFlags = KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+    .union(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES);
+
+/// Whether [`KEYBOARD`] is pushed and not yet popped.
+static PUSHED: AtomicBool = AtomicBool::new(false);
+
+fn enhance(out: &mut impl Write) -> io::Result<()> {
+    execute!(out, PushKeyboardEnhancementFlags(KEYBOARD))?;
+    PUSHED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Pop [`KEYBOARD`] if it was pushed, and only then: a pop with nothing of sandbx's on the
+/// stack would take the enclosing program's own entry off it.
+fn unenhance(out: &mut impl Write) {
+    if PUSHED.swap(false, Ordering::SeqCst) {
+        // Ignored, as `try_restore`'s are: nothing is left to report it to.
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+}
+
+/// [`unenhance`], then `try_restore`, in that order: the kitty protocol keeps one stack per
+/// screen, and the pop must reach the alternate screen's.
+fn put_back() {
+    unenhance(&mut io::stdout());
+    let _ = ratatui::try_restore();
 }
 
 /// crossterm's backend, with the window read off the descriptor it draws to.
@@ -280,8 +320,7 @@ impl Drop for Screen {
     /// cursor, so `Terminal::drop` is what does, and forgetting it would leave the cursor
     /// hidden on every normal exit (#335).
     fn drop(&mut self) {
-        // Ignored: there is nothing left to report a terminal that stopped answering to.
-        let _ = ratatui::try_restore();
+        put_back();
         self.view.terminal.backend_mut().quiet = true;
     }
 }

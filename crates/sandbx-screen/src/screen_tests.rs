@@ -13,7 +13,7 @@ use ratatui::layout::{Position, Size};
 use sandbx_pty_fixture::{Pty, WINDOW, Window, pty};
 use sandbx_tui_transcript::{Reasoning, Transcript, draw};
 
-use super::{Measured, View};
+use super::{Measured, View, enhance, unenhance};
 
 /// A pty slave, counting the writes that reach it: a draw that was attempted wrote.
 struct Counted {
@@ -333,4 +333,24 @@ fn nothing_is_drawn_after_close() {
     let (printed, failed) = view.given();
     assert!(printed.contains("after"), "{printed}");
     assert!(failed.is_none(), "a close was given back as {failed:?}");
+}
+
+/// Pushed on the alternate screen and popped before leaving it, once: a pop with nothing of
+/// sandbx's pushed would take the enclosing program's own entry off the stack.
+#[test]
+fn the_keyboard_is_popped_only_once_pushed() {
+    let mut out = Vec::new();
+    unenhance(&mut out);
+    assert!(out.is_empty(), "popped a level sandbx never pushed");
+
+    enhance(&mut out).expect("pushed");
+    unenhance(&mut out);
+    unenhance(&mut out);
+
+    // 10 is event types (2) and every key as an escape code (8), the kitty protocol's bits.
+    assert_eq!(
+        String::from_utf8_lossy(&out),
+        "\x1b[>10u\x1b[<1u",
+        "not one push of both flags and one pop"
+    );
 }
