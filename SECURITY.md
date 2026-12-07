@@ -322,13 +322,16 @@ architecture the filter gates on.
     sandbx's own, inverse video included where stdout is piped. Under `tui` it
     asks on the screen, in rows under the transcript, and one keypress answers.
     Keys typed before the question was drawn are discarded, so one pressed at the
-    model's own prose is never its answer. So is a key pressed within 300 ms of
-    the question opening, or of another key discarded that way, so neither a
-    double tap nor a held key repeating faster than that answers the next call
-    ([#556](https://github.com/danczw/sandbx/issues/556)). Escape or ctrl-c
-    refuses the call and ends the turn, and a screen whose keys cannot be read,
-    or that cannot show the question, ends it at the first question rather than
-    answering it
+    model's own prose is never its answer. A key pressed within 700 ms of the
+    question opening, or of the last key pressed or repeated, is discarded too,
+    so a double tap does not answer the call after the one it answered. Nor does
+    a held key: a terminal speaking the kitty keyboard protocol marks its
+    repeats, which never answer, and elsewhere its first repeat falls inside the
+    700 ms wherever the terminal's repeat delay is shorter, as Xorg's 660 ms
+    default is ([#556](https://github.com/danczw/sandbx/issues/556)). Escape or
+    ctrl-c refuses the call and ends the turn, and a screen whose keys cannot
+    be read, or that cannot show the question, ends it at the first question
+    rather than answering it
     ([#225](https://github.com/danczw/sandbx/issues/225)). A pane too short for
     the whole question counts as unable to show it, so no question is answered
     with rows of it undrawn. A resize while one waits redraws it within about a

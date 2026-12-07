@@ -32,10 +32,10 @@ const GONE: PollFlags = PollFlags::POLLHUP
 /// the resize would wait for one. This is the longest an operator waits for the redraw.
 const RESIZE_LOOK: u16 = 100;
 
-/// How long the keys must have been still before a question takes one as its answer
-/// (#556). Above the ~100 ms between the taps of a double tap and the tens of milliseconds
-/// between repeats of a held key; below the time it takes to read a question.
-const SETTLE: Duration = Duration::from_millis(300);
+/// How long the keys must have been still, and the question open, before a question takes
+/// a key as its answer (#556). Above Xorg's default auto-repeat delay of 660 ms, so where
+/// the kitty protocol does not mark repeats, a held key's first repeat still lands inside.
+const SETTLE: Duration = Duration::from_millis(700);
 
 /// What the reader has seen so far; `stop` and `gone` are sticky, the channel's one slot
 /// losing either unread otherwise.
@@ -76,9 +76,10 @@ struct Wire {
 /// hangup thread has to take it to wake a wait, and is the one thing that ends the spin.
 #[derive(Default)]
 struct Slate {
-    /// Answer keys are being kept, since the keys were last still: the question opening, or
-    /// a key pressed too soon after it to be kept.
-    armed: Option<Instant>,
+    /// When the question opened to answers; `None` while none is.
+    opened: Option<Instant>,
+    /// When a key was last pressed or repeated, question or not.
+    moved: Option<Instant>,
     /// Asked for while the reader was inside a burst of events it had already taken off the
     /// terminal. Those predate the question, so it opens when the reader next goes quiet.
     pending: bool,
@@ -127,21 +128,24 @@ impl Wire {
         self.wake.notify_all();
     }
 
-    /// `key`, read at `at`.
+    /// `key`, a press or a repeat, read at `at`.
     fn pressed(&self, key: KeyEvent, at: Instant) {
-        self.seen.send_modify(|seen| pressed(seen, key));
+        if key.kind == KeyEventKind::Press {
+            self.seen.send_modify(|seen| pressed(seen, key));
+        }
 
         let mut slate = self.slate();
-        if let Some(still) = slate.armed {
-            // Too soon to have been read: the second tap of the key that answered the call
-            // before, or that key held and repeating. Any key restarts the wait, so a
-            // repeat never outlasts it; `max` keeps one stamped before the opening from
-            // moving it back.
-            if at.saturating_duration_since(still) < SETTLE {
-                slate.armed = Some(at.max(still));
-            } else if let Some(answer) = answer(key, slate.accepts) {
-                slate.keys.push_back(answer);
-            }
+        let moved = slate.moved.replace(at);
+        // Kept only once the keys have been still for `SETTLE`: the second tap of the key
+        // that answered the call before, or that key held and repeating, is not an answer
+        // to a question nobody had time to read.
+        if let Some(opened) = slate.opened
+            && key.kind == KeyEventKind::Press
+            && at.saturating_duration_since(moved.map_or(opened, |moved| moved.max(opened)))
+                >= SETTLE
+            && let Some(answer) = answer(key, slate.accepts)
+        {
+            slate.keys.push_back(answer);
         }
         drop(slate);
         self.wake.notify_all();
@@ -163,7 +167,7 @@ impl Wire {
         if slate.pending {
             slate.pending = false;
             tcflush(tty, FlushArg::TCIFLUSH)?;
-            slate.armed = Some(Instant::now());
+            slate.opened = Some(Instant::now());
         }
 
         Ok(())
@@ -213,8 +217,8 @@ impl Answers {
     /// behind one another having all been typed before this. Either alone leaves the way
     /// open, as for `tcflush` and the line buffer in front of a line prompt.
     ///
-    /// A key is kept only once the keys have been still for 300 ms since the question
-    /// opened: until then the operator cannot have read it.
+    /// A key is kept only once the question has been open, and the keys still, for a
+    /// settling window that every key pressed or repeated restarts; a repeat is never kept.
     ///
     /// # Errors
     ///
@@ -224,7 +228,7 @@ impl Answers {
         let tty = self.tty.as_ref().ok_or(Errno::ENOTTY)?;
 
         let mut slate = self.wire.slate();
-        slate.armed = None;
+        slate.opened = None;
         slate.pending = false;
         slate.keys.clear();
         slate.accepts = accepts;
@@ -233,7 +237,7 @@ impl Answers {
             // The reader is blocked and holds nothing: only the kernel can hold a key that
             // predates this. Under the lock, so none is read between the flush and the arm.
             tcflush(tty.as_fd(), FlushArg::TCIFLUSH)?;
-            slate.armed = Some(Instant::now());
+            slate.opened = Some(Instant::now());
         } else {
             slate.pending = true;
         }
@@ -289,7 +293,7 @@ impl Answers {
                 .unwrap_or_else(PoisonError::into_inner);
         };
 
-        slate.armed = None;
+        slate.opened = None;
         slate.pending = false;
         slate.resized = false;
         slate.keys.clear();
@@ -463,8 +467,9 @@ fn read(wire: &Wire, tty: BorrowedFd<'_>, out: BorrowedFd<'_>, source: &mut impl
         }
 
         match source.next() {
-            // `Press` only: Windows also reports a release per key, which would double-count.
-            Ok(Some(Event::Key(key))) if key.kind == KeyEventKind::Press => {
+            // Not a release, which follows every press under the kitty protocol: a repeat
+            // restarts the settling window, where a release would only delay the answer.
+            Ok(Some(Event::Key(key))) if key.kind != KeyEventKind::Release => {
                 buffered = true;
                 wire.pressed(key, Instant::now());
 
