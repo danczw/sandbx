@@ -12,6 +12,7 @@ use super::hardening::{
 };
 use super::ruleset::{
     FsRule, Requested, RequestedNet, enforcement_verdict, landlock_failed, open_grant, requested,
+    with_scope,
 };
 use super::seccomp::deny_dangerous_syscalls;
 use std::convert::Infallible;
@@ -452,10 +453,7 @@ pub(super) fn apply(policy: &crate::SandboxPolicy) -> Result<(), SandboxError> {
         builder = builder.handle_access(handled).map_err(landlock_failed)?;
     }
 
-    // Empty below the rung that has it, where asking at all is refused.
-    if !scoped.is_empty() {
-        builder = builder.scope(scoped).map_err(landlock_failed)?;
-    }
+    builder = with_scope(builder, scoped).map_err(landlock_failed)?;
 
     let mut ruleset = builder.create().map_err(landlock_failed)?;
 

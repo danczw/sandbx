@@ -264,6 +264,29 @@ fn every_prose_copy_of_the_floor_is_current() {
     }
 }
 
+/// A 6.10 or 6.11 kernel, modelled as the probe meets it: V9 and up lack a right, V6..V8
+/// lack only the signal scope. Settling anywhere above the floor would hard-require a scope
+/// the kernel refuses at `apply`, and refusing outright would drop a supported kernel.
+#[test]
+fn a_missing_scope_steps_down_to_the_baseline() {
+    use landlock::{AccessError, CompatError, RulesetError, Scope, ScopeError};
+
+    let settled = negotiated_abi_from(|abi| match abi {
+        landlock::ABI::V9 | landlock::ABI::V10 => Err(an_abi_verdict(abi)),
+        _ if abi == BASELINE_ABI => Ok(()),
+        _ => Err(RulesetError::Scope(ScopeError::Compat(
+            CompatError::Access(AccessError::Incompatible {
+                access: Scope::Signal.into(),
+            }),
+        ))),
+    });
+
+    assert!(
+        matches!(settled, Ok(abi) if abi == BASELINE_ABI),
+        "a kernel lacking only signal scope did not settle at the floor: got {settled:?}"
+    );
+}
+
 /// Signal scope arrived in ABI V6, above the floor, so it is asked for on the rungs that have
 /// it and nowhere else: under `HardRequirement` a lower rung asked for it is refused (#541).
 /// `AbstractUnixSocket` is the sibling scope, left to the namespaces and seccomp.
