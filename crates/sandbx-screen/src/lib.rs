@@ -36,8 +36,8 @@ impl Screen {
     /// process with the screen up.
     pub fn enter(transcript: Transcript) -> io::Result<Self> {
         // First, before anything fallible, so a panic in `take_terminal` is covered too.
-        // `try_restore` and not `restore`: inside a hook its `eprintln!` to the descriptor
-        // that just died would be a panic while panicking, which aborts (#264).
+        // `put_back`, whose `try_restore` is not `restore`: inside a hook its `eprintln!` to
+        // the descriptor that just died would be a panic while panicking, which aborts (#264).
         let reported = panic::take_hook();
         panic::set_hook(Box::new(move |panicked| {
             put_back();
@@ -45,7 +45,7 @@ impl Screen {
         }));
 
         let terminal = take_terminal().inspect_err(|_| {
-            // `try_restore`, for the reason `Screen::drop` gives: a terminal that cannot be
+            // `put_back`, for the reason `Screen::drop` gives: a terminal that cannot be
             // entered may be one that cannot be reported to either.
             put_back();
         })?;
@@ -174,14 +174,16 @@ const KEYBOARD: KeyboardEnhancementFlags = KeyboardEnhancementFlags::REPORT_EVEN
 /// Whether [`KEYBOARD`] is pushed and not yet popped.
 static PUSHED: AtomicBool = AtomicBool::new(false);
 
+/// Push [`KEYBOARD`]; call only on the alternate screen.
 fn enhance(out: &mut impl Write) -> io::Result<()> {
-    execute!(out, PushKeyboardEnhancementFlags(KEYBOARD))?;
+    // Before the write, which can fail with the push already on the terminal: a pop that
+    // finds nothing on the alternate screen's own stack only resets its flags.
     PUSHED.store(true, Ordering::SeqCst);
-    Ok(())
+    execute!(out, PushKeyboardEnhancementFlags(KEYBOARD))
 }
 
-/// Pop [`KEYBOARD`] if it was pushed, and only then: a pop with nothing of sandbx's on the
-/// stack would take the enclosing program's own entry off it.
+/// Pop [`KEYBOARD`] if it was pushed, and only then: with the alternate screen never
+/// entered, a pop would take the enclosing program's own entry off the main screen's stack.
 fn unenhance(out: &mut impl Write) {
     if PUSHED.swap(false, Ordering::SeqCst) {
         // Ignored, as `try_restore`'s are: nothing is left to report it to.
