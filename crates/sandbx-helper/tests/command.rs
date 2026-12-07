@@ -665,9 +665,10 @@ fn output_past_the_bound_is_read_but_not_kept() {
 
 /// `kill(0, …)` resolves to the caller's group with no namespace check (#541), so a command
 /// left in a group made outside its namespace reaches sandbx untimed and stage 1 timed. The
-/// probe gets a group of its own, so a regression kills the probe and not this runner.
+/// probe gets a group of its own, so a regression kills the probe and not this runner. On
+/// ABI 6 and up the signal scope alone also passes this; the group is pinned below.
 #[test]
-fn a_command_signalling_its_group_reaches_nothing_outside_its_namespace() {
+fn kill_zero_reaches_nothing_outside_the_namespace() {
     use std::os::unix::process::CommandExt;
 
     for path in ["untimed", "timed"] {
@@ -692,4 +693,30 @@ fn a_command_signalling_its_group_reaches_nothing_outside_its_namespace() {
             "{path}: the command never signalled its own group"
         );
     }
+}
+
+/// The group wall without the scope: the command leads its own group. Both numbers come from
+/// one `stat` line, the host's `/proc` numbering every pid in it the host's way.
+#[test]
+fn the_command_leads_a_group_inside_the_namespace() {
+    let output = SandboxedCommand::new(
+        "/bin/sh",
+        SandboxPolicy::default()
+            .allow_system_executables()
+            .allow_read(vetted("/proc")),
+    )
+    .arg("-c")
+    .arg(r#"read -r stat < /proc/self/stat; set -- ${stat##*) }; echo "$3 ${stat%% *}""#)
+    .helper(env!("CARGO_BIN_EXE_sandbx-helper"))
+    .output()
+    .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let [group, pid] = stdout.split_whitespace().collect::<Vec<_>>()[..] else {
+        panic!(
+            "no pgid and pid: {stdout:?}, {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    assert_eq!(group, pid, "the command does not lead its own group");
 }
