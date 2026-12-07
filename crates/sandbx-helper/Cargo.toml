@@ -95,3 +95,8 @@ required-features = ["sandbox-integration"]
 name = "sandbx-resolver-probe"
 path = "tests/support/resolver_probe.rs"
 required-features = ["sandbox-integration"]
+
+[[bin]]
+name = "sandbx-group-probe"
+path = "tests/support/group_probe.rs"
+required-features = ["sandbox-integration"]

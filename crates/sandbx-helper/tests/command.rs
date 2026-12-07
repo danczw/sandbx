@@ -662,3 +662,34 @@ fn output_past_the_bound_is_read_but_not_kept() {
     );
     assert_eq!(output.stdout.len(), 1000);
 }
+
+/// `kill(0, …)` resolves to the caller's group with no namespace check (#541), so a command
+/// left in a group made outside its namespace reaches sandbx untimed and stage 1 timed. The
+/// probe gets a group of its own, so a regression kills the probe and not this runner.
+#[test]
+fn a_command_signalling_its_group_reaches_nothing_outside_its_namespace() {
+    use std::os::unix::process::CommandExt;
+
+    for path in ["untimed", "timed"] {
+        // Not `SandboxedCommand`: the probe stands in for sandbx, and must run unconfined.
+        #[allow(clippy::disallowed_methods)]
+        let probe = std::process::Command::new(env!("CARGO_BIN_EXE_sandbx-group-probe"))
+            .arg(env!("CARGO_BIN_EXE_sandbx-helper"))
+            .arg(path)
+            .process_group(0)
+            .output()
+            .expect("the group probe starts");
+
+        assert!(
+            probe.status.success(),
+            "{path}: the command's signal reached outside its namespace: {:?}, {}",
+            probe.status,
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&probe.stdout).trim(),
+            "caught\nafter",
+            "{path}: the command never signalled its own group"
+        );
+    }
+}
