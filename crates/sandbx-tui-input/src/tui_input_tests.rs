@@ -6,7 +6,7 @@ use std::{io, thread};
 
 use nix::poll::{PollFlags, PollTimeout};
 use ratatui::crossterm::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, ModifierKeyCode,
 };
 use sandbx_pty_fixture::{Pty, pty, wait_readable};
 
@@ -296,6 +296,13 @@ fn only_the_keys_asked_for_are_kept() {
         key(KeyCode::Char('y'), KeyModifiers::CONTROL),
         key(KeyCode::Char('y'), KeyModifiers::ALT),
         key(KeyCode::Enter, KeyModifiers::NONE),
+        // What the kitty protocol sends for a `Y` typed under caps lock.
+        KeyEvent::new_with_kind_and_state(
+            KeyCode::Char('y'),
+            KeyModifiers::NONE,
+            KeyEventKind::Press,
+            KeyEventState::CAPS_LOCK,
+        ),
     ] {
         answers.wire.pressed(ignored, opened(&answers) + SETTLE);
     }

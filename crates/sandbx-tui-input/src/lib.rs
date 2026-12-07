@@ -17,7 +17,9 @@ use std::{future, thread};
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::termios::{FlushArg, tcflush};
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers,
+};
 use tokio::sync::watch;
 
 /// Everything in `revents` that means the descriptor will never carry input again. Linux
@@ -558,10 +560,17 @@ fn pressed(seen: &mut Seen, key: KeyEvent) {
 }
 
 /// The answer `key` is, if it is one of `accepts` pressed on its own: a modified key is a
-/// shortcut, not the character, and `Y` is not `y`.
+/// shortcut, not the character, and `Y` is not `y`. Nor is a `y` under caps lock, the kitty
+/// protocol's report of what a legacy terminal sends as `Y`.
 fn answer(key: KeyEvent, accepts: &[char]) -> Option<char> {
     match key.code {
-        KeyCode::Char(c) if key.modifiers == KeyModifiers::NONE && accepts.contains(&c) => Some(c),
+        KeyCode::Char(c)
+            if key.modifiers == KeyModifiers::NONE
+                && !key.state.contains(KeyEventState::CAPS_LOCK)
+                && accepts.contains(&c) =>
+        {
+            Some(c)
+        }
         _ => None,
     }
 }
