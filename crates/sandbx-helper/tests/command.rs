@@ -696,7 +696,7 @@ fn kill_zero_reaches_nothing_outside_the_namespace() {
 }
 
 /// The group wall without the scope: the command leads its own group. Both numbers come from
-/// one `stat` line, the host's `/proc` numbering every pid in it the host's way.
+/// one `stat` line, in host pids, `/proc` being the host's mount.
 #[test]
 fn the_command_leads_a_group_inside_the_namespace() {
     let output = SandboxedCommand::new(
