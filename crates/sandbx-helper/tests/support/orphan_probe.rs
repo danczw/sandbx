@@ -1,5 +1,6 @@
-//! Leaves the process group, then `exec`s itself from a second thread, and writes a canary if
-//! still alive four seconds later. Test-only.
+//! `exec`s itself from a second thread, and writes a canary if still alive four seconds
+//! later. Test-only. No `setsid`: the init already starts it outside the group the kill
+//! reaches (#541).
 //!
 //! The parent death signal is per thread and a new thread starts with it at 0, so the image
 //! the thread execs carries none. A timed-out call returns no stdout, so it reports to a file.
@@ -28,14 +29,6 @@ fn main() -> ExitCode {
         eprintln!("usage: orphan-probe <report-path> <canary-path>");
         return ExitCode::FAILURE;
     };
-
-    // A group leader cannot `setsid`, and the init makes the command one, already outside the
-    // group the kill reaches (#541); a session of its own is then a no-op this skips.
-    let leader = nix::unistd::getpgrp() == nix::unistd::getpid();
-    if let Some(Err(errno)) = (!leader).then(nix::unistd::setsid) {
-        eprintln!("ORPHAN PROBE FAILED: setsid: {errno}");
-        return ExitCode::FAILURE;
-    }
 
     let (report, canary) = (report.clone(), canary.clone());
     let exec = thread::spawn(move || {
