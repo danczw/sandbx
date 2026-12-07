@@ -32,6 +32,8 @@ pub(in crate::helper) struct Requested<'policy> {
     pub(in crate::helper) rules: Vec<rights::FsRule<'policy>>,
     /// What to ask for on the network axis. See [`rights::net_rules`].
     pub(in crate::helper) net: RequestedNet<'policy>,
+    /// What the command may not reach outside its domain. See [`compat::scoped`].
+    pub(in crate::helper) scoped: landlock::BitFlags<landlock::Scope>,
 }
 
 /// What [`apply`](crate::helper::exec::apply) asks Landlock for on the network axis.
@@ -70,6 +72,7 @@ pub(super) fn requested_at(policy: &crate::SandboxPolicy, abi: landlock::ABI) ->
         handled: compat::handled_access(abi),
         rules: rights::fs_rules(policy, abi),
         net: rights::net_rules(policy, abi),
+        scoped: compat::scoped(abi),
     }
 }
 

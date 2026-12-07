@@ -428,6 +428,7 @@ pub(super) fn apply(policy: &crate::SandboxPolicy) -> Result<(), SandboxError> {
         handled,
         rules,
         net,
+        scoped,
     } = requested(policy)?;
 
     // Landlock splits `handle_access`, which must precede `create`, from `add_rule`, which
@@ -449,6 +450,11 @@ pub(super) fn apply(policy: &crate::SandboxPolicy) -> Result<(), SandboxError> {
 
     if let Some((handled, _)) = net_axis {
         builder = builder.handle_access(handled).map_err(landlock_failed)?;
+    }
+
+    // Empty below the rung that has it, where asking at all is refused.
+    if !scoped.is_empty() {
+        builder = builder.scope(scoped).map_err(landlock_failed)?;
     }
 
     let mut ruleset = builder.create().map_err(landlock_failed)?;

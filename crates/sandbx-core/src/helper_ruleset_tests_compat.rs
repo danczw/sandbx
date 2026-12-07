@@ -1,7 +1,10 @@
 //! The ABI ladder and the enforcement verdict — the two answers that depend on the
 //! kernel, asked without one.
 
-use super::{BASELINE_ABI, NEGOTIABLE_ABI, SandboxError, enforcement_verdict, negotiated_abi_from};
+use super::{
+    BASELINE_ABI, NEGOTIABLE_ABI, SandboxError, SandboxPolicy, enforcement_verdict,
+    negotiated_abi_from, requested_at,
+};
 
 /// The kernel release [`BASELINE_ABI`] shipped in, which `landlock` does not carry. Here
 /// rather than beside the constant because production states it in prose only — the refusal
@@ -258,5 +261,25 @@ fn every_prose_copy_of_the_floor_is_current() {
                  BASELINE_ABI or BASELINE_KERNEL has left it behind"
             );
         }
+    }
+}
+
+/// Signal scope arrived in ABI V6, above the floor, so it is asked for on the rungs that have
+/// it and nowhere else: under `HardRequirement` a lower rung asked for it is refused (#541).
+/// `AbstractUnixSocket` is the sibling scope, left to the namespaces and seccomp.
+#[test]
+fn signals_are_scoped_from_abi_6() {
+    use landlock::Scope;
+
+    for abi in NEGOTIABLE_ABI {
+        let expected = match abi >= landlock::ABI::V6 {
+            true => Scope::Signal.into(),
+            false => landlock::BitFlags::EMPTY,
+        };
+        assert_eq!(
+            requested_at(&SandboxPolicy::default(), abi).scoped,
+            expected,
+            "{abi:?}"
+        );
     }
 }
