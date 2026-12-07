@@ -78,6 +78,21 @@ pub(super) fn scoped(abi: landlock::ABI) -> landlock::BitFlags<landlock::Scope> 
     Scope::from_all(abi) & Scope::Signal
 }
 
+/// Ask for `scoped` on `ruleset`, or nothing when it is empty: below V6, where
+/// `HardRequirement` refuses a scope at all. Shared by [`kernel_probe`] and
+/// [`apply`](crate::helper::exec::apply), so the two cannot ask different questions.
+pub(in crate::helper) fn with_scope(
+    ruleset: landlock::Ruleset,
+    scoped: landlock::BitFlags<landlock::Scope>,
+) -> Result<landlock::Ruleset, landlock::RulesetError> {
+    use landlock::RulesetAttr;
+
+    match scoped.is_empty() {
+        true => Ok(ruleset),
+        false => ruleset.scope(scoped),
+    }
+}
+
 /// Ask the kernel whether it will hard-require the whole of `abi`.
 ///
 /// The rung test behind [`negotiated_abi`]. `create()` builds a ruleset without applying it,
@@ -87,12 +102,13 @@ pub(super) fn scoped(abi: landlock::ABI) -> landlock::BitFlags<landlock::Scope> 
 /// question the real call will ask cannot disagree with it — which [`handled_access`] keeps
 /// true by construction.
 ///
-/// Both axes and the scope, and policy-independent in all three, so the negotiated ABI stays a property of the
-/// kernel rather than of the run: a probe skipping the network axis could pick a rung whose
-/// network rights `apply` then hard-requires and is refused for, with no step-down left.
+/// Both axes and the scope, policy-independent in all three, so the negotiated ABI stays a
+/// property of the kernel rather than of the run: a probe skipping the network axis could
+/// pick a rung whose network rights `apply` then hard-requires and is refused for, with no
+/// step-down left.
 ///
 /// The error is returned unwrapped — classifying it is [`negotiated_abi_from`]'s. Unsupported
-/// network rights arrive as the same `HandleAccesses`, so it needs no new arm.
+/// network rights arrive as the same `HandleAccesses`; an unsupported scope as `Scope`.
 fn kernel_probe(abi: landlock::ABI) -> Result<(), landlock::RulesetError> {
     use landlock::{CompatLevel, Compatible, Ruleset, RulesetAttr};
 
@@ -100,10 +116,7 @@ fn kernel_probe(abi: landlock::ABI) -> Result<(), landlock::RulesetError> {
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(handled_access(abi))
         .and_then(|ruleset| ruleset.handle_access(handled_net_access(abi)))
-        .and_then(|ruleset| match scoped(abi).is_empty() {
-            true => Ok(ruleset),
-            false => ruleset.scope(scoped(abi)),
-        })
+        .and_then(|ruleset| with_scope(ruleset, scoped(abi)))
         .and_then(|ruleset| ruleset.create())
         .map(|_| ())
 }
@@ -141,6 +154,9 @@ pub(super) fn negotiated_abi_from(
             // refuses and names the rights this kernel lacks (`partially incompatible
             // access-rights: .. ResolveUnix`).
             Err(RulesetError::HandleAccesses(_)) => continue,
+            // The same verdict for signal scope: V6..V8 handle the V5 rights exactly, so on a
+            // 6.10 or 6.11 kernel the scope is the only thing those rungs ask that it lacks.
+            Err(RulesetError::Scope(_)) => continue,
             // Anything else says nothing about which ABI the kernel has, and stepping down on
             // it would leave every right above the chosen rung unhandled — which Landlock
             // leaves unrestricted everywhere.

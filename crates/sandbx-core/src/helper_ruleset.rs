@@ -15,7 +15,7 @@ mod requested;
 #[path = "helper_ruleset_rights.rs"]
 mod rights;
 
-pub(super) use compat::{enforcement_verdict, landlock_failed};
+pub(super) use compat::{enforcement_verdict, landlock_failed, with_scope};
 pub(super) use opened::open_grant;
 pub(super) use requested::{Requested, RequestedNet, requested};
 pub(super) use rights::FsRule;
