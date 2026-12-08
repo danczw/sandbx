@@ -877,26 +877,36 @@ fn a_press_as_the_question_opens_is_dropped() {
     assert_eq!(waited(&answers), Reply::Key('y'));
 }
 
-/// A modifier alone is reported as a key under the kitty protocol, and is not the
+/// A modifier or a lock alone is reported as a key under the kitty protocol, and is not the
 /// operator's fingers on an answer.
 #[test]
-fn a_modifier_does_not_restart_the_window() {
-    let Pty { master: _m, slave } = pty();
-    let answers = answers(slave);
-    quiet(&answers);
-    let opened = Instant::now();
-    opens_at(&answers, opened);
-    let shift = key(
-        KeyCode::Modifier(ModifierKeyCode::LeftShift),
-        KeyModifiers::SHIFT,
-    );
+fn a_modifier_or_lock_does_not_restart_the_window() {
+    for alone in [
+        key(
+            KeyCode::Modifier(ModifierKeyCode::LeftShift),
+            KeyModifiers::SHIFT,
+        ),
+        key(KeyCode::CapsLock, KeyModifiers::NONE),
+        key(KeyCode::NumLock, KeyModifiers::NONE),
+    ] {
+        let Pty { master: _m, slave } = pty();
+        let answers = answers(slave);
+        quiet(&answers);
+        let opened = Instant::now();
+        opens_at(&answers, opened);
 
-    answers
-        .wire
-        .pressed(shift, opened + SETTLE - Duration::from_millis(100));
-    answers.wire.pressed(typed('y'), opened + SETTLE);
+        answers
+            .wire
+            .pressed(alone, opened + SETTLE - Duration::from_millis(100));
+        answers.wire.pressed(typed('y'), opened + SETTLE);
 
-    assert_eq!(waited(&answers), Reply::Key('y'));
+        assert_eq!(
+            waited(&answers),
+            Reply::Key('y'),
+            "{:?} alone restarted the window",
+            alone.code
+        );
+    }
 }
 
 /// Through the reader: a repeat reaches the window and a release does not, a release
