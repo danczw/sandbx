@@ -81,6 +81,10 @@ struct Slate {
     /// The question is open to answers, and the keys have been still since this: its
     /// opening, or the last key pressed or repeated after it. `None` while none is open.
     still: Option<Instant>,
+    /// An answer key was dropped as too soon, and no [`Reply::Early`] has said so yet.
+    early: bool,
+    /// A [`Reply::Early`] was returned since the question was armed.
+    told: bool,
     /// Asked for while the reader was inside a burst of events it had already taken off the
     /// terminal. Those predate the question, so it opens when the reader next goes quiet.
     pending: bool,
@@ -146,10 +150,13 @@ impl Wire {
             // key that answered the call before, or that key held and repeating, is not an
             // answer to a question nobody had time to read.
             if key.kind == KeyEventKind::Press
-                && at.saturating_duration_since(still) >= SETTLE
                 && let Some(answer) = answer(key, slate.accepts)
             {
-                slate.keys.push_back(answer);
+                if at.saturating_duration_since(still) >= SETTLE {
+                    slate.keys.push_back(answer);
+                } else if !slate.told {
+                    slate.early = true;
+                }
             }
         }
         drop(slate);
@@ -192,6 +199,10 @@ pub enum Reply {
     /// Nothing typed so far is kept: it was an answer to the old frame. The caller is to
     /// draw it again and [`Answers::arm`] again, in that order.
     Resized,
+    /// A key the question accepts was pressed too soon after it opened to be read as an
+    /// answer, and dropped. Said once per [`Answers::arm`], so the caller can tell the
+    /// operator to press it again; the question stays open, and the caller is to wait again.
+    Early,
     /// ctrl-c or escape, already latched for [`Keys::stop`].
     Interrupted,
     /// Nobody can answer: the terminal hung up, or the reader stopped.
@@ -234,6 +245,8 @@ impl Answers {
 
         let mut slate = self.wire.slate();
         slate.still = None;
+        slate.early = false;
+        slate.told = false;
         slate.pending = false;
         slate.keys.clear();
         slate.accepts = accepts;
@@ -289,6 +302,13 @@ impl Answers {
             }
             if let Some(answer) = slate.keys.pop_front() {
                 break Reply::Key(answer);
+            }
+            // Returned without closing the question: what the operator presses next is
+            // still its answer.
+            if slate.early {
+                slate.early = false;
+                slate.told = true;
+                return Reply::Early;
             }
 
             slate = self
