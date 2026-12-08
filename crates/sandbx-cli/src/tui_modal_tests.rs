@@ -455,9 +455,8 @@ fn hinted() -> String {
     format!("{SHOWN} / {TOO_SOON}")
 }
 
-/// A key dropped as too soon is said on the screen, or the operator is left pressing at a
-/// question that seems not to hear them. Not armed again: the hint changes nothing a key
-/// means, and what they press next is still the answer.
+/// A key dropped as too soon is said on the screen, and the question waited on again
+/// without arming it.
 #[test]
 fn an_early_key_puts_the_hint_up_and_keeps_waiting() {
     let (mut modal, log) = modal(&[Reply::Early, Reply::Key('y')]);
