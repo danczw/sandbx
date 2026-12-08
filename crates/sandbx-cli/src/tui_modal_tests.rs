@@ -9,7 +9,7 @@ use sandbx_tui_input::Reply;
 
 use super::super::gate::ArgvGate;
 use super::super::prompt::{Consent, Notes, Operator};
-use super::{ANSWERS, Modal, Replies, Shows};
+use super::{ANSWERS, Modal, Replies, Shows, TOO_SOON};
 
 /// What happened, in order, across both fakes: the order is half of what is pinned.
 type Log = Rc<RefCell<Vec<String>>>;
@@ -441,4 +441,77 @@ fn a_covered_call_aborts_once_the_terminal_is_gone() {
         other => panic!("a covered call ran past a hangup: {other:?}"),
     }
     assert_eq!(log.borrow().len(), asked, "a gone terminal was asked again");
+}
+
+/// The write question as drawn, and with the hint under it.
+const SHOWN: &str = "show sandbx: write /work/a.rs / sandbx: this call writes a file. allow it? \
+                     [y]es / [n]o / [a]ll `write` calls";
+
+fn hinted() -> String {
+    format!("{SHOWN} / {TOO_SOON}")
+}
+
+/// A key dropped as too soon is said on the screen, or the operator is left pressing at a
+/// question that seems not to hear them. Not armed again: the hint changes nothing a key
+/// means, and what they press next is still the answer.
+#[test]
+fn an_early_key_puts_the_hint_up_and_keeps_waiting() {
+    let (mut modal, log) = modal(&[Reply::Early, Reply::Key('y')]);
+
+    let verdict = ask(&mut modal, BuiltinTool::Write, &write());
+
+    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(
+        *log.borrow(),
+        [
+            SHOWN.to_string(),
+            "arm ['y', 'n', 'a']".to_string(),
+            "wait".to_string(),
+            hinted(),
+            "wait".to_string(),
+            "clear".to_string(),
+        ]
+    );
+}
+
+/// Once up, the hint stays through a resize and is not stacked by a second early key.
+#[test]
+fn the_hint_is_drawn_once_across_a_resize() {
+    let (mut modal, log) = modal(&[Reply::Early, Reply::Resized, Reply::Early, Reply::Key('n')]);
+
+    ask(&mut modal, BuiltinTool::Write, &write());
+
+    assert_eq!(
+        *log.borrow(),
+        [
+            SHOWN.to_string(),
+            "arm ['y', 'n', 'a']".to_string(),
+            "wait".to_string(),
+            hinted(),
+            "wait".to_string(),
+            hinted(),
+            "arm ['y', 'n', 'a']".to_string(),
+            "wait".to_string(),
+            "wait".to_string(),
+            "clear".to_string(),
+        ]
+    );
+}
+
+/// A hint that cannot be drawn is a question no longer on screen as the operator reads it,
+/// refused as one that could not be drawn at all.
+#[test]
+fn a_hint_that_cannot_be_drawn_aborts() {
+    let (mut modal, log) = modal(&[Reply::Early]);
+    modal.screen.1 = 1;
+
+    let verdict = ask(&mut modal, BuiltinTool::Write, &write());
+
+    match verdict {
+        ApprovalDecision::Abort { reason } => {
+            assert!(reason.contains("could not be drawn"), "{reason}");
+        }
+        other => panic!("waited under a hint nobody could see: {other:?}"),
+    }
+    assert_eq!(log.borrow().last().map(String::as_str), Some("clear"));
 }

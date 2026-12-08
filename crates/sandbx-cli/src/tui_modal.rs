@@ -17,6 +17,10 @@ use super::prompt::{
 /// is a shortcut and a capital is a held shift, and neither is a deliberate yes.
 const ANSWERS: &[char] = &['y', 'n', 'a'];
 
+/// Put under the question once an answer key is dropped for coming before it could be read
+/// (#556): without it the operator is pressing at a question that seems not to hear them.
+const TOO_SOON: &str = "sandbx: that key came too soon to count; pause, then press it again";
+
 /// Where the question is put on the screen, and so where the account of each call goes:
 /// asked and told on one channel, or an operator answers call N+1 blind to call N.
 pub(super) trait Shows: Notes {
@@ -78,17 +82,17 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
         match self.replies.stopped() {
             Some(Reply::Interrupted) => return deny(INTERRUPTED),
             Some(Reply::Closed) => return abort(CLOSED),
-            Some(Reply::Key(_) | Reply::Resized) | None => {}
+            Some(Reply::Key(_) | Reply::Resized | Reply::Early) | None => {}
         }
         if self.consent.covers(call.tool) {
             return ApprovalDecision::Allow;
         }
 
         let owned = question(call);
-        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let mut lines: Vec<&str> = owned.iter().map(String::as_str).collect();
         // Again after a resize, which leaves the first draw clipped or garbled at the new
         // size: the thread that would repaint it is the one parked in `wait`.
-        let reply = loop {
+        let reply = 'asking: loop {
             // Not asked over a question nobody saw: a key pressed meanwhile would answer it.
             if !self.screen.show(&lines) {
                 self.screen.clear();
@@ -102,9 +106,22 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
                 // Refused rather than asked anyway: the queue may already hold its answer.
                 return abort(UNCLEARED);
             }
-            match self.replies.wait() {
-                Reply::Resized => {}
-                reply => break reply,
+            loop {
+                match self.replies.wait() {
+                    Reply::Resized => continue 'asking,
+                    // Not armed again: the hint changes nothing a key means, and what the
+                    // operator presses next is still the answer.
+                    Reply::Early => {
+                        if lines.last() != Some(&TOO_SOON) {
+                            lines.push(TOO_SOON);
+                            if !self.screen.show(&lines) {
+                                self.screen.clear();
+                                return abort(UNDRAWN);
+                            }
+                        }
+                    }
+                    reply => break 'asking reply,
+                }
             }
         };
         self.screen.clear();
@@ -119,8 +136,8 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
                     .unwrap_or_else(|| deny(REFUSED))
             }
             Reply::Interrupted => deny(INTERRUPTED),
-            // Unreachable, the loop above taking it for a redraw; and not consent if reached.
-            Reply::Resized => deny(REFUSED),
+            // Unreachable, the loop above waiting on past both; and not consent if reached.
+            Reply::Resized | Reply::Early => deny(REFUSED),
             Reply::Closed => abort(CLOSED),
         }
     }

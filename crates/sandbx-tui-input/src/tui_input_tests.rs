@@ -934,3 +934,72 @@ fn the_reader_counts_a_repeat_but_not_a_release() {
         );
     }
 }
+
+/// An answer key dropped as too soon is said once, so the operator learns why nothing
+/// happened; and the question stays open, so a later press still answers it.
+#[test]
+fn an_early_answer_is_reported_once() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    let opened = Instant::now();
+    opens_at(&answers, opened);
+
+    answers
+        .wire
+        .pressed(typed('y'), opened + Duration::from_millis(100));
+    assert_eq!(
+        waited(&answers),
+        Reply::Early,
+        "an answer key dropped as too soon went unreported"
+    );
+
+    let again = opened + Duration::from_millis(200);
+    answers.wire.pressed(typed('y'), again);
+    answers.wire.pressed(typed('y'), again + SETTLE);
+    assert_eq!(
+        waited(&answers),
+        Reply::Key('y'),
+        "reported twice, or the report closed the question"
+    );
+}
+
+/// Only an answer key pressed on purpose is worth saying: a key nobody asked for, or a
+/// repeat, was never meant as an answer.
+#[test]
+fn an_early_key_that_is_no_answer_is_not_reported() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    let opened = Instant::now();
+    opens_at(&answers, opened);
+    let early = opened + Duration::from_millis(100);
+
+    answers.wire.pressed(typed('x'), early);
+    answers.wire.pressed(repeat('y'), early);
+    answers.wire.pressed(typed('y'), early + SETTLE);
+
+    assert_eq!(waited(&answers), Reply::Key('y'));
+}
+
+/// A question armed again, as after a resize, reports its own first early answer.
+#[test]
+fn arming_again_reports_an_early_answer_again() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    let opened = Instant::now();
+    opens_at(&answers, opened);
+    answers
+        .wire
+        .pressed(typed('y'), opened + Duration::from_millis(100));
+    assert_eq!(waited(&answers), Reply::Early, "the first was not reported");
+
+    let reopened = opened + SETTLE * 2;
+    opens_at(&answers, reopened);
+    answers
+        .wire
+        .pressed(typed('y'), reopened + Duration::from_millis(100));
+
+    assert_eq!(waited(&answers), Reply::Early);
+}

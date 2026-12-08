@@ -329,14 +329,16 @@ architecture the filter gates on.
     kitty keyboard protocol, its repeats are marked and never answer; elsewhere
     its first repeat falls inside the 700 ms only where the terminal's repeat
     delay is shorter, as Xorg's 660 ms default is
-    ([#556](https://github.com/danczw/sandbx/issues/556)). Escape or ctrl-c
-    refuses the call and ends the turn, and a screen whose keys cannot be read,
-    or that cannot show the question, ends it at the first question rather than
-    answering it ([#225](https://github.com/danczw/sandbx/issues/225)). A pane
-    too short for the whole question counts as unable to show it, so no question
-    is answered with rows of it undrawn. A resize while one waits redraws it
-    within about a tenth of a second. A key pressed in that gap still answers the
-    old frame, and one pressed once the redraw begins does not.
+    ([#556](https://github.com/danczw/sandbx/issues/556)). The first answer key
+    discarded this way puts a line under the question saying so. Escape or
+    ctrl-c refuses the call and ends the turn, and a screen whose keys cannot be
+    read, or that cannot show the question, ends it at the first question rather
+    than answering it ([#225](https://github.com/danczw/sandbx/issues/225)). A
+    pane too short for the whole question, its hint included, counts as unable
+    to show it, so no question is answered with rows of it undrawn. A resize
+    while one waits redraws it within about a tenth of a second. A key pressed in
+    that gap still answers the old frame, and one pressed once the redraw begins
+    does not.
   - **A terminal that goes away *during* a run is fail-closed and noticed.** The
     read fails rather than returning an answer, so that call and the ones behind
     it are refused, no further request is sent, and the process exits 3 rather
