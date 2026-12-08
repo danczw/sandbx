@@ -69,6 +69,9 @@ pub struct SandboxRun {
     ///
     /// Unset means no limit, matching a plain shell. The agent sets one of its
     /// own; at a terminal you already have Ctrl-C.
+    ///
+    /// Either way the command runs outside the terminal's foreground group, so
+    /// one that reads the terminal stops there until Ctrl-C ends the run.
     #[arg(long = "timeout", value_name = "SECONDS")]
     timeout: Option<u64>,
 
