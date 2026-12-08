@@ -74,6 +74,21 @@ impl<S, R> Modal<S, R> {
     }
 }
 
+impl<S: Shows, R> Modal<S, R> {
+    /// Draw the question, with [`TOO_SOON`] under it if `hint` and there is room for it,
+    /// and say whether the question is on screen. Left off rather than refused: a pane with
+    /// room for the question alone still shows all of it.
+    fn put_up(&mut self, lines: &[&str], hint: bool) -> bool {
+        if hint {
+            let hinted: Vec<&str> = lines.iter().copied().chain([TOO_SOON]).collect();
+            if self.screen.show(&hinted) {
+                return true;
+            }
+        }
+        self.screen.show(lines)
+    }
+}
+
 impl<S: Shows, R: Replies> Operator for Modal<S, R> {
     fn ask(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
         // Before the `a` that covers a tool: that was the operator's word about the tool,
@@ -89,39 +104,31 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
         }
 
         let owned = question(call);
-        let mut lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let mut hint = false;
+        let mut arm = true;
         // Again after a resize, which leaves the first draw clipped or garbled at the new
         // size: the thread that would repaint it is the one parked in `wait`.
-        let reply = 'asking: loop {
+        let reply = loop {
             // Not asked over a question nobody saw: a key pressed meanwhile would answer it.
-            if !self.screen.show(&lines) {
+            if !self.put_up(&lines, hint) {
                 self.screen.clear();
                 return abort(UNDRAWN);
             }
 
             // After the draw and never before: a key pressed while nothing was on screen to
             // answer must not be taken for an answer to it, and `arm` is what forgets those.
-            if self.replies.arm(ANSWERS).is_err() {
+            if arm && self.replies.arm(ANSWERS).is_err() {
                 self.screen.clear();
                 // Refused rather than asked anyway: the queue may already hold its answer.
                 return abort(UNCLEARED);
             }
-            loop {
-                match self.replies.wait() {
-                    Reply::Resized => continue 'asking,
-                    // Not armed again: the hint changes nothing a key means, and what the
-                    // operator presses next is still the answer.
-                    Reply::Early => {
-                        if lines.last() != Some(&TOO_SOON) {
-                            lines.push(TOO_SOON);
-                            if !self.screen.show(&lines) {
-                                self.screen.clear();
-                                return abort(UNDRAWN);
-                            }
-                        }
-                    }
-                    reply => break 'asking reply,
-                }
+            match self.replies.wait() {
+                Reply::Resized => arm = true,
+                // Not armed again: the hint changes nothing a key means, and what the
+                // operator presses next is still the answer.
+                Reply::Early => (hint, arm) = (true, false),
+                reply => break reply,
             }
         };
         self.screen.clear();
@@ -136,7 +143,7 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
                     .unwrap_or_else(|| deny(REFUSED))
             }
             Reply::Interrupted => deny(INTERRUPTED),
-            // Unreachable, the loop above waiting on past both; and not consent if reached.
+            // Unreachable, the loop above drawing again for both; and not consent if reached.
             Reply::Resized | Reply::Early => deny(REFUSED),
             Reply::Closed => abort(CLOSED),
         }

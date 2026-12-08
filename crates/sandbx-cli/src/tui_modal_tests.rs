@@ -14,15 +14,16 @@ use super::{ANSWERS, Modal, Replies, Shows, TOO_SOON};
 /// What happened, in order, across both fakes: the order is half of what is pinned.
 type Log = Rc<RefCell<Vec<String>>>;
 
-/// How many more draws reach the screen is the second field.
-struct Screen(Log, usize);
+/// How many more draws reach the screen is the second field, and how many lines fit the
+/// third.
+struct Screen(Log, usize, usize);
 
 impl Shows for Screen {
     fn show(&mut self, lines: &[&str]) -> bool {
         self.0
             .borrow_mut()
             .push(format!("show {}", lines.join(" / ")));
-        let reaches = self.1 > 0;
+        let reaches = self.1 > 0 && lines.len() <= self.2;
         self.1 = self.1.saturating_sub(1);
         reaches
     }
@@ -83,7 +84,10 @@ fn modal(replies: &[Reply]) -> (Modal<Screen, Keys>, Log) {
         stopped: std::cell::Cell::new(None),
     };
 
-    (Modal::new(Screen(Rc::clone(&log), usize::MAX), keys), log)
+    (
+        Modal::new(Screen(Rc::clone(&log), usize::MAX, usize::MAX), keys),
+        log,
+    )
 }
 
 fn ask(
@@ -474,7 +478,7 @@ fn an_early_key_puts_the_hint_up_and_keeps_waiting() {
     );
 }
 
-/// Once up, the hint stays through a resize and is not stacked by a second early key.
+/// Once up, the hint stays through a resize, and a second early key draws the same frame.
 #[test]
 fn the_hint_is_drawn_once_across_a_resize() {
     let (mut modal, log) = modal(&[Reply::Early, Reply::Resized, Reply::Early, Reply::Key('n')]);
@@ -492,14 +496,15 @@ fn the_hint_is_drawn_once_across_a_resize() {
             hinted(),
             "arm ['y', 'n', 'a']".to_string(),
             "wait".to_string(),
+            hinted(),
             "wait".to_string(),
             "clear".to_string(),
         ]
     );
 }
 
-/// A hint that cannot be drawn is a question no longer on screen as the operator reads it,
-/// refused as one that could not be drawn at all.
+/// A screen that fails the hint and then the question alone is one the operator cannot
+/// read, refused as a question that could not be drawn at all.
 #[test]
 fn a_hint_that_cannot_be_drawn_aborts() {
     let (mut modal, log) = modal(&[Reply::Early]);
@@ -514,4 +519,28 @@ fn a_hint_that_cannot_be_drawn_aborts() {
         other => panic!("waited under a hint nobody could see: {other:?}"),
     }
     assert_eq!(log.borrow().last().map(String::as_str), Some("clear"));
+}
+
+/// A pane with room for the question but not the hint keeps the question up without it:
+/// an early key is no reason to end the turn.
+#[test]
+fn a_hint_with_no_room_is_left_off() {
+    let (mut modal, log) = modal(&[Reply::Early, Reply::Key('y')]);
+    modal.screen.2 = 2;
+
+    let verdict = ask(&mut modal, BuiltinTool::Write, &write());
+
+    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(
+        *log.borrow(),
+        [
+            SHOWN.to_string(),
+            "arm ['y', 'n', 'a']".to_string(),
+            "wait".to_string(),
+            hinted(),
+            SHOWN.to_string(),
+            "wait".to_string(),
+            "clear".to_string(),
+        ]
+    );
 }
