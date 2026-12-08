@@ -140,10 +140,13 @@ impl Wire {
         }
 
         let mut slate = self.slate();
-        // A modifier alone is neither an answer nor the tap or the hold of one; under the
-        // kitty protocol it arrives as a key, and would restart the window.
+        // A modifier or a lock alone is neither an answer nor the tap or the hold of one;
+        // under the kitty protocol it arrives as a key, and would restart the window.
         if let Some(still) = slate.still
-            && !matches!(key.code, KeyCode::Modifier(_))
+            && !matches!(
+                key.code,
+                KeyCode::Modifier(_) | KeyCode::CapsLock | KeyCode::NumLock | KeyCode::ScrollLock
+            )
         {
             slate.still = Some(at.max(still));
             // Kept only once the keys have been still for `SETTLE`: the second tap of the
@@ -319,6 +322,7 @@ impl Answers {
         };
 
         slate.still = None;
+        slate.early = false;
         slate.pending = false;
         slate.resized = false;
         slate.keys.clear();
