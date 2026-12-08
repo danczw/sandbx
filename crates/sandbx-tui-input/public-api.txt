@@ -1,6 +1,7 @@
 pub mod sandbx_tui_input
 pub enum sandbx_tui_input::Reply
 pub sandbx_tui_input::Reply::Closed
+pub sandbx_tui_input::Reply::Early
 pub sandbx_tui_input::Reply::Interrupted
 pub sandbx_tui_input::Reply::Key(char)
 pub sandbx_tui_input::Reply::Resized
