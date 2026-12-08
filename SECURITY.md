@@ -323,22 +323,23 @@ architecture the filter gates on.
     asks on the screen, in rows under the transcript, and one keypress answers.
     Keys typed before the question was drawn are discarded, so one pressed at the
     model's own prose is never its answer. A key pressed within 700 ms of the
-    question opening, or of the last key pressed or repeated since, is discarded
-    too, so a double tap does not answer the call after the one it answered. Nor
-    does a held key: where the keys and the screen are one terminal speaking the
-    kitty keyboard protocol, its repeats are marked and never answer; elsewhere
-    its first repeat falls inside the 700 ms only where the terminal's repeat
-    delay is shorter, as Xorg's 660 ms default is
+    question opening, or of the last key pressed or repeated since other than a
+    modifier or lock key alone, is discarded too, so a double tap does not
+    answer the call after the one it answered. Nor does a held key: where the
+    keys and the screen are one terminal speaking the kitty keyboard protocol,
+    its repeats are marked and never answer; elsewhere its first repeat falls
+    inside the 700 ms only where the terminal's repeat delay is shorter, as
+    Xorg's 660 ms default is
     ([#556](https://github.com/danczw/sandbx/issues/556)). The first answer key
-    discarded this way puts a line under the question saying so. Escape or
-    ctrl-c refuses the call and ends the turn, and a screen whose keys cannot be
-    read, or that cannot show the question, ends it at the first question rather
-    than answering it ([#225](https://github.com/danczw/sandbx/issues/225)). A
-    pane too short for the whole question, its hint included, counts as unable
-    to show it, so no question is answered with rows of it undrawn. A resize
-    while one waits redraws it within about a tenth of a second. A key pressed in
-    that gap still answers the old frame, and one pressed once the redraw begins
-    does not.
+    discarded this way puts a line under the question saying so, where the pane
+    has room for it. Escape or ctrl-c refuses the call and ends the turn, and a
+    screen whose keys cannot be read, or that cannot show the question, ends it
+    at the first question rather than answering it
+    ([#225](https://github.com/danczw/sandbx/issues/225)). A pane too short for
+    the whole question counts as unable to show it, so no question is answered
+    with rows of it undrawn. A resize while one waits redraws it within about a
+    tenth of a second. A key pressed in that gap still answers the old frame, and
+    one pressed once the redraw begins does not.
   - **A terminal that goes away *during* a run is fail-closed and noticed.** The
     read fails rather than returning an answer, so that call and the ones behind
     it are refused, no further request is sent, and the process exits 3 rather
