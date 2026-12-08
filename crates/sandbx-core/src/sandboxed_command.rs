@@ -383,7 +383,7 @@ fn run_supervised(
         source,
     };
 
-    // Its own process group, so the kill below reaches descendants too.
+    // Its own process group, so the kill below reaches both stages and not the caller.
     let mut command = helper_command(helper, argv, policy);
     command
         .stdin(Stdio::from(write_end))
@@ -511,10 +511,9 @@ struct Drained {
     buffer: Arc<Mutex<Vec<u8>>>,
 }
 
-/// SIGKILL a process group, and with it the PID namespace inside it. The group alone is
-/// advisory, a descendant that calls `setsid` leaving it; what makes this unescapable is
-/// that the supervisor stage never leaves this group and the PID namespace is bound to its
-/// lifetime.
+/// SIGKILL a process group, and with it the PID namespace inside it. The group holds the two
+/// stages and never the command, which starts in a group of its own (#541); the namespace's
+/// init never leaves it, and the namespace dies with the init.
 fn kill_group(group: u32) {
     use nix::sys::signal::{Signal, killpg};
     use nix::unistd::Pid;

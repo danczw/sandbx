@@ -149,7 +149,7 @@ pub(super) fn negotiated_abi_from(
     for abi in NEGOTIABLE_ABI {
         match probe(abi) {
             Ok(()) => return Ok(abi),
-            // The one error that is an ABI verdict: under `HardRequirement`, `handle_access`
+            // An ABI verdict, one of two: under `HardRequirement`, `handle_access`
             // refuses and names the rights this kernel lacks (`partially incompatible
             // access-rights: .. ResolveUnix`).
             Err(RulesetError::HandleAccesses(_)) => continue,

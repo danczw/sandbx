@@ -1,5 +1,5 @@
-//! What one ABI's negotiation asks the kernel for: the filesystem rules, and the
-//! network axis beside them.
+//! What one ABI's negotiation asks the kernel for: the filesystem rules, the network
+//! axis beside them, and the signal scope.
 //!
 //! [`requested`] negotiates and builds together, so the fields cannot come from
 //! different ABIs. [`super::compat`] is what this kernel will enforce, [`super::rights`]
