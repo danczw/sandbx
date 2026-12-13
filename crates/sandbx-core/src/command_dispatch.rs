@@ -25,8 +25,10 @@ pub const HELPER_INNER_FLAG: &str = "--sandbx-core-exec-inner";
 pub(crate) const HELPER_FAILURE_PREFIX: &str = "sandbx: sandbox helper failed: ";
 
 /// Run helper mode if `argv[1]` is one of the two flags, else `ordinary_main`. Call first
-/// in `main`, before any threads start; it cannot enforce that. A failure exits non-zero;
-/// one while waiting on the inner stage may follow the command running, restricted.
+/// in `main`, before any threads start or any descriptor is opened; it cannot enforce that.
+/// The inner stage closes every fd above 2 by number, beneath whatever handle owns it. A
+/// failure exits non-zero; one while waiting on the inner stage may follow the command
+/// running, restricted.
 #[must_use = "a helper run that failed must exit non-zero"]
 pub fn with_helper_dispatch<I, F>(argv: I, ordinary_main: F) -> ExitCode
 where
