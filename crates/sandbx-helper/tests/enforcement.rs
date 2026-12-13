@@ -1213,31 +1213,39 @@ fn a_pinned_program_keeps_the_name_it_was_given() {
 
 /// An fd sandbx inherited without `CLOEXEC` passes through every `std` spawn, and Landlock
 /// never checks a descriptor already open, so the inner stage has to close it (#542). The
-/// wrapper shell opens fd 7 the way a user's `exec 7<file` would, then `exec`s the helper,
+/// wrapper shell opens fd 7 the way a user's `exec 7<file` would, then `exec`s its arguments,
 /// keeping the pid `confirm_parent` expects.
 #[test]
 fn an_inherited_descriptor_is_closed_in_the_command() {
+    const WRAPPER: &str = r#"exec 7</dev/null || exit 99; exec "$0" "$@""#;
+    const PROBE: &str = "true <&7 && echo leaked || echo closed";
+
+    let probe = |wrapped: &mut Command| {
+        let output = wrapped.output().expect("the wrapper shell should start");
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            format!(
+                "status {:?}, stderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        )
+    };
+
+    // Unsandboxed, so a shell that sets `CLOEXEC` on fd 7 fails here rather than passing below.
+    let (control, detail) =
+        probe(Command::new("/bin/sh").args(["-c", WRAPPER, "/bin/sh", "-c", PROBE]));
+    assert_eq!(control, "leaked\n", "fd 7 never crossed the exec: {detail}");
+
     let policy = SandboxPolicy::default().allow_system_executables();
-    let owned = [
-        "-c".to_string(),
-        "true <&7 && echo leaked || echo closed".to_string(),
-    ];
-
-    let output = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(r#"exec 7</dev/null || exit 99; exec "$0" "$@""#)
-        .arg(helper())
-        .arg(sandbx_core::HELPER_FLAG)
-        .arg(process::id().to_string())
-        .args(HelperArgs::encode(&policy, "/bin/sh", &owned, None))
-        .output()
-        .expect("the wrapper shell should start");
-
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "closed\n",
-        "status {:?}, stderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
+    let owned = ["-c".to_string(), PROBE.to_string()];
+    let (sandboxed, detail) = probe(
+        Command::new("/bin/sh")
+            .args(["-c", WRAPPER])
+            .arg(helper())
+            .arg(sandbx_core::HELPER_FLAG)
+            .arg(process::id().to_string())
+            .args(HelperArgs::encode(&policy, "/bin/sh", &owned, None)),
     );
+    assert_eq!(sandboxed, "closed\n", "{detail}");
 }
