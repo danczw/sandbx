@@ -398,10 +398,10 @@ fn a_stop_keeps_the_rounds_it_finished_and_names_who_stopped() {
     }
 }
 
-/// A turn that fails after its calls ran stores them under a `failed` stop and still exits
-/// as the failure, so a resume knows what ran (#548).
+/// A turn that fails after a round's calls were answered stores that round under a `failed`
+/// stop and still exits as the failure, so a resume knows what they did (#548).
 #[test]
-fn a_turn_failing_after_its_calls_ran_stores_them() {
+fn a_failed_turn_stores_its_answered_rounds() {
     let args = agent_run(&["sandbx", "agent-run", "--", "go"]);
     let (_, driven, sessions) = recorded(
         &args,
@@ -421,10 +421,20 @@ fn a_turn_failing_after_its_calls_ran_stores_them() {
         .store
         .resume(&only_session(&sessions.store))
         .expect("a resumable turn");
-    // The prompt, the round that asked for `ls`, and its result.
-    assert_eq!(kept.messages().len(), 3);
-    assert!(kept.pending_call());
-    assert_eq!(kept.last_stop(), Some(StoredStop::Failed));
+    assert_eq!(
+        kept.messages().len(),
+        3,
+        "the prompt, the round that asked for `ls`, and its result"
+    );
+    assert!(
+        kept.pending_call(),
+        "it ends on a result the model never answered, as a capped turn does"
+    );
+    assert_eq!(
+        kept.last_stop(),
+        Some(StoredStop::Failed),
+        "a resume is told the turn failed, not that it was capped or stopped"
+    );
 }
 
 /// A stop in the wrap-up round keeps the turn as the cap left it (#232), says so ahead of
