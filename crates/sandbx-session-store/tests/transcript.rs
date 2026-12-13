@@ -190,10 +190,11 @@ fn a_turn_out_of_rounds_is_stored_and_read_back() {
     assert_eq!(stored.last_stop(), Some(TurnStop::RoundLimit));
 }
 
-/// A stopped turn keeps its finished rounds, which end as a capped one's do (#271).
+/// A stopped or failed turn keeps its finished rounds, which end as a capped one's do
+/// (#271, #548).
 #[test]
 fn a_stopped_turn_is_stored_and_read_back() {
-    for stop in [TurnStop::Interrupted, TurnStop::HungUp] {
+    for stop in [TurnStop::Interrupted, TurnStop::HungUp, TurnStop::Failed] {
         let fixture = store();
         let store = fixture.store;
         let mut session = store.create().unwrap();
