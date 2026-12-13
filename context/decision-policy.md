@@ -980,7 +980,8 @@ no third token, no comparison to get wrong. Receiving an inherited descriptor
 needs `from_raw_fd` and passing one needs `pre_exec`, both `unsafe`, against the
 workspace-wide `unsafe_code = "forbid"` that no crate overrides. Rejected on the
 lint, not on the design, and it is the shape to return to if the lint ever gains
-a carve-out.
+a carve-out. The inner stage now closes every descriptor above 2 but the audit
+channel (#542), so a revival has to exempt this one there too.
 
 **Treating the stat as equally blocked.** #212's own text reads as though the
 lint prices both remedies out. It does not: `nix` is already a `sandbx-core`

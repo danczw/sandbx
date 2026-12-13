@@ -38,7 +38,9 @@ Checked by experiment rather than assumed. A non-CLOEXEC fd *does* survive
 `Command::spawn` and the following `exec`, and `nix::fcntl(F_SETFD)` can clear
 CLOEXEC safely on the parent side — so the kernel half works. It is the safe
 *adoption* that does not exist. The only descriptors `std` hands a child without
-`unsafe` are 0, 1 and 2.
+`unsafe` are 0, 1 and 2. The inner stage also closes every descriptor above 2
+but its own duplicate of the channel (#542), so a second one would need the same
+exemption.
 
 Reporting in-band through the existing protocol is also unavailable.
 `HelperArgs` is argv, which is one-directional, and stage 1's exit status is the
