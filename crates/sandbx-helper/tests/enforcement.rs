@@ -1210,3 +1210,34 @@ fn a_pinned_program_keeps_the_name_it_was_given() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// An fd sandbx inherited without `CLOEXEC` passes through every `std` spawn, and Landlock
+/// never checks a descriptor already open, so the inner stage has to close it (#542). The
+/// wrapper shell opens fd 7 the way a user's `exec 7<file` would, then `exec`s the helper,
+/// keeping the pid `confirm_parent` expects.
+#[test]
+fn an_inherited_descriptor_is_closed_in_the_command() {
+    let policy = SandboxPolicy::default().allow_system_executables();
+    let owned = [
+        "-c".to_string(),
+        "true <&7 && echo leaked || echo closed".to_string(),
+    ];
+
+    let output = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"exec 7</dev/null || exit 99; exec "$0" "$@""#)
+        .arg(helper())
+        .arg(sandbx_core::HELPER_FLAG)
+        .arg(process::id().to_string())
+        .args(HelperArgs::encode(&policy, "/bin/sh", &owned, None))
+        .output()
+        .expect("the wrapper shell should start");
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "closed\n",
+        "status {:?}, stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

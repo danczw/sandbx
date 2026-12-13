@@ -17,7 +17,8 @@ use super::ruleset::{
 use super::seccomp::deny_dangerous_syscalls;
 use std::convert::Infallible;
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
+use std::fs::{self, File};
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus};
 use std::{env, fmt, io, process};
@@ -255,7 +256,8 @@ pub(crate) fn exec_inner(argv: &[OsString]) -> Result<Infallible, SandboxError> 
         false => None,
     };
 
-    let refusal = match restrict_and_spawn(supervisor, argv, audit_on_stdin) {
+    let keep = channel.as_ref().map(AsRawFd::as_raw_fd);
+    let refusal = match restrict_and_spawn(supervisor, argv, keep) {
         Ok(command) => {
             // The command is running, so nothing is left to report on it.
             drop(channel);
@@ -276,13 +278,13 @@ pub(crate) fn exec_inner(argv: &[OsString]) -> Result<Infallible, SandboxError> 
 
 /// Restrict this process and start the command below it, or say why it could not.
 ///
-/// The channel is claimed before this is called; nothing here may claim it again.
-/// `own_group` is the audit flag, which every [`SandboxedCommand`](crate::SandboxedCommand)
-/// argv carries and a hand-invoked helper does not.
+/// The channel is claimed before this is called; nothing here may claim it again. `channel`
+/// is its descriptor, present exactly when the audit flag was, which every
+/// [`SandboxedCommand`](crate::SandboxedCommand) argv carries and a hand-invoked helper does not.
 fn restrict_and_spawn(
     supervisor: &OsStr,
     argv: &[OsString],
-    own_group: bool,
+    channel: Option<RawFd>,
 ) -> Result<nix::unistd::Pid, SandboxError> {
     let request = HelperArgs::decode(argv)?;
 
@@ -308,6 +310,9 @@ fn restrict_and_spawn(
                 .to_string(),
         });
     }
+
+    // Before `apply`, whose ruleset grants no `/proc` to enumerate them through.
+    close_inherited_descriptors(channel)?;
 
     apply(&request.policy)?;
 
@@ -335,7 +340,7 @@ fn restrict_and_spawn(
     // process stays behind in it, which is what lets `kill_group` reach the namespace. Not for
     // a hand-invoked helper, whose command keeps stdin and would stop on `SIGTTIN` reading a
     // terminal from a background group; the signal scope in `apply` is its only wall.
-    if own_group {
+    if channel.is_some() {
         command.process_group(0);
     }
 
@@ -408,6 +413,39 @@ fn claim_audit_channel() -> Result<File, SandboxError> {
         .map_err(|source| refused("could not put /dev/null in the stdin slot", &source))?;
 
     Ok(File::from(channel))
+}
+
+/// Close every descriptor above stderr except `keep`, so the command inherits only fds 0-2
+/// (#542). `std` spawns pass on whatever lacks `CLOEXEC`, which includes anything sandbx's own
+/// parent left open, and Landlock never checks a descriptor already open.
+///
+/// `nix::unistd::close` on a raw number, not `close_range`: neither nix nor rustix wraps it,
+/// and `libc`'s is `unsafe`. Sound only because no Rust handle owns what it closes: dispatch
+/// runs first in `main`, and the one descriptor this stage opened is `keep`. Fails closed: an
+/// fd table it cannot list is one it cannot clear.
+fn close_inherited_descriptors(keep: Option<RawFd>) -> Result<(), SandboxError> {
+    let unlisted = |source: io::Error| SandboxError::ProcessHardening {
+        detail: format!("could not list the descriptors to close before the command: {source}"),
+    };
+
+    // Collected before closing: the listing holds a descriptor of its own, which shows up in
+    // it and is gone by the loop below.
+    let open: Vec<RawFd> = fs::read_dir("/proc/self/fd")
+        .map_err(unlisted)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(unlisted)?
+        .iter()
+        .filter_map(|name| name.to_str()?.parse().ok())
+        .collect();
+
+    // Results ignored: Linux releases the descriptor whatever `close` returns, and `EBADF`
+    // is the listing's own.
+    for fd in open.into_iter().filter(|&fd| fd > 2 && Some(fd) != keep) {
+        let _ = nix::unistd::close(fd);
+    }
+
+    Ok(())
 }
 
 /// Install the seccomp filter and the Landlock ruleset on this process; the namespaces and
