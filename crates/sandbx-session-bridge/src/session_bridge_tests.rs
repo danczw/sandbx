@@ -174,7 +174,7 @@ fn a_figure_nobody_reported_stays_unreported() {
 }
 
 /// Every stop, and none recorded.
-const STOPS: [Option<TurnStop>; 7] = [
+const STOPS: [Option<TurnStop>; 8] = [
     None,
     Some(TurnStop::Answered),
     Some(TurnStop::RoundLimit),
@@ -182,6 +182,7 @@ const STOPS: [Option<TurnStop>; 7] = [
     Some(TurnStop::GateAborted),
     Some(TurnStop::Interrupted),
     Some(TurnStop::HungUp),
+    Some(TurnStop::Failed),
 ];
 
 #[test]
@@ -222,4 +223,16 @@ fn a_stopped_turn_names_its_stop_and_what_it_kept() {
         assert!(!note.contains("not stored"), "{note}");
         assert!(!note.contains("rounds"), "{note}");
     }
+}
+
+/// A failed turn is not reported as a stop: nobody stopped it, and its last round, if lost,
+/// was lost to the error (#548).
+#[test]
+fn a_failed_turn_says_it_failed_and_what_it_kept() {
+    let note = resume_note(true, Some(TurnStop::Failed)).expect("a note");
+
+    assert!(note.contains("failed"), "{note}");
+    assert!(note.contains("stored"), "{note}");
+    assert!(!note.contains("interrupted"), "{note}");
+    assert!(!note.contains("does not say why"), "{note}");
 }

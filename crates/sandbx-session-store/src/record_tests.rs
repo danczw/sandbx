@@ -62,6 +62,7 @@ fn a_stopped_turn_says_who_stopped_it() {
     for (stop, wire) in [
         (TurnStop::Interrupted, "interrupted"),
         (TurnStop::HungUp, "hung_up"),
+        (TurnStop::Failed, "failed"),
     ] {
         let line = format!(r#"{{"type":"turn","observed":null,"withheld":0,"stop":"{wire}"}}"#);
         assert_eq!(turn_of(&line).stop, Some(stop), "{line}");
