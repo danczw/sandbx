@@ -347,9 +347,8 @@ pub(crate) struct Answers {
     /// Whether an [`ApprovalDecision::Abort`] stopped the round, so no later round runs.
     pub(crate) aborted: bool,
 
-    /// The tool that panicked before any stop, answered as failed. A read-only call already
-    /// running beside it keeps its result; one not yet started is answered as not run.
-    /// Ends the turn as [`TurnError::ToolPanicked`](crate::TurnError::ToolPanicked).
+    /// The tool that panicked before any stop, which ends the turn as
+    /// [`TurnError::ToolPanicked`](crate::TurnError::ToolPanicked).
     pub(crate) panicked: Option<String>,
 }
 

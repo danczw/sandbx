@@ -271,7 +271,7 @@ where
 /// # Errors
 ///
 /// A [`TurnFailure`] from a round that finished before `stop` resolved, carrying every round
-/// whose calls were answered: what a caller stores, those calls having run (#548).
+/// whose calls were answered: what a caller stores, since those calls may have run (#548).
 pub async fn run_turn_until<F, O, G>(
     mut open: F,
     turn: Turn<'_>,
@@ -534,8 +534,8 @@ fn failed(
     }
 }
 
-/// The one successful exit from [`run_turn_until`] and, with [`failed`], the only two, so no
-/// path can return reasoning to a caller.
+/// One of the two exits from [`run_turn_until`], with [`failed`], so no path can return
+/// reasoning to a caller.
 fn outcome(
     mut produced: Vec<RequestMessage>,
     usage: Option<PromptUsage>,

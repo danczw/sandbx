@@ -7,8 +7,8 @@ use sandbx_provider::ProviderError;
 
 /// A turn that did not finish, and what it had settled before it failed.
 ///
-/// The settled rounds come back because their calls may have run: a `write` landed, a `bash`
-/// ran, and a caller that stored nothing would resume as if neither had (#548).
+/// The settled rounds come back because their calls may have run: a `write` that landed or a
+/// `bash` that ran is otherwise unknown to a resume (#548).
 #[derive(Debug)]
 pub struct TurnFailure {
     /// Why the turn did not finish.
@@ -17,10 +17,9 @@ pub struct TurnFailure {
     /// Every round whose calls were all answered, oldest first, reasoning dropped as in
     /// [`TurnOutcome::messages`](crate::TurnOutcome::messages).
     ///
-    /// Empty, or ending on a user turn of results: the round the failure landed in is kept
-    /// only when it got as far as answering its calls, a panicking one answered as an error.
-    /// So it is as legal to send again as a
-    /// [`TurnStop::RoundLimit`](crate::TurnStop::RoundLimit) transcript.
+    /// Empty, or ending on a user turn of results, so as legal to send again as a
+    /// [`TurnStop::RoundLimit`](crate::TurnStop::RoundLimit) transcript: the round the
+    /// failure landed in is kept only once its calls were answered.
     pub messages: Vec<RequestMessage>,
 
     /// What the last request that finished streaming reported, as
@@ -82,8 +81,8 @@ pub enum TurnError {
     ///
     /// Almost always a panic in the tool, though a runtime shut down mid-flight looks the
     /// same; typed rather than resumed, so it names the tool instead of taking down the
-    /// task that owns the turn. Its round is kept, the call answered as failed, read-only
-    /// calls already running beside it with their results, and none not yet started run.
+    /// task that owns the turn. Its round is kept with every call answered, this one as
+    /// failed.
     ToolPanicked {
         /// The tool that was running.
         name: String,
