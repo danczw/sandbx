@@ -206,9 +206,9 @@ pub(super) async fn drive<F: Front>(
     let code = match ended {
         // Never saved: a `TurnError` discards the turn's own messages, and a prompt persisted
         // without its answer makes the next resume send two user turns in a row.
-        Err(error) => {
-            front.failed(&error);
-            Err(error.into())
+        Err(failure) => {
+            front.failed(&failure.error);
+            Err(failure.error.into())
         }
         Ok((outcome, Ending { code, said, stored })) => {
             front.close(&said);

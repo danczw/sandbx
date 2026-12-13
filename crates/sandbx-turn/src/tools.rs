@@ -6,12 +6,10 @@
 use futures_util::future::{Either, select};
 use sandbx_approval::{ApprovalDecision, CallGate, Outcome, Settled, ToolCall};
 use sandbx_prompt::{ContentBlock, ToolDefinition};
-use sandbx_tools::{BuiltinTool, ExecutionContext, RiskLevel, ToolError};
+use sandbx_tools::{BuiltinTool, ExecutionContext, RiskLevel, ToolError, ToolOutput};
 use std::pin::pin;
 use std::time::Duration;
 use tokio::task::{JoinError, JoinHandle};
-
-use crate::TurnError;
 
 /// Ask `gate`, then run and answer every tool call in `blocks`, in the order the model asked.
 ///
@@ -26,19 +24,20 @@ use crate::TurnError;
 /// `spawn_blocking`, whose uncancellability `run_turn` documents. A stop abandons a
 /// read-only call there and still waits for a `write` or `edit`.
 /// Every call that was put to the gate, or refused above it, reports to
-/// [`CallGate::settled`]. A call behind a stop is answered as not run and reports nothing:
-/// it never reached the gate, so there is no verdict for the account to close.
+/// [`CallGate::settled`], a panicking one as errored. A call behind a stop or a panic is
+/// answered as not run and reports nothing: it never reached the gate, so there is no
+/// verdict for the account to close.
 ///
-/// A cancelled `ctx` ends the loop early. Every call still gets a result, so the round stays
-/// legal to store: a call behind the stop says it did not run, and one that settled once
-/// the token was raised says its output was withheld, whatever it returned. Only
-/// `run_turn_until` holds the token.
+/// A cancelled `ctx` ends the loop early, and so does a panic. Every call still gets a
+/// result, so the round stays legal to store: a call behind the stop says it did not run,
+/// and one that settled once the token was raised says its output was withheld, whatever it
+/// returned. Only `run_turn_until` holds the token.
 pub(crate) async fn answer_calls<G>(
     blocks: &[ContentBlock],
     ctx: &ExecutionContext,
     offered: &[BuiltinTool],
     gate: &mut G,
-) -> Result<Answers, TurnError>
+) -> Answers
 where
     G: CallGate,
 {
@@ -46,6 +45,7 @@ where
     // Set by the first `Abort`: the gate can no longer decide, so a later call isn't a
     // later decision to ask for.
     let mut aborted: Option<String> = None;
+    let mut panicked: Option<String> = None;
     let mut batch: Vec<Decided<'_>> = Vec::new();
 
     for block in blocks {
@@ -84,9 +84,9 @@ where
 
         let alone = tool.risk() != RiskLevel::ReadOnly;
         if alone {
-            run(&mut batch, ctx, gate, &mut results).await?;
+            panicked = run(&mut batch, ctx, gate, &mut results).await;
             // The loop's own check ran before those reads; a stop during them is caught here.
-            if ctx.cancelled() {
+            if panicked.is_some() || ctx.cancelled() {
                 break;
             }
         }
@@ -119,14 +119,19 @@ where
         });
 
         if alone {
-            run(&mut batch, ctx, gate, &mut results).await?;
+            panicked = run(&mut batch, ctx, gate, &mut results).await;
+            if panicked.is_some() {
+                break;
+            }
         }
     }
-    run(&mut batch, ctx, gate, &mut results).await?;
+    if panicked.is_none() {
+        panicked = run(&mut batch, ctx, gate, &mut results).await;
+    }
 
-    // A stop ends the loop above early. Answered here, in the order asked, because a
-    // `tool_use` with no `tool_result` is a transcript no provider takes back, and a
-    // stopped round is stored and resumed.
+    // A stop or a panic ends the loop above early. Answered here, in the order asked,
+    // because a `tool_use` with no `tool_result` is a transcript no provider takes back,
+    // and the round is stored and resumed.
     // By position and not by id: each call leaves exactly one result, in order, so the
     // unanswered are the suffix.
     let behind: Vec<&String> = blocks
@@ -137,16 +142,22 @@ where
         })
         .skip(results.len())
         .collect();
+    let not_run = if panicked.is_some() {
+        NOT_RUN_AFTER_PANIC
+    } else {
+        NOT_RUN
+    };
     results.extend(
         behind
             .into_iter()
-            .map(|id| refused(id, NOT_RUN.to_string())),
+            .map(|id| refused(id, not_run.to_string())),
     );
 
-    Ok(Answers {
+    Answers {
         results,
         aborted: aborted.is_some(),
-    })
+        panicked,
+    }
 }
 
 /// A `tool_use` block and what was decided about it, waiting for its batch to run.
@@ -166,12 +177,13 @@ enum Verdict {
 }
 
 /// Run `batch`, then answer and settle each of its calls in the order asked, emptying it.
+/// The name of the first call that panicked before any stop, which ends the turn.
 async fn run<G: CallGate>(
     batch: &mut Vec<Decided<'_>>,
     ctx: &ExecutionContext,
     gate: &mut G,
     results: &mut Vec<ContentBlock>,
-) -> Result<(), TurnError> {
+) -> Option<String> {
     // Every call spawned before the first is awaited, which is all that makes them overlap.
     // Not spawned once the token is raised: the call is answered as cancelled, unstarted.
     let running: Vec<_> = batch
@@ -189,8 +201,8 @@ async fn run<G: CallGate>(
         })
         .collect();
 
-    // The first panic, returned once the rest of the batch is settled: each was put to the
-    // gate and owes it a settling. The panicking call owes none (`CallGate::settled`).
+    // Returned once the rest of the batch is settled: each was put to the gate and owes it a
+    // settling, the panicking call too.
     let mut panicked = None;
 
     for (decided, running) in batch.drain(..).zip(running) {
@@ -227,30 +239,17 @@ async fn run<G: CallGate>(
             Verdict::Run(tool) => tool,
         };
 
+        // Exhaustive on risk, so a fourth level must pick a side.
         let joined = match (running, tool.risk()) {
             (None, _) => None,
             (Some(mut running), RiskLevel::ReadOnly) => unless_stopped(&mut running, ctx).await,
             (Some(running), RiskLevel::Writes | RiskLevel::Executes) => Some(running.await),
         };
-        let outcome = match joined {
-            Some(Ok(outcome)) => outcome,
-            // Answered and not propagated: the calls before it in this round have landed, and
-            // a round dropped for one panic would leave a resume knowing nothing of them.
-            Some(Err(_)) if ctx.cancelled() => Err(ToolError::Failed {
-                subject: name.to_string(),
-                detail: "the tool panicked".to_string(),
-            }),
-            Some(Err(_)) => {
-                panicked.get_or_insert_with(|| name.to_string());
-                continue;
-            }
-            // Left running on its blocking thread, its result never read. Safe only because it
-            // is read-only: abandoning a `write` is what the gate's position ahead of the
-            // spawn exists to rule out. Exhaustive above, so a fourth level must pick a side.
-            None => Err(ToolError::Cancelled {
-                subject: name.to_string(),
-            }),
-        };
+        let (outcome, panic) = finished(name, joined);
+        // A panic after the stop ends nothing the stop has not already ended.
+        if panic && !ctx.cancelled() {
+            panicked.get_or_insert_with(|| name.to_string());
+        }
 
         // Read after the join, never before the spawn: a call that finished a moment before
         // the stop is withheld too, which errs toward saying less of what the operator stopped.
@@ -279,9 +278,35 @@ async fn run<G: CallGate>(
         });
     }
 
-    match panicked {
-        Some(name) => Err(TurnError::ToolPanicked { name }),
-        None => Ok(()),
+    panicked
+}
+
+/// A joined call's result, and whether it panicked. `None` is a read-only call a stop
+/// abandoned on its blocking thread, its result never read.
+///
+/// A panic is answered and not propagated: the calls before it in this round have landed,
+/// and a round dropped for one panic would leave a resume knowing nothing of them (#548).
+fn finished(
+    name: &str,
+    joined: Option<Result<Result<ToolOutput, ToolError>, JoinError>>,
+) -> (Result<ToolOutput, ToolError>, bool) {
+    match joined {
+        Some(Ok(outcome)) => (outcome, false),
+        Some(Err(_)) => (
+            Err(ToolError::Failed {
+                subject: name.to_string(),
+                detail: "the tool panicked".to_string(),
+            }),
+            true,
+        ),
+        // Safe to abandon only because it is read-only: abandoning a `write` is what the
+        // gate's position ahead of the spawn exists to rule out.
+        None => (
+            Err(ToolError::Cancelled {
+                subject: name.to_string(),
+            }),
+            false,
+        ),
     }
 }
 
@@ -320,6 +345,10 @@ pub(crate) struct Answers {
 
     /// Whether an [`ApprovalDecision::Abort`] stopped the round, so no later round runs.
     pub(crate) aborted: bool,
+
+    /// The tool that panicked before any stop, answered as failed with none behind it run.
+    /// Ends the turn as [`TurnError::ToolPanicked`](crate::TurnError::ToolPanicked).
+    pub(crate) panicked: Option<String>,
 }
 
 // What a stopped round stores in place of a call's own result. Fixed text and never a
@@ -328,6 +357,9 @@ pub(crate) struct Answers {
 
 /// A call behind the one the stop landed on, never put to the gate or run.
 const NOT_RUN: &str = "not run: the turn was stopped";
+
+/// A call behind one that panicked, never put to the gate or run.
+const NOT_RUN_AFTER_PANIC: &str = "not run: a call before it in this round panicked";
 
 /// A call the stop killed or abandoned before it finished. Says it may have changed
 /// something, because a `bash` killed halfway recorded as plainly cancelled would be rerun
@@ -364,3 +396,7 @@ pub(crate) fn definition(tool: BuiltinTool) -> ToolDefinition {
         schema: tool.input_schema(),
     }
 }
+
+#[cfg(test)]
+#[path = "tools_tests.rs"]
+mod tests;

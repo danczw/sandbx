@@ -17,9 +17,9 @@ use sandbx_prompt::{Prompt, RequestMessage, Role, Thinking, ToolChoice, ToolDefi
 use sandbx_provider::{EventStream, ProviderError};
 use sandbx_tools::{BuiltinTool, Cancel, ExecutionContext};
 
-use crate::TurnError;
 use crate::accumulate::accumulate;
 use crate::tools::{Answers, answer_calls, definition};
+use crate::{TurnError, TurnFailure};
 
 /// What to ask the model for. Borrows the history, which [`run_turn`] never appends to.
 ///
@@ -234,7 +234,7 @@ pub async fn run_turn<F, O, G>(
     ctx: &ExecutionContext,
     observe: O,
     gate: G,
-) -> Result<TurnOutcome, TurnError>
+) -> Result<TurnOutcome, TurnFailure>
 where
     F: AsyncFnMut(Prompt) -> Result<EventStream, ProviderError>,
     O: FnMut(&AgentEvent),
@@ -270,7 +270,8 @@ where
 ///
 /// # Errors
 ///
-/// [`run_turn`]'s, from a round that finished before `stop` resolved.
+/// A [`TurnFailure`] from a round that finished before `stop` resolved, carrying every round
+/// whose calls were answered: what a caller stores, those calls having run (#548).
 pub async fn run_turn_until<F, O, G>(
     mut open: F,
     turn: Turn<'_>,
@@ -278,7 +279,7 @@ pub async fn run_turn_until<F, O, G>(
     mut observe: O,
     mut gate: G,
     stop: impl Future<Output = ()>,
-) -> Result<TurnOutcome, TurnError>
+) -> Result<TurnOutcome, TurnFailure>
 where
     F: AsyncFnMut(Prompt) -> Result<EventStream, ProviderError>,
     O: FnMut(&AgentEvent),
@@ -361,7 +362,10 @@ where
         let Some(round) = unless(stop.as_mut(), streamed).await else {
             return Ok(interrupted(produced, usage, streamed_cut, last_stop));
         };
-        let round = round?;
+        let round = match round {
+            Ok(round) => round,
+            Err(error) => return Err(failed(error, produced, usage, streamed_cut)),
+        };
         streamed_cut = cut;
 
         // Before any exit below, since counts matter even on the round that ends the turn.
@@ -377,7 +381,12 @@ where
         if !round.blocks.iter().any(|block| !block.is_thinking()) {
             // Unless a `tool_result` is waiting to be answered; see `EndedMidToolUse`.
             if matches!(produced.last(), Some(last) if matches!(last.role, Role::User)) {
-                return Err(TurnError::EndedMidToolUse);
+                return Err(failed(
+                    TurnError::EndedMidToolUse,
+                    produced,
+                    usage,
+                    streamed_cut,
+                ));
             }
 
             return Ok(outcome(produced, usage, cut, TurnStop::Answered, last_stop));
@@ -386,9 +395,11 @@ where
         // Before pushing: answering borrows `round.blocks`, pushing moves them.
         let answered = answer_calls(&round.blocks, ctx, turn.tools, &mut gate);
         let (answers, stopped) = unless_cancelling(stop.as_mut(), &cancel, answered).await;
-        // A tool that panics after the stop is answered as a failure, so an error here is one
-        // that came before it.
-        let Answers { results, aborted } = answers?;
+        let Answers {
+            results,
+            aborted,
+            panicked,
+        } = answers;
 
         // No result means no call in the round, so nothing a stop could have left unsaid: it
         // is dropped as it was before calls were kept, not stored as a bare assistant turn.
@@ -416,6 +427,17 @@ where
             role: Role::User,
             content: results,
         });
+
+        // After the push, so the round that panicked is kept with every call answered (#548).
+        // Before `stopped`: a panic is set only when it came before the stop.
+        if let Some(name) = panicked {
+            return Err(failed(
+                TurnError::ToolPanicked { name },
+                produced,
+                usage,
+                streamed_cut,
+            ));
+        }
 
         // After the push, so the transcript ends on this round's results, as `RoundLimit`
         // already hands back. Before `aborted`: a stop that lands in the round the gate
@@ -495,7 +517,25 @@ fn interrupted(
     )
 }
 
-/// The one exit from [`run_turn_until`], so no path can return reasoning to a caller.
+/// The failing exit from [`run_turn_until`]: the rounds settled before `error`, with the cut
+/// and figure of the last request that finished streaming, as [`interrupted`] hands back.
+fn failed(
+    error: TurnError,
+    mut produced: Vec<RequestMessage>,
+    usage: Option<PromptUsage>,
+    streamed_cut: usize,
+) -> TurnFailure {
+    drop_thinking(&mut produced);
+    TurnFailure {
+        error,
+        messages: produced,
+        usage,
+        withheld: streamed_cut,
+    }
+}
+
+/// The one successful exit from [`run_turn_until`] and, with [`failed`], the only two, so no
+/// path can return reasoning to a caller.
 fn outcome(
     mut produced: Vec<RequestMessage>,
     usage: Option<PromptUsage>,

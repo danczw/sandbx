@@ -1005,7 +1005,60 @@ async fn a_compacted_turn_ending_mid_tool_use_is_an_error() {
         AllowAll,
     )
     .await
-    .expect_err("a compacted turn ending on an unanswered tool_result is not a turn");
+    .expect_err("a compacted turn ending on an unanswered tool_result is not a turn")
+    .error;
 
     assert!(matches!(error, TurnError::EndedMidToolUse), "got {error:?}");
+}
+
+/// A failed turn hands back the cut and figure of the last request that finished streaming,
+/// as an interrupted one does, so a caller storing its rounds stores a pair describing one
+/// request (#548).
+#[tokio::test]
+async fn a_failed_turn_carries_the_last_streamed_cut_and_figure() {
+    let root = tempfile::tempdir().unwrap();
+    let history = conversation();
+    let mut script = Script::new([
+        vec![
+            call(
+                "ls",
+                serde_json::json!({ "path": root.path().to_str().unwrap() }),
+            ),
+            measured(4_000),
+            stop(StopReason::ToolUse),
+        ],
+        // Cut off before it ever said it was done.
+        vec![text("half an ans")],
+    ]);
+    let mut turn = turn(&history, &[BuiltinTool::Ls]);
+    turn.limits.compaction = Some(Compaction {
+        budget_tokens: 0,
+        keep_recent: 2,
+    });
+    turn.observed = Some(PromptUsage {
+        input_tokens: Some(1),
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+    });
+
+    let failure = run_turn(
+        async |r| script.open(r).await,
+        turn,
+        &ctx(SandboxPolicy::default().allow_read(vetted(root.path()))),
+        |_| {},
+        AllowAll,
+    )
+    .await
+    .expect_err("the second round never reported a stop");
+
+    assert!(
+        matches!(failure.error, TurnError::StreamEndedWithoutStop),
+        "got {failure:?}"
+    );
+    assert_eq!(failure.withheld, 2);
+    assert_eq!(
+        failure.usage.map(|usage| usage.prompt_tokens()),
+        Some(4_000)
+    );
+    assert_eq!(failure.messages.len(), 2, "got {failure:?}");
 }

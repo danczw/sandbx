@@ -108,9 +108,8 @@ pub trait CallGate {
 
     /// What became of one call, reported exactly once per `tool_use` block in the round.
     ///
-    /// Not called for the *failure* that ends the turn: a panicking tool is a
-    /// `TurnError::ToolPanicked`, with no result to report; an abort still is, since its
-    /// round has results.
+    /// Called for a call that ends the turn too: a panicking tool settles as errored, its
+    /// round kept, before the turn ends as `TurnError::ToolPanicked` (#548).
     fn settled(&mut self, call: Settled<'_>);
 }
 
