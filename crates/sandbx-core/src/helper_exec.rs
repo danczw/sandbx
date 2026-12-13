@@ -311,7 +311,8 @@ fn restrict_and_spawn(
         });
     }
 
-    // Before `apply`, whose ruleset grants no `/proc` to enumerate them through.
+    // Before `apply` and the pin's open, which hold descriptors this would close, and before
+    // a ruleset that may grant no `/proc` to list them through.
     close_inherited_descriptors(channel)?;
 
     apply(&request.policy)?;
