@@ -1211,10 +1211,8 @@ fn a_pinned_program_keeps_the_name_it_was_given() {
     );
 }
 
-/// An fd sandbx inherited without `CLOEXEC` passes through every `std` spawn, and Landlock
-/// never checks a descriptor already open, so the inner stage has to close it (#542). The
-/// wrapper shell opens fd 7 the way a user's `exec 7<file` would, then `exec`s its arguments,
-/// keeping the pid `confirm_parent` expects.
+/// The wrapper shell opens fd 7 without `CLOEXEC`, the way a user's `exec 7<file` would, then
+/// `exec`s its arguments, keeping the pid `confirm_parent` expects (#542).
 #[test]
 fn an_inherited_descriptor_is_closed_in_the_command() {
     const WRAPPER: &str = r#"exec 7</dev/null || exit 99; exec "$0" "$@""#;
