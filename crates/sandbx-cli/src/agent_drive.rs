@@ -204,16 +204,37 @@ pub(super) async fn drive<F: Front>(
     };
 
     let code = match ended {
-        // Never saved: a `TurnError` discards the turn's own messages, and a prompt persisted
-        // without its answer makes the next resume send two user turns in a row.
         Err(failure) => {
             front.failed(&failure.error);
+            // Saved once a call ran, so a resume knows it did (#548); its rounds end on
+            // answered calls, as a capped turn's do. Not before: a prompt persisted alone
+            // makes the next resume send two user turns in a row.
+            if !failure.messages.is_empty()
+                && let Err(unsaved) = args.save(
+                    conversation,
+                    &failure.messages,
+                    failure.usage,
+                    failure.withheld,
+                    StoredStop::Failed,
+                    &mut front,
+                )
+            {
+                // The turn's own error is the one returned, the failure being what ended it.
+                front.note(&format!("sandbx: {}", crate::error_line(&unsaved)));
+            }
             Err(failure.error.into())
         }
         Ok((outcome, Ending { code, said, stored })) => {
             front.close(&said);
-            args.save(conversation, outcome, stored, &mut front)
-                .map(|()| code)
+            args.save(
+                conversation,
+                &outcome.messages,
+                outcome.usage,
+                outcome.withheld,
+                stored,
+                &mut front,
+            )
+            .map(|()| code)
         }
     };
 

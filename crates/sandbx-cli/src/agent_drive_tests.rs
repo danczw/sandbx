@@ -398,6 +398,35 @@ fn a_stop_keeps_the_rounds_it_finished_and_names_who_stopped() {
     }
 }
 
+/// A turn that fails after its calls ran stores them under a `failed` stop and still exits
+/// as the failure, so a resume knows what ran (#548).
+#[test]
+fn a_turn_failing_after_its_calls_ran_stores_them() {
+    let args = agent_run(&["sandbx", "agent-run", "--", "go"]);
+    let (_, driven, sessions) = recorded(
+        &args,
+        vec![
+            Round::Streams(asking_for_ls(StopReason::ToolUse)),
+            Round::Fails,
+        ],
+    );
+
+    let error = driven.code.expect_err("the second request failed");
+    assert!(
+        matches!(error, AgentError::Turn(TurnError::Provider(_))),
+        "got {error:?}"
+    );
+
+    let kept = sessions
+        .store
+        .resume(&only_session(&sessions.store))
+        .expect("a resumable turn");
+    // The prompt, the round that asked for `ls`, and its result.
+    assert_eq!(kept.messages().len(), 3);
+    assert!(kept.pending_call());
+    assert_eq!(kept.last_stop(), Some(StoredStop::Failed));
+}
+
 /// A stop in the wrap-up round keeps the turn as the cap left it (#232), says so ahead of
 /// the cap's own line, and keeps the stop's code: the cap's 2 must not lower a hangup's 3.
 #[test]

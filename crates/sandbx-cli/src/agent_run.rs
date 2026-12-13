@@ -15,6 +15,7 @@ use std::io::{self, Write};
 use sandbx_approval::{CallGate, Settled};
 use sandbx_core::SandboxPolicy;
 use sandbx_event::AgentEvent;
+use sandbx_prompt::RequestMessage;
 use sandbx_screen::Reasoning;
 use sandbx_session_bridge::{Conversation, SessionChoice};
 use sandbx_session_error::SessionError;
@@ -22,7 +23,7 @@ use sandbx_session_id::SessionId;
 use sandbx_session_message::TurnStop as StoredStop;
 use sandbx_tools::BuiltinTool;
 use sandbx_tui_input::Stopped;
-use sandbx_turn::{Compaction, TurnError, TurnLimits, TurnOutcome};
+use sandbx_turn::{Compaction, PromptUsage, TurnError, TurnLimits};
 
 use crate::{AgentError, Grants, PolicyError};
 
@@ -307,20 +308,21 @@ impl AgentRun {
         }
     }
 
-    /// Record the finished turn in `conversation`'s session, if it has one.
+    /// Record the turn's `messages` in `conversation`'s session, if it has one, with the
+    /// figure and cut of the last request it streamed.
     ///
     /// `notes` takes the lines owed to a turn with nothing to store or history left out,
     /// which under `tui` must not reach the stderr the screen covers.
     pub(super) fn save(
         &self,
         conversation: Conversation,
-        outcome: TurnOutcome,
+        messages: &[RequestMessage],
+        usage: Option<PromptUsage>,
+        withheld: usize,
         stop: StoredStop,
         notes: &mut impl Notes,
     ) -> Result<(), AgentError> {
-        let Some(recorded) =
-            conversation.record(&outcome.messages, outcome.usage, outcome.withheld, stop)
-        else {
+        let Some(recorded) = conversation.record(messages, usage, withheld, stop) else {
             return Ok(());
         };
 
