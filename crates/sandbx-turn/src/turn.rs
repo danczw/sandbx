@@ -428,8 +428,15 @@ where
             content: results,
         });
 
+        // After the push, so the transcript ends on this round's results, as `RoundLimit`
+        // already hands back. Before `panicked` and `aborted`: a stop that lands in the round
+        // a tool panicked in or the gate ended is the stop, its withheld output and who
+        // stopped it being what a resume must say.
+        if stopped {
+            return Ok(interrupted(produced, usage, streamed_cut, last_stop));
+        }
+
         // After the push, so the round that panicked is kept with every call answered (#548).
-        // Before `stopped`: a panic is set only when it came before the stop.
         if let Some(name) = panicked {
             return Err(failed(
                 TurnError::ToolPanicked { name },
@@ -437,13 +444,6 @@ where
                 usage,
                 streamed_cut,
             ));
-        }
-
-        // After the push, so the transcript ends on this round's results, as `RoundLimit`
-        // already hands back. Before `aborted`: a stop that lands in the round the gate
-        // ended is the stop, not the abort.
-        if stopped {
-            return Ok(interrupted(produced, usage, streamed_cut, last_stop));
         }
 
         if aborted {
