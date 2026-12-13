@@ -932,10 +932,13 @@ fn only_compaction_claims_a_cut() {
             .expect("a session records")
             .appended
             .expect("it stores");
+        let outcome = carrying_the_floor();
         agent_run(argv)
             .save(
                 sessions.resumed("three"),
-                carrying_the_floor(),
+                &outcome.messages,
+                outcome.usage,
+                outcome.withheld,
                 StoredStop::Answered,
                 &mut said,
             )

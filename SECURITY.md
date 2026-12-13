@@ -389,7 +389,13 @@ architecture the filter gates on.
   what went away, only a redirected stderr still has either. A stop during the
   wrap-up round after `--max-rounds` keeps the rounds before it as the cap left
   them, and loses only the wrap-up's prose
-  ([#232](https://github.com/danczw/sandbx/issues/232)).
+  ([#232](https://github.com/danczw/sandbx/issues/232)). A turn that fails
+  after a call ran, on a provider error, a stalled or cut-off stream or a tool
+  that panicked, stores the prompt and every round whose calls were answered,
+  under a `failed` stop; the panicked call is stored as failed, and any call
+  behind it as not run. The round it failed in while the model was still
+  writing is lost, and a turn that fails before any call ran stores nothing
+  ([#548](https://github.com/danczw/sandbx/issues/548)).
 
   Ownership and integrity are enforced, not secrecy: directory `0700`, transcript
   `0600`, a wider directory narrowed, and a resume refused when another user can
