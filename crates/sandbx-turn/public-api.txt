@@ -64,6 +64,24 @@ impl<'a> core::marker::Unpin for sandbx_turn::Turn<'a>
 impl<'a> core::marker::UnsafeUnpin for sandbx_turn::Turn<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for sandbx_turn::Turn<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for sandbx_turn::Turn<'a>
+pub struct sandbx_turn::TurnFailure
+pub sandbx_turn::TurnFailure::error: sandbx_turn::TurnError
+pub sandbx_turn::TurnFailure::messages: alloc::vec::Vec<sandbx_prompt::RequestMessage>
+pub sandbx_turn::TurnFailure::usage: core::option::Option<sandbx_compact::PromptUsage>
+pub sandbx_turn::TurnFailure::withheld: usize
+impl core::error::Error for sandbx_turn::TurnFailure
+pub fn sandbx_turn::TurnFailure::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for sandbx_turn::TurnFailure
+pub fn sandbx_turn::TurnFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for sandbx_turn::TurnFailure
+pub fn sandbx_turn::TurnFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for sandbx_turn::TurnFailure
+impl core::marker::Send for sandbx_turn::TurnFailure
+impl core::marker::Sync for sandbx_turn::TurnFailure
+impl core::marker::Unpin for sandbx_turn::TurnFailure
+impl core::marker::UnsafeUnpin for sandbx_turn::TurnFailure
+impl !core::panic::unwind_safe::RefUnwindSafe for sandbx_turn::TurnFailure
+impl !core::panic::unwind_safe::UnwindSafe for sandbx_turn::TurnFailure
 pub struct sandbx_turn::TurnLimits
 pub sandbx_turn::TurnLimits::compaction: core::option::Option<sandbx_compact::Compaction>
 pub sandbx_turn::TurnLimits::max_rounds: usize
@@ -97,5 +115,5 @@ impl core::marker::Unpin for sandbx_turn::TurnOutcome
 impl core::marker::UnsafeUnpin for sandbx_turn::TurnOutcome
 impl core::panic::unwind_safe::RefUnwindSafe for sandbx_turn::TurnOutcome
 impl core::panic::unwind_safe::UnwindSafe for sandbx_turn::TurnOutcome
-pub async fn sandbx_turn::run_turn<F, O, G>(F, sandbx_turn::Turn<'_>, &sandbx_tools::execution_context::ExecutionContext, O, G) -> core::result::Result<sandbx_turn::TurnOutcome, sandbx_turn::TurnError> where F: core::ops::async_function::AsyncFnMut(sandbx_prompt::Prompt) -> core::result::Result<sandbx_provider::EventStream, sandbx_provider::ProviderError>, O: core::ops::function::FnMut(&sandbx_event::AgentEvent), G: sandbx_approval::CallGate
-pub async fn sandbx_turn::run_turn_until<F, O, G>(F, sandbx_turn::Turn<'_>, &sandbx_tools::execution_context::ExecutionContext, O, G, impl core::future::future::Future<Output = ()>) -> core::result::Result<sandbx_turn::TurnOutcome, sandbx_turn::TurnError> where F: core::ops::async_function::AsyncFnMut(sandbx_prompt::Prompt) -> core::result::Result<sandbx_provider::EventStream, sandbx_provider::ProviderError>, O: core::ops::function::FnMut(&sandbx_event::AgentEvent), G: sandbx_approval::CallGate
+pub async fn sandbx_turn::run_turn<F, O, G>(F, sandbx_turn::Turn<'_>, &sandbx_tools::execution_context::ExecutionContext, O, G) -> core::result::Result<sandbx_turn::TurnOutcome, sandbx_turn::TurnFailure> where F: core::ops::async_function::AsyncFnMut(sandbx_prompt::Prompt) -> core::result::Result<sandbx_provider::EventStream, sandbx_provider::ProviderError>, O: core::ops::function::FnMut(&sandbx_event::AgentEvent), G: sandbx_approval::CallGate
+pub async fn sandbx_turn::run_turn_until<F, O, G>(F, sandbx_turn::Turn<'_>, &sandbx_tools::execution_context::ExecutionContext, O, G, impl core::future::future::Future<Output = ()>) -> core::result::Result<sandbx_turn::TurnOutcome, sandbx_turn::TurnFailure> where F: core::ops::async_function::AsyncFnMut(sandbx_prompt::Prompt) -> core::result::Result<sandbx_provider::EventStream, sandbx_provider::ProviderError>, O: core::ops::function::FnMut(&sandbx_event::AgentEvent), G: sandbx_approval::CallGate

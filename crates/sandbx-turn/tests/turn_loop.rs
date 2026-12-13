@@ -303,7 +303,7 @@ async fn a_round_that_produced_nothing_appends_no_message() {
 async fn a_stream_that_never_reports_a_stop_is_an_error() {
     let mut script = Script::new([vec![text("cut off")]]);
 
-    let error = run_turn(
+    let failure = run_turn(
         async |r| script.open(r).await,
         turn(&[], &[]),
         &ctx(SandboxPolicy::default()),
@@ -314,9 +314,60 @@ async fn a_stream_that_never_reports_a_stop_is_an_error() {
     .expect_err("a stream with no Stop event must not succeed");
 
     assert!(
-        matches!(error, TurnError::StreamEndedWithoutStop),
-        "got {error:?}"
+        matches!(failure.error, TurnError::StreamEndedWithoutStop),
+        "got {failure:?}"
     );
+    // The failed round is the only one, and nothing it streamed is kept.
+    assert!(failure.messages.is_empty(), "got {failure:?}");
+}
+
+/// A turn that fails after its calls ran hands back the rounds that answered them, so a
+/// caller can store what was done (#548). Reasoning goes, as on every other exit.
+#[tokio::test]
+async fn a_turn_failing_after_a_call_hands_back_the_rounds_it_answered() {
+    let root = tempfile::tempdir().unwrap();
+    let ctx = ctx(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let mut script = Script::new([
+        vec![
+            AgentEvent::ThinkingBlock {
+                text: "look first".to_string(),
+                signature: "sig-1".to_string(),
+            },
+            call(
+                "ls",
+                serde_json::json!({ "path": root.path().to_str().unwrap() }),
+            ),
+            stop(StopReason::ToolUse),
+        ],
+        // Cut off before it ever said it was done.
+        vec![text("half an ans")],
+    ]);
+
+    let failure = run_turn(
+        async |r| script.open(r).await,
+        turn(&[], &[BuiltinTool::Ls]),
+        &ctx,
+        |_| {},
+        AllowAll,
+    )
+    .await
+    .expect_err("the second round never reported a stop");
+
+    assert!(
+        matches!(failure.error, TurnError::StreamEndedWithoutStop),
+        "got {failure:?}"
+    );
+    let [asked, answered] = &failure.messages[..] else {
+        panic!("the call and its result, got {:?}", failure.messages);
+    };
+    assert_eq!(asked.role, Role::Assistant);
+    assert!(
+        matches!(&asked.content[..], [ContentBlock::ToolUse { .. }]),
+        "got {asked:?}"
+    );
+    assert_eq!(answered.role, Role::User);
+    assert_eq!(result_of(&answered.content[0]).is_error, None);
+    assert_eq!(failure.withheld, 0);
 }
 
 #[tokio::test]
@@ -1102,7 +1153,8 @@ async fn a_round_that_never_finishes_streaming_times_out() {
         AllowAll,
     )
     .await
-    .expect_err("a stream that never finishes must not hold the turn open");
+    .expect_err("a stream that never finishes must not hold the turn open")
+    .error;
 
     assert!(
         matches!(error, TurnError::TimedOut { after } if after == Duration::from_secs(30)),
@@ -1157,7 +1209,7 @@ async fn an_empty_round_mid_tool_use_is_an_error() {
         vec![stop(StopReason::EndTurn)],
     ]);
 
-    let error = run_turn(
+    let failure = run_turn(
         async |r| script.open(r).await,
         turn(&[], &[BuiltinTool::Ls]),
         &ctx,
@@ -1167,7 +1219,13 @@ async fn an_empty_round_mid_tool_use_is_an_error() {
     .await
     .expect_err("a transcript ending in an unanswered tool_result is not a turn");
 
-    assert!(matches!(error, TurnError::EndedMidToolUse), "got {error:?}");
+    assert!(
+        matches!(failure.error, TurnError::EndedMidToolUse),
+        "got {failure:?}"
+    );
+    // The round that ran the call, and not the empty one after it.
+    assert_eq!(failure.messages.len(), 2, "got {failure:?}");
+    assert_eq!(failure.messages[1].role, Role::User);
 }
 
 /// Reasoning is stripped on the way out, so a round carrying nothing else is the empty
@@ -1204,7 +1262,8 @@ async fn a_reasoning_only_round_mid_tool_use_is_the_same_error() {
         AllowAll,
     )
     .await
-    .expect_err("reasoning is not an answer to a tool_result");
+    .expect_err("reasoning is not an answer to a tool_result")
+    .error;
 
     assert!(matches!(error, TurnError::EndedMidToolUse), "got {error:?}");
 }
