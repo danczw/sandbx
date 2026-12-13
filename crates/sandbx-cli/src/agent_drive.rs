@@ -206,9 +206,9 @@ pub(super) async fn drive<F: Front>(
     let code = match ended {
         Err(failure) => {
             front.failed(&failure.error);
-            // Saved once a call ran, so a resume knows it did (#548); its rounds end on
-            // answered calls, as a capped turn's do. Not before: a prompt persisted alone
-            // makes the next resume send two user turns in a row.
+            // Saved once a round's calls were answered, so a resume knows what they did
+            // (#548); its rounds end on those answers, as a capped turn's do. Not before: a
+            // prompt persisted alone makes the next resume send two user turns in a row.
             if !failure.messages.is_empty()
                 && let Err(unsaved) = args.save(
                     conversation,

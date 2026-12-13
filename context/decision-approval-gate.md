@@ -123,10 +123,11 @@ paying".
   about the tool, not a standing permission to run it with nobody watching.
 - **The round is answered in full.** A `tool_use` with no matching `tool_result`
   is a transcript no provider takes back, and this one is stored and resumed.
-- **A `TurnStop`, not a `TurnError`.** An error variant would discard the turn's
-  messages, usage and `withheld`, losing work already done to a channel that
-  failed after it — and skipping the `--session` append, so the operator would
-  lose the record at the moment they most need it.
+- **A `TurnStop`, not a `TurnError`.** An abort is the gate working, not the
+  turn breaking. As a stop it keeps its own exit code, its own line and its own
+  stored stop, which tell a resume that nobody was left to approve. As an error
+  it would exit as a crash and be stored under `failed` beside every other
+  fault ([#548](https://github.com/danczw/sandbx/issues/548)).
 - **No payload on the variant.** `TurnStop` stays `Copy`, and the reason is
   already in the last `tool_result` and in the gate's own `settled` line.
 - **No sixth `Outcome`.** The aborting call reports `Outcome::Denied` carrying

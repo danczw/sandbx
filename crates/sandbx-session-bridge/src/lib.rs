@@ -111,8 +111,8 @@ fn resume_note(pending: bool, stop: Option<TurnStop>) -> Option<&'static str> {
              run; this prompt goes to the model beside those results"
         }
         Some(TurnStop::Failed) => {
-            "its last turn failed after running tools; the rounds whose calls were answered \
-             are stored, and this prompt goes to the model beside those results"
+            "its last turn failed; the rounds whose tool calls were answered are stored, \
+             and this prompt goes to the model beside those results"
         }
         // An answer beside an unanswered call is a hand edit, so it says no more than no
         // record does.
