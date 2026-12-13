@@ -40,14 +40,14 @@ jobs:
       # on it -- `cargo clippy` failed with `'cargo-clippy' is not installed for the
       # toolchain 'nightly-2026-09-11'` (#441). Stable installs last, so it is the
       # default and only the `+nightly` fmt command leaves it.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly-2026-09-11
           components: rustfmt
 
       # `v1`, not `stable`: the `stable` branch is regenerated as master plus one
       # commit, so a SHA pinned from it is reachable from no ref and never bumps.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           components: clippy
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
@@ -162,7 +162,7 @@ jobs:
           echo "floor=$floor" >> "$GITHUB_OUTPUT"
           echo "floor=$floor"
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ steps.floor.outputs.floor }}
 
@@ -219,7 +219,7 @@ jobs:
       # build and every other job stay on stable. Pinned to the same date the
       # script defaults to — an unpinned `nightly` emits a new JSON format version
       # the day it lands and rewrites every baseline for no API change.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly-2026-09-11
 
