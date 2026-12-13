@@ -11,7 +11,7 @@ async fn a_panicked_call_is_answered_as_a_failure() {
 
     let (result, panicked) = finished("ls", Some(joined));
 
-    assert!(panicked);
+    assert!(panicked, "a panic is flagged, so the turn still ends on it");
     assert!(
         matches!(&result, Err(ToolError::Failed { subject, detail })
             if subject == "ls" && detail == "the tool panicked"),
@@ -24,7 +24,7 @@ async fn a_panicked_call_is_answered_as_a_failure() {
 fn an_abandoned_call_is_cancelled() {
     let (result, panicked) = finished("grep", None);
 
-    assert!(!panicked);
+    assert!(!panicked, "an abandoned call ended nothing but itself");
     assert!(
         matches!(&result, Err(ToolError::Cancelled { subject }) if subject == "grep"),
         "got {result:?}"

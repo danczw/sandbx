@@ -1015,7 +1015,7 @@ async fn a_compacted_turn_ending_mid_tool_use_is_an_error() {
 /// as an interrupted one does, so a caller storing its rounds stores a pair describing one
 /// request (#548).
 #[tokio::test]
-async fn a_failed_turn_carries_the_last_streamed_cut_and_figure() {
+async fn a_failed_turn_carries_the_streamed_cut() {
     let root = tempfile::tempdir().unwrap();
     let history = conversation();
     let mut script = Script::new([
@@ -1055,10 +1055,18 @@ async fn a_failed_turn_carries_the_last_streamed_cut_and_figure() {
         matches!(failure.error, TurnError::StreamEndedWithoutStop),
         "got {failure:?}"
     );
-    assert_eq!(failure.withheld, 2);
+    assert_eq!(
+        failure.withheld, 2,
+        "the cut the first round's request was sent with"
+    );
     assert_eq!(
         failure.usage.map(|usage| usage.prompt_tokens()),
-        Some(4_000)
+        Some(4_000),
+        "the figure that same request reported"
     );
-    assert_eq!(failure.messages.len(), 2, "got {failure:?}");
+    assert_eq!(
+        failure.messages.len(),
+        2,
+        "the call and its result: {failure:?}"
+    );
 }

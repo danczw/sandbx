@@ -321,10 +321,10 @@ async fn a_stream_that_never_reports_a_stop_is_an_error() {
     assert!(failure.messages.is_empty(), "got {failure:?}");
 }
 
-/// A turn that fails after its calls ran hands back the rounds that answered them, so a
-/// caller can store what was done (#548). Reasoning goes, as on every other exit.
+/// A turn that fails after a round's calls were answered hands that round back, so a caller
+/// can store what was done (#548). Reasoning goes, as on every other exit.
 #[tokio::test]
-async fn a_turn_failing_after_a_call_hands_back_the_rounds_it_answered() {
+async fn a_failed_turn_keeps_its_answered_rounds() {
     let root = tempfile::tempdir().unwrap();
     let ctx = ctx(SandboxPolicy::default().allow_read(vetted(root.path())));
     let mut script = Script::new([
@@ -360,14 +360,18 @@ async fn a_turn_failing_after_a_call_hands_back_the_rounds_it_answered() {
     let [asked, answered] = &failure.messages[..] else {
         panic!("the call and its result, got {:?}", failure.messages);
     };
-    assert_eq!(asked.role, Role::Assistant);
+    assert_eq!(asked.role, Role::Assistant, "the model's round comes first");
     assert!(
         matches!(&asked.content[..], [ContentBlock::ToolUse { .. }]),
-        "got {asked:?}"
+        "the call alone, its reasoning dropped: {asked:?}"
     );
-    assert_eq!(answered.role, Role::User);
-    assert_eq!(result_of(&answered.content[0]).is_error, None);
-    assert_eq!(failure.withheld, 0);
+    assert_eq!(answered.role, Role::User, "the round ends on its results");
+    assert_eq!(
+        result_of(&answered.content[0]).is_error,
+        None,
+        "the `ls` ran, so its own output is kept"
+    );
+    assert_eq!(failure.withheld, 0, "no compaction, so nothing withheld");
 }
 
 #[tokio::test]
@@ -1223,9 +1227,16 @@ async fn an_empty_round_mid_tool_use_is_an_error() {
         matches!(failure.error, TurnError::EndedMidToolUse),
         "got {failure:?}"
     );
-    // The round that ran the call, and not the empty one after it.
-    assert_eq!(failure.messages.len(), 2, "got {failure:?}");
-    assert_eq!(failure.messages[1].role, Role::User);
+    assert_eq!(
+        failure.messages.len(),
+        2,
+        "the round that ran the call, and not the empty one after it: {failure:?}"
+    );
+    assert_eq!(
+        failure.messages[1].role,
+        Role::User,
+        "the kept round ends on its results"
+    );
 }
 
 /// Reasoning is stripped on the way out, so a round carrying nothing else is the empty
