@@ -81,8 +81,8 @@ pub struct Usage {
 /// stops more, too. `sandbx-cli`'s wrap-up merge takes the tool-less round's `Answered` over the
 /// cap, which would store a capped turn as a whole one; [`Summarised`](Self::Summarised) keeps it.
 /// `sandbx_turn`'s `Interrupted` is split by who stopped it, a hangup being a turn nobody
-/// watched (#271). And a turn that failed after its calls ran is an `Err` there, stored here
-/// as [`Failed`](Self::Failed) so a resume knows those calls happened (#548).
+/// watched (#271). And a turn that failed after a round's calls were answered is an `Err`
+/// there, stored here as [`Failed`](Self::Failed) so a resume knows what they did (#548).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnStop {
@@ -100,9 +100,9 @@ pub enum TurnStop {
     /// The terminal went away, which stopped the turn as [`Interrupted`](Self::Interrupted)
     /// does.
     HungUp,
-    /// The turn failed after a round's calls ran. Every round whose calls were answered is
-    /// stored, a panicking call answered as an error; one that failed while the model was
-    /// still writing is not (#548).
+    /// The turn failed after a round's calls were answered. Every such round is stored, a
+    /// panicking call answered as an error; one that failed while the model was still
+    /// writing is not (#548).
     Failed,
 }
 

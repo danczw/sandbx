@@ -7,8 +7,8 @@ use sandbx_provider::ProviderError;
 
 /// A turn that did not finish, and what it had settled before it failed.
 ///
-/// The settled rounds come back because their calls ran: a `write` landed, a `bash` ran, and
-/// a caller that stored nothing would resume as if neither had (#548).
+/// The settled rounds come back because their calls may have run: a `write` landed, a `bash`
+/// ran, and a caller that stored nothing would resume as if neither had (#548).
 #[derive(Debug)]
 pub struct TurnFailure {
     /// Why the turn did not finish.
@@ -82,8 +82,8 @@ pub enum TurnError {
     ///
     /// Almost always a panic in the tool, though a runtime shut down mid-flight looks the
     /// same; typed rather than resumed, so it names the tool instead of taking down the
-    /// task that owns the turn. Its round is kept, the call answered as failed and none
-    /// behind it run.
+    /// task that owns the turn. Its round is kept, the call answered as failed, read-only
+    /// calls already running beside it with their results, and none not yet started run.
     ToolPanicked {
         /// The tool that was running.
         name: String,

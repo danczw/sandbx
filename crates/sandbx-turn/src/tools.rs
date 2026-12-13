@@ -24,11 +24,12 @@ use tokio::task::{JoinError, JoinHandle};
 /// `spawn_blocking`, whose uncancellability `run_turn` documents. A stop abandons a
 /// read-only call there and still waits for a `write` or `edit`.
 /// Every call that was put to the gate, or refused above it, reports to
-/// [`CallGate::settled`], a panicking one as errored. A call behind a stop or a panic is
-/// answered as not run and reports nothing: it never reached the gate, so there is no
-/// verdict for the account to close.
+/// [`CallGate::settled`], a panicking one as errored. A call behind a stop, or not yet
+/// started at a panic, is answered as not run and reports nothing: it never reached the
+/// gate, so there is no verdict for the account to close.
 ///
-/// A cancelled `ctx` ends the loop early, and so does a panic. Every call still gets a
+/// A cancelled `ctx` ends the loop early, and so does a panic once its batch has settled,
+/// the read-only calls already running beside it included. Every call still gets a
 /// result, so the round stays legal to store: a call behind the stop says it did not run,
 /// and one that settled once the token was raised says its output was withheld, whatever it
 /// returned. Only `run_turn_until` holds the token.
@@ -346,7 +347,8 @@ pub(crate) struct Answers {
     /// Whether an [`ApprovalDecision::Abort`] stopped the round, so no later round runs.
     pub(crate) aborted: bool,
 
-    /// The tool that panicked before any stop, answered as failed with none behind it run.
+    /// The tool that panicked before any stop, answered as failed. A read-only call already
+    /// running beside it keeps its result; one not yet started is answered as not run.
     /// Ends the turn as [`TurnError::ToolPanicked`](crate::TurnError::ToolPanicked).
     pub(crate) panicked: Option<String>,
 }
