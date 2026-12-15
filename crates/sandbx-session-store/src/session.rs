@@ -232,7 +232,7 @@ fn decode(bytes: Vec<u8>, path: &Path) -> Result<String, SessionError> {
 /// A torn line is cut, not terminated: a newline would make it an interior line, which
 /// `fold` refuses, and every resume with it. A record missing only its newline was
 /// replayed, so it is the one terminated.
-fn mend(
+pub(crate) fn mend(
     file: &mut File,
     path: &Path,
     body: &str,
@@ -243,6 +243,13 @@ fn mend(
         path: path.to_owned(),
         source,
     };
+    // Only the file as read: another resume of this session that got there first has
+    // mended it already, and mending it again would cut that one's append or leave an
+    // empty line `fold` refuses. Narrows the race, no lock closes it.
+    if file.metadata().map_err(io)?.len() != read as u64 {
+        return Ok(());
+    }
+
     let mended = if end < read {
         file.set_len(end as u64)
     } else if !body.ends_with('\n') {
