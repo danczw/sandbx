@@ -179,6 +179,7 @@ impl Scan {
 }
 
 /// A list of results, held up to the entry cap and `max_bytes` and only counted past them.
+/// The caps are on results: the lines saying what was cut follow them, as `read`'s does.
 ///
 /// Counted, not dropped: a model that knows it saw 200 of 4000 matches can narrow its
 /// search. Not held either, or a broad search holds megabytes to show 256 KiB (#545). Once
