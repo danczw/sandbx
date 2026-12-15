@@ -33,14 +33,21 @@ use tokio::task::{JoinError, JoinHandle};
 /// result, so the round stays legal to store: a call behind the stop says it did not run,
 /// and one that settled once the token was raised says its output was withheld, whatever it
 /// returned. Only `run_turn_until` holds the token.
-pub(crate) async fn answer_calls<G>(
+///
+/// `execute` runs an allowed call: [`BuiltinTool::execute`], except in this module's tests,
+/// which stand in a call that stays in flight until released. Nothing a real tool does
+/// stays in flight on demand since in-process opens refuse a FIFO (#544), and the stop and
+/// batching rules above are only visible while a call is running.
+pub(crate) async fn answer_calls<G, E>(
     blocks: &[ContentBlock],
     ctx: &ExecutionContext,
     offered: &[BuiltinTool],
     gate: &mut G,
+    execute: E,
 ) -> Answers
 where
     G: CallGate,
+    E: Execute,
 {
     let mut results = Vec::new();
     // Set by the first `Abort`: the gate can no longer decide, so a later call isn't a
@@ -85,7 +92,7 @@ where
 
         let alone = tool.risk() != RiskLevel::ReadOnly;
         if alone {
-            panicked = run(&mut batch, ctx, gate, &mut results).await;
+            panicked = run(&mut batch, ctx, gate, &mut results, &execute).await;
             // The loop's own check ran before those reads; a stop during them is caught here.
             if panicked.is_some() || ctx.cancelled() {
                 break;
@@ -120,14 +127,14 @@ where
         });
 
         if alone {
-            panicked = run(&mut batch, ctx, gate, &mut results).await;
+            panicked = run(&mut batch, ctx, gate, &mut results, &execute).await;
             if panicked.is_some() {
                 break;
             }
         }
     }
     if panicked.is_none() {
-        panicked = run(&mut batch, ctx, gate, &mut results).await;
+        panicked = run(&mut batch, ctx, gate, &mut results, &execute).await;
     }
 
     // A stop or a panic ends the loop above early. Answered here, in the order asked,
@@ -161,6 +168,24 @@ where
     }
 }
 
+/// What [`answer_calls`] runs an allowed call with. `Clone` because each call moves its own
+/// copy onto a blocking thread.
+pub(crate) trait Execute:
+    Fn(&BuiltinTool, serde_json::Value, &ExecutionContext) -> Result<ToolOutput, ToolError>
+    + Clone
+    + Send
+    + 'static
+{
+}
+
+impl<E> Execute for E where
+    E: Fn(&BuiltinTool, serde_json::Value, &ExecutionContext) -> Result<ToolOutput, ToolError>
+        + Clone
+        + Send
+        + 'static
+{
+}
+
 /// A `tool_use` block and what was decided about it, waiting for its batch to run.
 struct Decided<'a> {
     id: &'a str,
@@ -179,11 +204,12 @@ enum Verdict {
 
 /// Run `batch`, then answer and settle each of its calls in the order asked, emptying it.
 /// The name of the first call that panicked before any stop, which ends the turn.
-async fn run<G: CallGate>(
+async fn run<G: CallGate, E: Execute>(
     batch: &mut Vec<Decided<'_>>,
     ctx: &ExecutionContext,
     gate: &mut G,
     results: &mut Vec<ContentBlock>,
+    execute: &E,
 ) -> Option<String> {
     // Every call spawned before the first is awaited, which is all that makes them overlap.
     // Not spawned once the token is raised: the call is answered as cancelled, unstarted.
@@ -194,8 +220,9 @@ async fn run<G: CallGate>(
                 // Cloned because `spawn_blocking` needs `'static`, once per call since the
                 // closure consumes it; an `Arc` would only pay off past a few path lists.
                 let (arguments, context) = (decided.input.clone(), ctx.clone());
+                let execute = execute.clone();
                 Some(tokio::task::spawn_blocking(move || {
-                    tool.execute(arguments, &context)
+                    execute(&tool, arguments, &context)
                 }))
             }
             _ => None,

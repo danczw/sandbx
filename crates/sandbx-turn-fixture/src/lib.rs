@@ -145,16 +145,3 @@ pub fn call_id(id: &str, name: &str, input: serde_json::Value) -> AgentEvent {
         input,
     }
 }
-
-/// Make a named pipe at `path`: a `read` of it parks in `open` until a writer arrives.
-///
-/// Spawns `mkfifo` because std cannot create one. Not code escaping the sandbox, which is
-/// what the ban on `Command::new` exists to stop.
-#[allow(clippy::disallowed_methods)]
-pub fn mkfifo(path: &Path) {
-    let made = std::process::Command::new("mkfifo")
-        .arg(path)
-        .status()
-        .expect("mkfifo should run");
-    assert!(made.success(), "the fixture needs a named pipe at {path:?}");
-}
