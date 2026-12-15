@@ -183,7 +183,11 @@ fn a_turn_ending_on_a_call_is_refused_not_written() {
         .unwrap_err();
 
     assert!(matches!(err, SessionError::IncompleteTurn), "got {err:?}");
-    assert_eq!(fs::read(session.path()).unwrap(), before);
+    assert_eq!(
+        fs::read(session.path()).unwrap(),
+        before,
+        "the refused call was written all the same"
+    );
 }
 
 /// The round trip is the assertion: a batch `append` takes and `resume` refuses bricks

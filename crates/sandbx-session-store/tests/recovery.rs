@@ -67,7 +67,8 @@ fn a_torn_append_resumes_after_the_next() {
     let resumed = store.resume(&id).unwrap();
     assert_eq!(
         resumed.messages(),
-        [exchange("a", "1"), exchange("b", "2")].concat()
+        [exchange("a", "1"), exchange("b", "2")].concat(),
+        "the torn bytes were left for the second turn to glue onto"
     );
 }
 
@@ -108,7 +109,8 @@ fn an_unterminated_record_survives_the_next_append() {
     let resumed = store.resume(&id).unwrap();
     assert_eq!(
         resumed.messages(),
-        [exchange("a", "1"), exchange("b", "2")].concat()
+        [exchange("a", "1"), exchange("b", "2")].concat(),
+        "the unterminated record was cut, or the second turn glued onto it"
     );
 }
 
@@ -167,8 +169,8 @@ fn an_interior_pair_of_user_turns_is_refused() {
     );
 }
 
-/// An append torn after the model's call: its role passes for a reply, but the API
-/// refuses every request after an unanswered call (#547).
+/// An append torn in its results, leaving the model's call: its role passes for a reply,
+/// but the API refuses every request after an unanswered call (#547).
 #[test]
 fn a_tear_after_a_tool_call_is_refused() {
     let fixture = store();
@@ -181,13 +183,19 @@ fn a_tear_after_a_tool_call_is_refused() {
         line["type"] = "message".into();
         body.push_str(&format!("{line}\n"));
     }
-    fs::write(&path, body).unwrap();
+    body.push_str("{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"tool_res");
+    fs::write(&path, &body).unwrap();
 
     let err = store.resume(&id).unwrap_err();
 
     assert!(
         matches!(err, SessionError::Unresumable { .. }),
         "got {err:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        body,
+        "a refused resume cut the torn line all the same"
     );
 }
 
