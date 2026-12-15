@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -69,16 +70,55 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
         };
         scanned += content.len();
 
-        hits.extend(
-            content
-                .lines()
-                .enumerate()
-                .filter(|(_, line)| line.contains(&input.pattern))
-                .map(|(number, line)| {
-                    format!("{}:{}: {}", file.display(), number + 1, line.trim())
-                }),
-        );
+        hits.extend(content.lines().enumerate().filter_map(|(number, line)| {
+            let at = line.find(&input.pattern)?;
+            let shown = excerpt(line, at, input.pattern.len());
+            Some(format!(
+                "{}:{}: {}",
+                file.display(),
+                number + 1,
+                shown.trim()
+            ))
+        }));
     }
 
     Ok(crate::listing(hits, ctx, scan))
 }
+
+/// The most of one line a hit shows. 200 hits this long fit under the default 256 KiB
+/// `max_bytes`, so on defaults the entry cap binds first.
+const MAX_LINE_BYTES: usize = 1024;
+
+/// `line`, or at most [`MAX_LINE_BYTES`] of it around the match of `len` bytes at `at`,
+/// `...` marking each end that was cut.
+///
+/// Around the match, not the head: a minified file's match can sit a megabyte in, and a
+/// hit that does not show it reads as a false positive.
+fn excerpt(line: &str, at: usize, len: usize) -> Cow<'_, str> {
+    if line.len() <= MAX_LINE_BYTES {
+        return Cow::Borrowed(line);
+    }
+
+    let slack = MAX_LINE_BYTES.saturating_sub(len) / 2;
+    // Pulled back from the end so a match there still gets a full window.
+    let from = at.saturating_sub(slack).min(line.len() - MAX_LINE_BYTES);
+    let start = floor_boundary(line, from);
+    let end = floor_boundary(line, start + MAX_LINE_BYTES);
+
+    let head = if start > 0 { "..." } else { "" };
+    let tail = if end < line.len() { "..." } else { "" };
+    Cow::Owned(format!("{head}{}{tail}", &line[start..end]))
+}
+
+/// The nearest character boundary at or before `index`. `str::floor_char_boundary` does
+/// this, but is newer than the workspace's `rust-version`.
+fn floor_boundary(line: &str, mut index: usize) -> usize {
+    while !line.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+#[cfg(test)]
+#[path = "tools_grep_tests.rs"]
+mod tests;

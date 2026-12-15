@@ -97,6 +97,33 @@ fn grep_does_not_mark_a_complete_result() {
     );
 }
 
+/// One minified line holds the whole file, so a hit is the file.
+#[test]
+fn grep_cuts_a_long_line_around_the_match() {
+    let root = tempfile::tempdir().unwrap();
+    let side = "x".repeat(512 * 1024);
+    let file = root.path().join("app.min.js");
+    fs::write(file, format!("{side}needle{side}")).unwrap();
+    let ctx = context(
+        SandboxPolicy::default().allow_read(vetted(root.path())),
+        ToolLimits::default(),
+    );
+
+    let out = BuiltinTool::Grep
+        .execute(
+            json!({ "path": root.path().to_str().unwrap(), "pattern": "needle" }),
+            &ctx,
+        )
+        .unwrap();
+
+    assert!(out.content().contains("needle"), "the match was cut away");
+    assert!(
+        out.content().len() < 2 * 1024,
+        "a hit of {} bytes",
+        out.content().len()
+    );
+}
+
 #[test]
 fn find_caps_and_marks() {
     let root = tree_with_matches(50);
