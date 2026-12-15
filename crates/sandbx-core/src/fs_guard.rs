@@ -1255,9 +1255,10 @@ impl FsGuard {
     ///
     /// Every open reaching this carries `O_NONBLOCK`, so a FIFO with no peer answers at once
     /// rather than blocking a thread no stop can cancel (#544): a read-open succeeds and the
-    /// `fstat` refuses it, and a write-open fails `ENXIO`, which after the gate only a FIFO
-    /// with no reader, a socket or a driverless device gives. The `fstat` is on the held
-    /// handle, not the path, so what is judged is what would be read or written.
+    /// `fstat` refuses it, and a write-open fails `ENXIO`. The `fstat` is on the held handle,
+    /// not the path, so what is judged is what would be read or written. An `ENXIO` leaves
+    /// no handle, so the path is stat'd for the label alone: a FUSE file can answer `ENXIO`
+    /// too, and is not "not a regular file".
     fn settle(
         &self,
         opened: io::Result<OwnedFd>,
@@ -1267,7 +1268,10 @@ impl FsGuard {
         let opened = match opened.and_then(regular) {
             Ok(Some(file)) => Ok(file),
             Ok(None) => return Err(self.not_a_file(access, requested)),
-            Err(source) if source.raw_os_error() == Some(libc::ENXIO) => {
+            Err(source)
+                if source.raw_os_error() == Some(libc::ENXIO)
+                    && !fs::metadata(requested).is_ok_and(|at| at.is_file()) =>
+            {
                 return Err(self.not_a_file(access, requested));
             }
             Err(source) => Err(source),
