@@ -416,7 +416,9 @@ architecture the filter gates on.
   or by a full disk a tool of the run can cause, resumes from its last whole line
   and cuts the torn rest from the file. Cut right after the prompt or a tool call
   the model made, the conversation is refused instead, since no request can follow
-  either ([#547](https://github.com/danczw/sandbx/issues/547)).
+  either ([#547](https://github.com/danczw/sandbx/issues/547)). A session another
+  run has open is refused, not shared: an advisory `flock` held for the run, which
+  binds sandbx runs and no other program.
 
   The store sits outside the working directory on purpose, and a path flag putting
   it back in reach is refused — `--allow-read ~` and `--allow-write` over the
