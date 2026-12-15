@@ -103,6 +103,13 @@ pub enum SessionError {
         uid: u32,
     },
 
+    /// Another sandbx run holds the transcript: two would each append from a history the
+    /// other has moved on from, and each mend a tail the other may be writing.
+    InUse {
+        /// The transcript that was refused.
+        path: PathBuf,
+    },
+
     /// Two turns of the same role in a row, bar results then a prompt, or a transcript
     /// opening on the model's reply — both of which only a hand edit can produce.
     Disordered {
@@ -192,6 +199,12 @@ impl fmt::Display for SessionError {
                 "refusing to resume {}: it belongs to uid {uid}, not to you",
                 path.display()
             ),
+            Self::InUse { path } => write!(
+                f,
+                "refusing to resume {}: another sandbx run has this session open; \
+                 finish that run first",
+                path.display()
+            ),
             Self::Disordered { path } => write!(
                 f,
                 "{} must open on a user turn and alternate, bar a turn of tool results \
@@ -238,6 +251,7 @@ impl std::error::Error for SessionError {
             | Self::DirWritable { .. }
             | Self::Symlink { .. }
             | Self::ForeignOwner { .. }
+            | Self::InUse { .. }
             | Self::Disordered { .. }
             | Self::Unresumable { .. }
             | Self::IncompleteTurn

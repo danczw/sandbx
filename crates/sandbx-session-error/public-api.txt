@@ -12,6 +12,8 @@ pub sandbx_session_error::SessionError::DisorderedTurn
 pub sandbx_session_error::SessionError::ForeignOwner
 pub sandbx_session_error::SessionError::ForeignOwner::path: std::path::PathBuf
 pub sandbx_session_error::SessionError::ForeignOwner::uid: u32
+pub sandbx_session_error::SessionError::InUse
+pub sandbx_session_error::SessionError::InUse::path: std::path::PathBuf
 pub sandbx_session_error::SessionError::IncompleteTurn
 pub sandbx_session_error::SessionError::InvalidIdentifier
 pub sandbx_session_error::SessionError::InvalidIdentifier::reason: &'static str

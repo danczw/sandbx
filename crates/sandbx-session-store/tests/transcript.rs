@@ -54,6 +54,7 @@ fn a_stored_turn_comes_back_as_it_went_in() {
             stop: TurnStop::Answered,
         })
         .unwrap();
+    drop(session);
 
     let resumed = store.resume(&id).unwrap();
 
@@ -111,6 +112,7 @@ fn the_reloaded_cut_is_the_last_turns_cut() {
     let id = session.id().clone();
 
     assert_eq!(session.withheld(), 2, "the live session's cut");
+    drop(session);
     assert_eq!(store.resume(&id).unwrap().withheld(), 2);
 }
 
@@ -138,6 +140,7 @@ fn a_turn_reporting_nothing_keeps_the_figure() {
     let id = session.id().clone();
 
     assert_eq!(session.observed(), Some(usage(1204)));
+    drop(session);
     assert_eq!(store.resume(&id).unwrap().observed(), Some(usage(1204)));
 }
 
@@ -190,6 +193,30 @@ fn a_turn_ending_on_a_call_is_refused_not_written() {
     );
 }
 
+/// Two runs on one transcript would each append from a history the other has moved on
+/// from, and each mend a tail the other may be writing.
+#[test]
+fn a_session_held_open_is_refused_until_dropped() {
+    let fixture = store();
+    let store = fixture.store;
+    let session = store.create().unwrap();
+    let id = session.id().clone();
+
+    let err = store.resume(&id).unwrap_err();
+    assert!(
+        matches!(err, SessionError::InUse { .. }),
+        "a created session left its transcript to a second run: {err:?}"
+    );
+
+    drop(session);
+    let _resumed = store.resume(&id).expect("the lock went with the session");
+    let err = store.resume(&id).unwrap_err();
+    assert!(
+        matches!(err, SessionError::InUse { .. }),
+        "a resumed session left its transcript to a second run: {err:?}"
+    );
+}
+
 /// The round trip is the assertion: a batch `append` takes and `resume` refuses bricks
 /// the session (#188).
 #[test]
@@ -207,7 +234,9 @@ fn a_turn_out_of_rounds_is_stored_and_read_back() {
         })
         .unwrap();
 
-    let stored = store.resume(session.id()).unwrap();
+    let id = session.id().clone();
+    drop(session);
+    let stored = store.resume(&id).unwrap();
     assert_eq!(
         stored.messages(),
         out_of_rounds("what is in /srv?", "toolu_01")
@@ -234,7 +263,9 @@ fn a_stopped_turn_is_stored_and_read_back() {
             })
             .unwrap();
 
-        let stored = store.resume(session.id()).unwrap();
+        let id = session.id().clone();
+        drop(session);
+        let stored = store.resume(&id).unwrap();
         assert!(stored.pending_call(), "{stop:?}");
         assert_eq!(stored.last_stop(), Some(stop));
     }
@@ -264,7 +295,9 @@ fn a_prompt_may_follow_the_call_it_answers_beside() {
         })
         .unwrap();
 
-    let stored = store.resume(session.id()).unwrap();
+    let id = session.id().clone();
+    drop(session);
+    let stored = store.resume(&id).unwrap();
     assert_eq!(stored.messages().len(), 5);
     assert!(!stored.pending_call());
 }
@@ -324,7 +357,9 @@ fn a_second_turn_of_results_is_still_refused() {
         matches!(mixed, SessionError::DisorderedTurn),
         "got {mixed:?}"
     );
-    assert_eq!(store.resume(session.id()).unwrap().messages().len(), 3);
+    let id = session.id().clone();
+    drop(session);
+    assert_eq!(store.resume(&id).unwrap().messages().len(), 3);
 }
 
 /// Refused before the write, the file being append-only: a later resume cannot undo it.
@@ -379,7 +414,9 @@ fn a_turn_that_would_be_unreadable_is_refused() {
 
     // The point of refusing before the write: what `append` turned away, `resume` still
     // reads.
-    assert_eq!(store.resume(session.id()).unwrap().messages().len(), 2);
+    let id = session.id().clone();
+    drop(session);
+    assert_eq!(store.resume(&id).unwrap().messages().len(), 2);
 }
 
 /// Alternating and settled both hold for this batch, so neither predicate catches it.
@@ -403,7 +440,9 @@ fn a_first_turn_may_not_open_on_the_models_reply() {
         .unwrap_err();
 
     assert!(matches!(err, SessionError::DisorderedTurn), "got {err:?}");
-    assert_eq!(store.resume(session.id()).unwrap().messages().len(), 0);
+    let id = session.id().clone();
+    drop(session);
+    assert_eq!(store.resume(&id).unwrap().messages().len(), 0);
 }
 
 /// The same defect reached by a hand edit instead, where there is nothing left to refuse
@@ -423,6 +462,7 @@ fn a_transcript_opening_on_a_reply_is_refused() {
         .unwrap();
     let id = session.id().clone();
     let path = session.path().to_owned();
+    drop(session);
 
     // After the header, so the stored exchange is pushed behind a reply to nothing.
     let body = fs::read_to_string(&path).unwrap();
@@ -554,6 +594,7 @@ fn an_unparsable_line_names_the_line_it_is_on() {
         .unwrap();
     let id = session.id().clone();
     let path = session.path().to_owned();
+    drop(session);
 
     // Header, two messages, accounting, then a fifth line that is not a record. Newline-
     // terminated, so it is not the tolerated torn append of `recovery.rs`.
@@ -583,6 +624,7 @@ fn a_transcript_ending_on_a_user_turn_is_refused() {
         .unwrap();
     let id = session.id().clone();
     let path = session.path().to_owned();
+    drop(session);
 
     let mut body = fs::read_to_string(&path).unwrap();
     body.push_str("{\"type\":\"message\",\"role\":\"user\",\"content\":[]}\n");

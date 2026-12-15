@@ -5,29 +5,6 @@ use sandbx_session_error::SessionError;
 use sandbx_session_message::{CompletedTurn, Content, Message, Role, TurnStop, Usage};
 
 use crate::SessionStore;
-use crate::session::mend;
-
-/// Another resume of the session got there first: a second newline would be an empty
-/// interior line, which `fold` refuses on every resume after.
-#[test]
-fn a_mend_leaves_a_file_changed_since_it_was_read() {
-    let root = tempfile::tempdir().expect("a temp dir");
-    let path = root.path().join("transcript.jsonl");
-    std::fs::write(&path, "{}\n").expect("the mended file");
-    let mut file = File::options()
-        .append(true)
-        .open(&path)
-        .expect("the transcript");
-
-    // Read as `{}`, unterminated, before the other resume added its newline.
-    mend(&mut file, &path, "{}", 2, 2).expect("nothing to mend");
-
-    assert_eq!(
-        std::fs::read_to_string(&path).expect("the transcript"),
-        "{}\n",
-        "the newline the other resume wrote was written again"
-    );
-}
 
 fn exchange(ask: &str, reply: &str) -> Vec<Message> {
     [(Role::User, ask), (Role::Assistant, reply)]
@@ -68,7 +45,7 @@ fn a_turn_the_file_refused_is_not_counted() {
         })
         .expect("the first turn is stored");
 
-    session.file = File::options()
+    *session.file = File::options()
         .append(true)
         .open("/dev/full")
         .expect("/dev/full");

@@ -221,6 +221,7 @@ fn a_turn_with_no_messages_still_records_what_it_cost() {
         })
         .unwrap();
     let id = session.id().clone();
+    drop(session);
 
     let resumed = store.resume(&id).unwrap();
 
@@ -244,6 +245,7 @@ fn results_torn_from_their_turn_line_record_no_stop() {
             stop: TurnStop::RoundLimit,
         })
         .unwrap();
+    drop(session);
     // Not vacuous: whole, the transcript says why it stops where it does.
     assert_eq!(
         store.resume(&id).unwrap().last_stop(),
@@ -287,8 +289,10 @@ fn an_empty_turn_keeps_the_stop_before_it() {
         .unwrap();
 
     assert_eq!(session.last_stop(), Some(TurnStop::RoundLimit));
+    let id = session.id().clone();
+    drop(session);
     assert_eq!(
-        store.resume(session.id()).unwrap().last_stop(),
+        store.resume(&id).unwrap().last_stop(),
         Some(TurnStop::RoundLimit)
     );
 }
