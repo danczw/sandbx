@@ -101,6 +101,24 @@ fn grep_refuses_an_empty_pattern() {
     );
 }
 
+/// An empty name matches every file, so the tree holds a file it would return.
+#[test]
+fn find_refuses_an_empty_name() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("a.txt"), "").unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let result = BuiltinTool::Find.execute(
+        json!({ "path": root.path().to_str().unwrap(), "name": "" }),
+        &ctx,
+    );
+
+    assert!(
+        matches!(result, Err(ToolError::BadInput { .. })),
+        "an empty name was searched: {result:?}"
+    );
+}
+
 /// A stop is an error and not a short listing: a search that gave up must not read as one
 /// that found nothing.
 #[test]
