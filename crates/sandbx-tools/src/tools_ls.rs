@@ -44,6 +44,11 @@ pub(crate) fn execute(input: LsInput, ctx: &ExecutionContext) -> Result<ToolOutp
     // not read differently between calls.
     names.sort();
 
+    // Before `Hits`, whose empty answer is a search's "no matches".
+    if names.is_empty() {
+        return Ok(ToolOutput::new("empty directory".to_string()));
+    }
+
     let mut hits = crate::Hits::new(ctx.limits());
     for name in names {
         hits.push(|| name);
