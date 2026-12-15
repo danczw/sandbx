@@ -240,13 +240,23 @@ fn decode(bytes: Vec<u8>, path: &Path) -> Result<String, SessionError> {
 /// A torn line is cut, not terminated: a newline would make it an interior line, which
 /// `fold` refuses, and every resume with it. A record missing only its newline was
 /// replayed, so it is the one terminated.
-fn mend(
+pub(crate) fn mend(
     file: &mut File,
     path: &Path,
     body: &str,
     end: usize,
     read: usize,
 ) -> Result<(), SessionError> {
+    let io = |source| SessionError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    // Only the file as read, under the lock as well: the lock is advisory, and a writer it
+    // does not bind, a build from before it or a script, may have appended since.
+    if file.metadata().map_err(io)?.len() != read as u64 {
+        return Ok(());
+    }
+
     let mended = if end < read {
         file.set_len(end as u64)
     } else if !body.ends_with('\n') {
@@ -255,10 +265,7 @@ fn mend(
         return Ok(());
     };
 
-    mended.map_err(|source| SessionError::Io {
-        path: path.to_owned(),
-        source,
-    })
+    mended.map_err(io)
 }
 
 /// Take the transcript for this run alone, refusing one another run holds (#547).

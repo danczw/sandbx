@@ -5,6 +5,29 @@ use sandbx_session_error::SessionError;
 use sandbx_session_message::{CompletedTurn, Content, Message, Role, TurnStop, Usage};
 
 use crate::SessionStore;
+use crate::session::mend;
+
+/// A writer the lock does not bind, such as a build from before it, appended since the
+/// read: cutting to the read's `end` would take that append with it.
+#[test]
+fn a_mend_leaves_a_file_changed_since_it_was_read() {
+    let root = tempfile::tempdir().expect("a temp dir");
+    let path = root.path().join("transcript.jsonl");
+    std::fs::write(&path, "{}\n{\"type\":\"turn\"}\n").expect("the appended file");
+    let mut file = File::options()
+        .append(true)
+        .open(&path)
+        .expect("the transcript");
+
+    // Read as `{}` and a torn line, 5 bytes, before the other writer's append landed.
+    mend(&mut file, &path, "{}\n{\"", 3, 5).expect("nothing to mend");
+
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("the transcript"),
+        "{}\n{\"type\":\"turn\"}\n",
+        "the cut took the other writer's append"
+    );
+}
 
 fn exchange(ask: &str, reply: &str) -> Vec<Message> {
     [(Role::User, ask), (Role::Assistant, reply)]
