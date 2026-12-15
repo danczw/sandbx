@@ -51,6 +51,12 @@ pub enum AuthError {
         path: PathBuf,
     },
 
+    /// `login` or `logout` was pointed at a credential file that is a symlink.
+    Symlink {
+        /// The link.
+        path: PathBuf,
+    },
+
     /// The credential file could not be read, written or removed.
     Io {
         /// What was being operated on.
@@ -114,6 +120,13 @@ impl fmt::Display for AuthError {
                  replace it — edit or remove it by hand",
                 path.display()
             ),
+            Self::Symlink { path } => write!(
+                f,
+                "refusing to rewrite or remove {}: it is a symlink, and sandbx changes only \
+                 the file it names; edit the key where it points by hand, or replace the \
+                 link with the file itself",
+                path.display()
+            ),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Encode(source) => write!(f, "building the credential file: {source}"),
             Self::Stdin(source) => write!(f, "reading the key from stdin: {source}"),
@@ -136,6 +149,7 @@ impl std::error::Error for AuthError {
             | Self::Permissions { .. }
             | Self::DirPermissions { .. }
             | Self::NotATable { .. }
+            | Self::Symlink { .. }
             | Self::TtyInput
             | Self::BlankKey
             // No source: the `toml` error it came from quotes the offending line.
