@@ -75,6 +75,9 @@ impl Auth {
         match self.action {
             Action::Login => {
                 let path = config_file(&lookup)?;
+                // Before stdin, so a refusal comes before the key is pasted, not after;
+                // `store` checks again for the time spent reading.
+                store::refuse_linked(&path)?;
                 let stdin = io::stdin();
                 let key = read_key(stdin.lock(), Device::of(&stdin))?;
                 store::store(&path, &key)?;
