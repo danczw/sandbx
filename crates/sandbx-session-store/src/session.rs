@@ -127,12 +127,14 @@ impl SessionStore {
         }
         let shared_read = mode & READABLE_BITS != 0;
 
-        let mut body = String::new();
-        file.read_to_string(&mut body)
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
             .map_err(|source| SessionError::Io {
                 path: path.clone(),
                 source,
             })?;
+        let read = bytes.len();
+        let body = decode(bytes, &path)?;
 
         let Replayed {
             messages,
@@ -152,7 +154,7 @@ impl SessionStore {
 
         let mut file = open_at(&directory, &name, &path, OFlag::O_WRONLY | OFlag::O_APPEND)?;
         // After every refusal above, so a file this resume refuses is left as it was found.
-        mend(&mut file, &path, &body, end)?;
+        mend(&mut file, &path, &body, end, read)?;
 
         Ok(Session {
             id: id.clone(),
@@ -197,14 +199,51 @@ impl SessionStore {
     }
 }
 
+/// The transcript's `bytes` as text, short of an unterminated last line that is not UTF-8:
+/// a write torn inside a character, which [`fold`] would drop as torn had it been read.
+fn decode(bytes: Vec<u8>, path: &Path) -> Result<String, SessionError> {
+    let invalid = |source| SessionError::Io {
+        path: path.to_owned(),
+        source: io::Error::new(ErrorKind::InvalidData, source),
+    };
+    let error = match String::from_utf8(bytes) {
+        Ok(body) => return Ok(body),
+        Err(error) => error,
+    };
+
+    let cause = error.utf8_error();
+    let mut bytes = error.into_bytes();
+    let lines = bytes
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |newline| newline + 1);
+    // Inside a whole line is not a tear, and refuses as reading it as text always has.
+    if cause.valid_up_to() < lines {
+        return Err(invalid(cause));
+    }
+    bytes.truncate(lines);
+    String::from_utf8(bytes).map_err(|error| invalid(error.utf8_error()))
+}
+
 /// Leave the transcript ending where [`fold`] stopped replaying `body`, `end` bytes in,
-/// and on a newline, so the next append starts a line of its own (#547).
+/// and on a newline, so the next append starts a line of its own (#547). `read` is how
+/// many bytes the body was decoded from.
 ///
 /// A torn line is cut, not terminated: a newline would make it an interior line, which
 /// `fold` refuses, and every resume with it. A record missing only its newline was
 /// replayed, so it is the one terminated.
-fn mend(file: &mut File, path: &Path, body: &str, end: usize) -> Result<(), SessionError> {
-    let mended = if end < body.len() {
+fn mend(
+    file: &mut File,
+    path: &Path,
+    body: &str,
+    end: usize,
+    read: usize,
+) -> Result<(), SessionError> {
+    let io = |source| SessionError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mended = if end < read {
         file.set_len(end as u64)
     } else if !body.ends_with('\n') {
         file.write_all(b"\n")
@@ -212,10 +251,7 @@ fn mend(file: &mut File, path: &Path, body: &str, end: usize) -> Result<(), Sess
         return Ok(());
     };
 
-    mended.map_err(|source| SessionError::Io {
-        path: path.to_owned(),
-        source,
-    })
+    mended.map_err(io)
 }
 
 /// A transcript's file name within the root, and its full path.
