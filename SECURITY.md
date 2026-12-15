@@ -418,7 +418,8 @@ architecture the filter gates on.
   the model made, the conversation is refused instead, since no request can follow
   either ([#547](https://github.com/danczw/sandbx/issues/547)). A session another
   run has open is refused, not shared: an advisory `flock` held for the run, which
-  binds sandbx runs and no other program.
+  binds sandbx runs from 0.1.0-alpha.28 on and no other program, an earlier build
+  included.
 
   The store sits outside the working directory on purpose, and a path flag putting
   it back in reach is refused — `--allow-read ~` and `--allow-write` over the
