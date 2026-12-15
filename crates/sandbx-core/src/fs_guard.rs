@@ -606,14 +606,14 @@ const ROOT_REPLACED: &str = "granted root is not the object it was vetted on";
 /// an operator counting refusals reads as a traversal attempt.
 const INCOMPLETE: &str = "access did not complete";
 
-/// An approved path that is a directory, FIFO, socket or device. Not `INCOMPLETE`: the access was
-/// refused, not attempted and failed.
+/// An approved path that is a directory, FIFO, socket or device. Not `INCOMPLETE`: the
+/// access was refused, not attempted and failed.
 const NOT_A_FILE: &str = "not a regular file";
 
-/// The handle as a blocking [`File`] if it is a regular file, `None` if it is anything else.
+/// The handle as a blocking [`File`] if it is a regular file, `None` otherwise.
 ///
-/// `O_NONBLOCK` is cleared on what passes, not left: the tools expect a read or write to
-/// complete, and a FUSE filesystem hands the flag to its daemon, which may answer `EAGAIN`.
+/// `O_NONBLOCK` is cleared on what passes: the tools expect a read or write to complete,
+/// and a FUSE filesystem hands the flag to its daemon, which may answer `EAGAIN`.
 fn regular(handle: OwnedFd) -> io::Result<Option<File>> {
     use nix::fcntl::{FcntlArg, fcntl};
 
@@ -1257,14 +1257,13 @@ impl FsGuard {
 
     /// Record and hand back an approved open, refusing a handle that is not a regular file.
     ///
-    /// Every open reaching this carries `O_NONBLOCK`, so a FIFO with no peer answers at once
-    /// rather than blocking a thread no stop can cancel (#544): a read-open succeeds and the
-    /// `fstat` refuses it, and a write-open fails `ENXIO`. The `fstat` is on the held handle,
-    /// not the path, so what is judged is what would be read or written. A device is still
-    /// opened before it is refused, hence `O_NOCTTY` on every open: without it, a tty opened
-    /// by a session leader with no terminal becomes the harness's own. An `ENXIO` leaves
-    /// no handle, so the path is stat'd for the label alone: a FUSE file can answer `ENXIO`
-    /// too, and is not "not a regular file".
+    /// Every open reaching this carries `O_NONBLOCK`, so a FIFO with no peer answers at
+    /// once rather than blocking a thread no stop can cancel (#544): a read-open succeeds
+    /// and the `fstat` refuses it, a write-open fails `ENXIO`. The `fstat` is on the held
+    /// handle, so what is judged is what would be read or written. A device is opened
+    /// before it is refused, hence `O_NOCTTY`: without it, a tty opened by a session leader
+    /// with no terminal becomes the harness's own. `ENXIO` leaves no handle, so the path
+    /// is stat'd for the label alone, since a FUSE file can answer `ENXIO` too.
     fn settle(
         &self,
         opened: io::Result<OwnedFd>,
