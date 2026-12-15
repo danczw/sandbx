@@ -152,3 +152,40 @@ fn ls_shows_a_newline_in_a_name_escaped() {
     assert_eq!(out.content().lines().count(), 1, "{}", out.content());
     assert!(out.content().contains(r"a\n..."), "{}", out.content());
 }
+
+/// A bare name can be any text a fixed answer is: here, the one for an empty directory.
+#[test]
+fn a_name_cannot_read_as_the_empty_answer() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("empty directory"), "").unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let out = BuiltinTool::Ls
+        .execute(json!({ "path": root.path().to_str().unwrap() }), &ctx)
+        .unwrap();
+
+    assert_eq!(out.content(), "./empty directory");
+}
+
+/// A name spelling a marker, sorted first so it would lead the listing.
+#[test]
+fn a_name_cannot_read_as_a_marker() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("... truncated: showing 9 of 99 results"),
+        "",
+    )
+    .unwrap();
+    fs::write(root.path().join("b.txt"), "").unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let out = BuiltinTool::Ls
+        .execute(json!({ "path": root.path().to_str().unwrap() }), &ctx)
+        .unwrap();
+
+    assert!(
+        out.content().lines().all(|line| line.starts_with("./")),
+        "a line that is not an entry: {}",
+        out.content()
+    );
+}
