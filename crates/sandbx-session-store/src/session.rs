@@ -137,6 +137,7 @@ impl SessionStore {
         let Replayed {
             messages,
             accounting,
+            end,
         } = fold(&path, &body)?;
         // The whole history, not just its end: a hand-edited file can hold an illegal pair
         // of user turns anywhere, or open on the model's reply.
@@ -149,7 +150,9 @@ impl SessionStore {
             }
         }
 
-        let file = open_at(&directory, &name, &path, OFlag::O_WRONLY | OFlag::O_APPEND)?;
+        let mut file = open_at(&directory, &name, &path, OFlag::O_WRONLY | OFlag::O_APPEND)?;
+        // After every refusal above, so a file this resume refuses is left as it was found.
+        mend(&mut file, &path, &body, end)?;
 
         Ok(Session {
             id: id.clone(),
@@ -192,6 +195,27 @@ impl SessionStore {
         let path = self.root.join(&name);
         TranscriptPath { name, path }
     }
+}
+
+/// Leave the transcript ending where [`fold`] stopped replaying `body`, `end` bytes in,
+/// and on a newline, so the next append starts a line of its own (#547).
+///
+/// A torn line is cut, not terminated: a newline would make it an interior line, which
+/// `fold` refuses, and every resume with it. A record missing only its newline was
+/// replayed, so it is the one terminated.
+fn mend(file: &mut File, path: &Path, body: &str, end: usize) -> Result<(), SessionError> {
+    let mended = if end < body.len() {
+        file.set_len(end as u64)
+    } else if !body.ends_with('\n') {
+        file.write_all(b"\n")
+    } else {
+        return Ok(());
+    };
+
+    mended.map_err(|source| SessionError::Io {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 /// A transcript's file name within the root, and its full path.
@@ -308,7 +332,8 @@ impl Session {
     }
 
     /// Append records as lines, in one write, so a torn write lands at the end of the
-    /// file, where [`fold`] can drop the partial line rather than refuse the transcript.
+    /// file, where [`fold`] can drop the partial line rather than refuse the transcript,
+    /// and [`mend`] cut it before the next append.
     fn write(&mut self, records: &[Record]) -> Result<(), SessionError> {
         let mut lines = Vec::new();
         for record in records {
