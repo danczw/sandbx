@@ -284,12 +284,13 @@ fn read_refuses_an_invalid_byte_in_the_head() {
 }
 
 /// `max_bytes` is the embedder's to raise, but `read` stops at 2 MiB whatever it is set
-/// to. What is read, not what is allocated: no allocator is counted.
+/// to. Sparse and 8 GiB, so a read that took the whole file and cut it afterwards would
+/// not finish: the bound has to be on the read itself.
 #[test]
 fn read_stops_at_the_cap_past_max_bytes() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("big.txt");
-    fs::write(&file, "x".repeat(3 * 1024 * 1024)).unwrap();
+    fs::File::create(&file).unwrap().set_len(8 << 30).unwrap();
     let ctx = context(
         SandboxPolicy::default().allow_read(vetted(root.path())),
         ToolLimits::default().with_max_bytes(usize::MAX),
@@ -301,7 +302,7 @@ fn read_stops_at_the_cap_past_max_bytes() {
 
     assert!(
         out.content()
-            .ends_with("... truncated: showing 2097152 of 3145728 bytes"),
+            .ends_with("... truncated: showing 2097152 of 8589934592 bytes"),
         "{} bytes",
         out.content().len()
     );
