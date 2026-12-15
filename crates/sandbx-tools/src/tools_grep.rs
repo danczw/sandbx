@@ -39,7 +39,7 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
         .walk_readable(&input.path, ctx.limits().max_files_scanned)
         .map_err(|error| crate::guard_error(&input.path, error))?;
 
-    let mut hits = Vec::new();
+    let mut hits = crate::Hits::new(ctx.limits());
     let mut scanned = 0usize;
     let mut scan = crate::Scan::of(&walk);
 
@@ -70,19 +70,17 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
         };
         scanned += content.len();
 
-        hits.extend(content.lines().enumerate().filter_map(|(number, line)| {
-            let at = line.find(&input.pattern)?;
-            let shown = excerpt(line, at, input.pattern.len());
-            Some(format!(
-                "{}:{}: {}",
-                file.display(),
-                number + 1,
-                shown.trim()
-            ))
-        }));
+        for (number, line) in content.lines().enumerate() {
+            if let Some(at) = line.find(&input.pattern) {
+                hits.push(|| {
+                    let shown = excerpt(line, at, input.pattern.len());
+                    format!("{}:{}: {}", file.display(), number + 1, shown.trim())
+                });
+            }
+        }
     }
 
-    Ok(crate::listing(hits, ctx, scan))
+    Ok(hits.render(scan))
 }
 
 /// The most of one line a hit shows. 200 hits this long fit under the default 256 KiB

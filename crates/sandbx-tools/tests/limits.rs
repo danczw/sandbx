@@ -124,6 +124,76 @@ fn grep_cuts_a_long_line_around_the_match() {
     );
 }
 
+/// The bytes of a listing's results, its `... ` markers excluded, each line's newline
+/// counted.
+fn result_bytes(content: &str) -> usize {
+    content
+        .lines()
+        .filter(|line| !line.starts_with("... "))
+        .map(|line| line.len() + 1)
+        .sum()
+}
+
+/// Each hit is ~1 KiB, so 50 of them pass a 4 KiB `max_bytes` well before the 200-entry cap.
+#[test]
+fn grep_caps_hits_by_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    for i in 0..50 {
+        let line = format!("needle {}\n", "x".repeat(1000));
+        fs::write(root.path().join(format!("f{i:02}.txt")), line).unwrap();
+    }
+    let ctx = context(
+        SandboxPolicy::default().allow_read(vetted(root.path())),
+        ToolLimits::default().with_max_bytes(4096),
+    );
+
+    let out = BuiltinTool::Grep
+        .execute(
+            json!({ "path": root.path().to_str().unwrap(), "pattern": "needle" }),
+            &ctx,
+        )
+        .unwrap();
+
+    let shown = result_bytes(out.content());
+    assert!(shown > 0, "nothing shown, so the cap is untested");
+    assert!(shown <= 4096 + 1, "{shown} bytes of results");
+    assert!(
+        out.content().contains(" of 50 results"),
+        "{}",
+        out.content()
+    );
+}
+
+/// Names of 200 bytes, so 50 paths pass a 2 KiB `max_bytes` well before the entry cap.
+#[test]
+fn find_caps_paths_by_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    for i in 0..50 {
+        let name = format!("f{i:02}{}", "n".repeat(197));
+        fs::write(root.path().join(name), "").unwrap();
+    }
+    let ctx = context(
+        SandboxPolicy::default().allow_read(vetted(root.path())),
+        ToolLimits::default().with_max_bytes(2048),
+    );
+
+    let out = BuiltinTool::Find
+        .execute(
+            json!({ "path": root.path().to_str().unwrap(), "name": "f" }),
+            &ctx,
+        )
+        .unwrap();
+
+    let shown = result_bytes(out.content());
+    assert!(shown > 0, "nothing shown, so the cap is untested");
+    assert!(shown <= 2048 + 1, "{shown} bytes of results");
+    assert!(
+        out.content().contains(" of 50 results"),
+        "{}",
+        out.content()
+    );
+}
+
 #[test]
 fn find_caps_and_marks() {
     let root = tree_with_matches(50);
