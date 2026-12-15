@@ -2,7 +2,8 @@
 //! goes.
 //!
 //! Append-only because `withheld` indexes the history, exact only while nothing moves a
-//! prefix, so every operation reads the whole file or writes to its end.
+//! prefix, so every operation reads the whole file or writes to its end, `resume` cutting
+//! no more than a torn last line from it.
 
 use std::fs::{DirBuilder, File, Permissions};
 use std::io;
