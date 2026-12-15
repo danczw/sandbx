@@ -87,8 +87,8 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
 /// `max_bytes`, so on defaults the entry cap binds first.
 const MAX_LINE_BYTES: usize = 1024;
 
-/// `line`, or at most [`MAX_LINE_BYTES`] of it around the match of `len` bytes at `at`,
-/// `...` marking each end that was cut.
+/// `line`, or [`MAX_LINE_BYTES`] of it around the match of `len` bytes at `at`, `...`
+/// marking each end that was cut. Up to 3 bytes over, to finish a character.
 ///
 /// Around the match, not the head: a minified file's match can sit a megabyte in, and a
 /// hit that does not show it reads as a false positive.
@@ -100,19 +100,21 @@ fn excerpt(line: &str, at: usize, len: usize) -> Cow<'_, str> {
     let slack = MAX_LINE_BYTES.saturating_sub(len) / 2;
     // Pulled back from the end so a match there still gets a full window.
     let from = at.saturating_sub(slack).min(line.len() - MAX_LINE_BYTES);
-    let start = floor_boundary(line, from);
-    let end = floor_boundary(line, start + MAX_LINE_BYTES);
+    // Both rounded up, never down: `at` is a boundary, so `start` cannot pass it, and a
+    // `start` rounded down would drag `end` back into the match.
+    let start = ceil_boundary(line, from);
+    let end = ceil_boundary(line, (start + MAX_LINE_BYTES).min(line.len()));
 
     let head = if start > 0 { "..." } else { "" };
     let tail = if end < line.len() { "..." } else { "" };
     Cow::Owned(format!("{head}{}{tail}", &line[start..end]))
 }
 
-/// The nearest character boundary at or before `index`. `str::floor_char_boundary` does
-/// this, but is newer than the workspace's `rust-version`.
-fn floor_boundary(line: &str, mut index: usize) -> usize {
+/// The nearest character boundary at or after `index`, which is at most `line.len()`.
+/// `str::ceil_char_boundary` does this, but is newer than the workspace's `rust-version`.
+fn ceil_boundary(line: &str, mut index: usize) -> usize {
     while !line.is_char_boundary(index) {
-        index -= 1;
+        index += 1;
     }
     index
 }
