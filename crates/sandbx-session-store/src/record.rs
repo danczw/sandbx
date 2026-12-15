@@ -2,6 +2,7 @@
 //!
 //! Append-only and never rewritten, because `withheld` is an index into the history: a store
 //! that rewrote the conversation on every save would invalidate every figure it had written.
+//! The one cut is a torn last line's bytes, which never were a record.
 //!
 //! What a reader does not understand it refuses rather than reads on a best effort, since a
 //! dropped record changes the history the model is shown: an unknown version fails, and so
@@ -91,6 +92,7 @@ pub(crate) fn fold(path: &Path, body: &str) -> Result<Replayed, SessionError> {
     let mut messages = Vec::new();
     let mut accounting = Accounting::default();
     let mut headed = false;
+    let mut end = body.len();
 
     // No newline after the last line means an append that did not finish, and dropping
     // it restores the last consistent state. That line only: an interior line that will
@@ -102,7 +104,10 @@ pub(crate) fn fold(path: &Path, body: &str) -> Result<Replayed, SessionError> {
     for (index, text) in body.lines().enumerate() {
         let record: Record = match serde_json::from_str(text) {
             Ok(record) => record,
-            Err(_) if torn && index == last => break,
+            Err(_) if torn && index == last => {
+                end = body.rfind('\n').map_or(0, |newline| newline + 1);
+                break;
+            }
             Err(source) => {
                 return Err(SessionError::Malformed {
                     path,
@@ -149,6 +154,7 @@ pub(crate) fn fold(path: &Path, body: &str) -> Result<Replayed, SessionError> {
     Ok(Replayed {
         messages,
         accounting,
+        end,
     })
 }
 
@@ -157,6 +163,9 @@ pub(crate) fn fold(path: &Path, body: &str) -> Result<Replayed, SessionError> {
 pub(crate) struct Replayed {
     pub(crate) messages: Vec<Message>,
     pub(crate) accounting: Accounting,
+    /// How many bytes of the body were replayed: short of its length by a dropped torn
+    /// line, which `resume` cuts before the next append would glue onto it.
+    pub(crate) end: usize,
 }
 
 #[cfg(test)]

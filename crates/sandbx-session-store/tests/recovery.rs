@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use sandbx_session_error::SessionError;
 use sandbx_session_message::{CompletedTurn, TurnStop, Usage};
-use sandbx_session_store::SessionStore;
+use sandbx_session_store::{Session, SessionStore};
 
 use common::{exchange, out_of_rounds, store};
 
@@ -51,6 +51,55 @@ fn a_torn_final_line_is_dropped() {
     let resumed = store.resume(&id).unwrap();
 
     assert_eq!(resumed.messages(), exchange("a", "1"));
+}
+
+/// The next append lands after the last whole line, not glued to the torn one (#547).
+#[test]
+fn a_torn_append_resumes_after_the_next() {
+    let fixture = store();
+    let store = fixture.store;
+    let Spoken { id, path } = spoken_to(&store);
+    let whole = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{whole}{{\"type\":\"mes")).unwrap();
+
+    spoken_again(&mut store.resume(&id).unwrap());
+
+    let resumed = store.resume(&id).unwrap();
+    assert_eq!(
+        resumed.messages(),
+        [exchange("a", "1"), exchange("b", "2")].concat()
+    );
+}
+
+/// A tear at the newline leaves a whole record, which is kept and terminated before the
+/// next append lands.
+#[test]
+fn an_unterminated_record_survives_the_next_append() {
+    let fixture = store();
+    let store = fixture.store;
+    let Spoken { id, path } = spoken_to(&store);
+    let whole = fs::read_to_string(&path).unwrap();
+    fs::write(&path, whole.trim_end_matches('\n')).unwrap();
+
+    spoken_again(&mut store.resume(&id).unwrap());
+
+    let resumed = store.resume(&id).unwrap();
+    assert_eq!(
+        resumed.messages(),
+        [exchange("a", "1"), exchange("b", "2")].concat()
+    );
+}
+
+/// The second turn of a [`spoken_to`] session.
+fn spoken_again(session: &mut Session) {
+    session
+        .append(CompletedTurn {
+            messages: &exchange("b", "2"),
+            observed: None,
+            withheld: 0,
+            stop: TurnStop::Answered,
+        })
+        .expect("the second turn is appended");
 }
 
 /// Nothing is left to replay, so the header is as absent as it is for an empty file.
