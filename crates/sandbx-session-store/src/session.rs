@@ -271,8 +271,8 @@ pub(crate) fn mend(
 /// Take the transcript for this run alone, refusing one another run holds (#547).
 ///
 /// `flock`, released when the descriptor closes, so a run that dies frees it. Advisory:
-/// it binds sandbx runs and nothing else. Non-blocking, so a second run says why rather
-/// than waiting silently on a forgotten one.
+/// it binds only runs that take it, which is why [`mend`] checks the size as well.
+/// Non-blocking, so a second run says why rather than waiting silently on a forgotten one.
 fn hold(file: File, path: &Path) -> Result<Flock<File>, SessionError> {
     Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, errno)| match errno {
         Errno::EWOULDBLOCK => SessionError::InUse {
