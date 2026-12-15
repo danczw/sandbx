@@ -57,6 +57,14 @@ pub enum AuthError {
         path: PathBuf,
     },
 
+    /// `login` or `logout` was pointed at a credential file with more than one name.
+    HardLinked {
+        /// The name it was reached by.
+        path: PathBuf,
+        /// How many names it has.
+        links: u64,
+    },
+
     /// The credential file could not be read, written or removed.
     Io {
         /// What was being operated on.
@@ -127,6 +135,12 @@ impl fmt::Display for AuthError {
                  link with the file itself",
                 path.display()
             ),
+            Self::HardLinked { path, links } => write!(
+                f,
+                "refusing to rewrite or remove {}: it has {links} hard links, and the key \
+                 would stay under the others; remove them by hand first",
+                path.display()
+            ),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Encode(source) => write!(f, "building the credential file: {source}"),
             Self::Stdin(source) => write!(f, "reading the key from stdin: {source}"),
@@ -150,6 +164,7 @@ impl std::error::Error for AuthError {
             | Self::DirPermissions { .. }
             | Self::NotATable { .. }
             | Self::Symlink { .. }
+            | Self::HardLinked { .. }
             | Self::TtyInput
             | Self::BlankKey
             // No source: the `toml` error it came from quotes the offending line.

@@ -5,7 +5,7 @@
 
 use std::fs::{DirBuilder, File, Permissions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::{fs, io};
 
@@ -127,29 +127,42 @@ fn line_of(text: &str, error: &toml::de::Error) -> usize {
     })
 }
 
-/// Refuses `path` when it is itself a symlink, for the two calls that change the file.
+/// Refuses `path` when it is a symlink or has another hard link, before anything changes it.
 ///
-/// The rename in [`write()`] and the unlink in [`discard`] act on the link, not its target, so
-/// following it would leave the key there under a report that it was replaced or removed.
-/// The leaf only: both resolve a symlinked directory through to the file. A check, not
-/// `O_NOFOLLOW`, which std does not name: the gap after it is open only to your own uid.
-fn refuse_symlink(path: &Path) -> Result<(), AuthError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_symlink() => Err(AuthError::Symlink {
+/// The rename in [`write()`] and the unlink in [`discard`] act on the one name, so either
+/// would leave the key under the other while reporting it replaced or removed. The leaf
+/// only: both resolve a symlinked directory through to the file. A check, not `O_NOFOLLOW`,
+/// which std does not name: a link swapped in after it is still replaced or unlinked,
+/// never followed.
+pub(crate) fn refuse_linked(path: &Path) -> Result<(), AuthError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(AuthError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+
+    if meta.is_symlink() {
+        return Err(AuthError::Symlink {
             path: path.to_path_buf(),
-        }),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(AuthError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
+        });
     }
+    if meta.nlink() > 1 {
+        return Err(AuthError::HardLinked {
+            path: path.to_path_buf(),
+            links: meta.nlink(),
+        });
+    }
+    Ok(())
 }
 
 /// Write `key` to the file, keeping every entry this did not write.
 pub(crate) fn store(path: &Path, key: &SecretString) -> Result<(), AuthError> {
-    refuse_symlink(path)?;
+    refuse_linked(path)?;
 
     // Read before create, so a file whose mode is already too wide is refused rather than
     // silently replaced along with whatever else it held.
@@ -175,7 +188,7 @@ pub(crate) fn store(path: &Path, key: &SecretString) -> Result<(), AuthError> {
 
 /// Drop the stored key, reporting whether there was one, and remove a file left empty.
 pub(crate) fn discard(path: &Path) -> Result<bool, AuthError> {
-    refuse_symlink(path)?;
+    refuse_linked(path)?;
 
     let Some(mut table) = read(path, Shared::Tolerate)? else {
         return Ok(false);
