@@ -405,3 +405,25 @@ fn grep_shows_a_newline_in_a_path_escaped() {
     assert_eq!(out.content().lines().count(), 1, "{}", out.content());
     assert!(out.content().contains(r"a\n..."), "{}", out.content());
 }
+
+/// Not control characters, so `char::is_control` passes them, but renderers break lines
+/// at both.
+#[test]
+fn find_shows_unicode_line_breaks_escaped() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("a\u{2028}b\u{2029}c"), "").unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let out = BuiltinTool::Find
+        .execute(
+            json!({ "path": root.path().to_str().unwrap(), "name": "a" }),
+            &ctx,
+        )
+        .unwrap();
+
+    assert!(
+        out.content().contains(r"a\u{2028}b\u{2029}c"),
+        "{}",
+        out.content()
+    );
+}
