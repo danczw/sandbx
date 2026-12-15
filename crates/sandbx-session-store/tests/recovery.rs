@@ -71,6 +71,28 @@ fn a_torn_append_resumes_after_the_next() {
     );
 }
 
+/// A tear inside a character leaves bytes that are not text, which a read as text would
+/// refuse before the torn line could be dropped.
+#[test]
+fn a_tear_inside_a_character_resumes_after_the_next() {
+    let fixture = store();
+    let store = fixture.store;
+    let Spoken { id, path } = spoken_to(&store);
+    let mut body = fs::read(&path).unwrap();
+    // The first byte of the two that spell `ü`.
+    body.extend_from_slice(b"{\"type\":\"message\",\"role\":\"user\",\"content\":\"\xC3");
+    fs::write(&path, body).unwrap();
+
+    spoken_again(&mut store.resume(&id).unwrap());
+
+    let resumed = store.resume(&id).unwrap();
+    assert_eq!(
+        resumed.messages(),
+        [exchange("a", "1"), exchange("b", "2")].concat(),
+        "the half character was read as text, or left for the second turn"
+    );
+}
+
 /// A tear at the newline leaves a whole record, which is kept and terminated before the
 /// next append lands.
 #[test]
