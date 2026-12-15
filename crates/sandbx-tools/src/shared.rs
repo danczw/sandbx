@@ -213,7 +213,7 @@ impl Hits {
             return;
         }
         if self.held.len() < self.max_entries {
-            let result = result();
+            let result = one_line(result());
             // `+ 1` for the newline that joins it to the next.
             let bytes = self.held_bytes + result.len() + 1;
             if bytes <= self.max_bytes {
@@ -249,6 +249,29 @@ impl Hits {
 
         ToolOutput::new(rendered.join("\n"))
     }
+}
+
+/// `result` with every control character but tab escaped, so it renders as one line.
+///
+/// A name is any bytes but `/` and NUL: one holding a newline and a marker's text would
+/// otherwise read as a marker, or as two results. Tab is kept because source lines hold
+/// it. A name with a literal `\n` in it reads the same, which costs an exact name and
+/// cannot forge a line.
+fn one_line(result: String) -> String {
+    let escaped = |c: char| c.is_control() && c != '\t';
+    if !result.contains(escaped) {
+        return result;
+    }
+
+    let mut out = String::with_capacity(result.len() + 8);
+    for c in result.chars() {
+        if escaped(c) {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Tells the model its search was abandoned, not exhausted — otherwise a scan that
