@@ -75,6 +75,7 @@ fn a_swapped_leaf_opens_as_unresolvable() {
         "got {error:?}"
     );
 }
+
 /// The by-path branch opens through `OpenOptions`, not `openat2`, so the rooted tests in
 /// `tests/fs_guard.rs` say nothing about it. Off-thread with a deadline: the defect hangs.
 #[test]

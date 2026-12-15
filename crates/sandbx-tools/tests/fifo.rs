@@ -1,8 +1,8 @@
 //! `read`, `write` and `edit` against a FIFO inside a granted root (#544).
 //!
-//! A FIFO with no peer blocks `open(2)`, and a `write` or `edit` is awaited by a stop, so
-//! a planted one used to hang the turn. Each test runs the tool off-thread with a
-//! deadline, so that defect fails here instead of hanging the suite.
+//! A FIFO with no peer blocks a blocking `open(2)`, and a stop waits on a `write` or
+//! `edit`, so each tool must refuse one at once. Each test runs the tool off-thread with a
+//! deadline, so a regression fails here instead of hanging the suite.
 // `mkfifo` is spawned to build a fixture: std cannot create a named pipe. Not code
 // escaping the sandbox, which is what the ban on `Command::new` exists to stop.
 #![allow(clippy::disallowed_methods)]

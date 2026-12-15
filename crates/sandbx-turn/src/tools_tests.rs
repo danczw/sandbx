@@ -41,10 +41,10 @@ impl Drop for Release {
     }
 }
 
-/// An executor whose read-only calls stay in flight until `release` drops: a read that
-/// cannot finish, which no real read can be made into since #544. Any other call only
-/// marks `ran`. Five seconds at most, so a stop that waits for a read fails its bound
-/// rather than hanging the test on a `Release` that drops only after the answers.
+/// An executor whose read-only calls stay in flight until `release` drops, standing in for
+/// a read that cannot finish. Any other call only marks `ran`. Five seconds at most, so a
+/// stop that waits for a read fails its bound rather than hanging the test on a `Release`
+/// that drops only after the answers.
 fn parked(release: &Release, ran: &Arc<AtomicBool>) -> impl Execute {
     let (released, ran) = (Arc::clone(&release.0), Arc::clone(ran));
 

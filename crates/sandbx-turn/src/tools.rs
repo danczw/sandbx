@@ -35,9 +35,9 @@ use tokio::task::{JoinError, JoinHandle};
 /// returned. Only `run_turn_until` holds the token.
 ///
 /// `execute` runs an allowed call: [`BuiltinTool::execute`], except in this module's tests,
-/// which stand in a call that stays in flight until released. Nothing a real tool does
-/// stays in flight on demand since in-process opens refuse a FIFO (#544), and the stop and
-/// batching rules above are only visible while a call is running.
+/// which stand in a call that stays in flight until released: no real tool can be held
+/// running on demand, and the stop and batching rules above are only visible while a call
+/// is running.
 pub(crate) async fn answer_calls<G, E>(
     blocks: &[ContentBlock],
     ctx: &ExecutionContext,
