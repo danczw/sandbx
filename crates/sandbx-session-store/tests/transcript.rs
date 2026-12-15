@@ -9,7 +9,7 @@ use sandbx_session_error::SessionError;
 use sandbx_session_id::SessionId;
 use sandbx_session_message::{CompletedTurn, Content, Message, Role, TurnStop, Usage};
 
-use common::{answered, exchange, out_of_rounds, said, store};
+use common::{answered, calling, exchange, out_of_rounds, said, store};
 
 fn usage(input: u32) -> Usage {
     Usage {
@@ -155,6 +155,28 @@ fn a_turn_with_no_reply_is_refused_not_written() {
         .append(CompletedTurn {
             messages: &[said(Role::User, "unanswered")],
             observed: Some(usage(10)),
+            withheld: 0,
+            stop: TurnStop::Answered,
+        })
+        .unwrap_err();
+
+    assert!(matches!(err, SessionError::IncompleteTurn), "got {err:?}");
+    assert_eq!(fs::read(session.path()).unwrap(), before);
+}
+
+/// A call the model is still waiting on: the API refuses the next request without its
+/// result (#547).
+#[test]
+fn a_turn_ending_on_a_call_is_refused_not_written() {
+    let fixture = store();
+    let store = fixture.store;
+    let mut session = store.create().unwrap();
+    let before = fs::read(session.path()).unwrap();
+
+    let err = session
+        .append(CompletedTurn {
+            messages: &[said(Role::User, "what is in /srv?"), calling("toolu_01")],
+            observed: None,
             withheld: 0,
             stop: TurnStop::Answered,
         })

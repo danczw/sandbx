@@ -64,10 +64,20 @@ pub(crate) fn answers_only(message: &Message) -> bool {
             .all(|block| matches!(block, Content::ToolResult { .. }))
 }
 
-/// True when the history ends where a conversation may be left: on the model's reply.
-/// An empty history is not settled, which refuses a prompt with no answer behind it.
+/// True when the history ends where a conversation may be left: on the model's reply,
+/// asking for no tool. An empty history is not settled, which refuses a prompt with no
+/// answer behind it.
+///
+/// No turn stores a call without its result, but an append torn after one does, and the
+/// API refuses every request after it (#547).
 fn settled(messages: &[Message]) -> bool {
-    messages.last().map(|message| message.role) == Some(Role::Assistant)
+    messages.last().is_some_and(|message| {
+        message.role == Role::Assistant
+            && !message
+                .content
+                .iter()
+                .any(|block| matches!(block, Content::ToolUse { .. }))
+    })
 }
 
 /// True when `later` may directly follow `earlier`.
