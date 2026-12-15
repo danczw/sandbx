@@ -133,7 +133,11 @@ fn an_empty_directory_reads_as_empty() {
         .execute(json!({ "path": root.path().to_str().unwrap() }), &ctx)
         .unwrap();
 
-    assert_eq!(out.content(), "empty directory");
+    assert_eq!(
+        out.content(),
+        "empty directory",
+        "an empty listing did not say so"
+    );
 }
 
 /// A name holding a newline and a marker's text, which a listing joined on `\n` would show
@@ -164,7 +168,11 @@ fn a_name_cannot_read_as_the_empty_answer() {
         .execute(json!({ "path": root.path().to_str().unwrap() }), &ctx)
         .unwrap();
 
-    assert_eq!(out.content(), "./empty directory");
+    assert_eq!(
+        out.content(),
+        "./empty directory",
+        "the one entry is not shown as an entry"
+    );
 }
 
 /// A name spelling a marker, sorted first so it would lead the listing.
