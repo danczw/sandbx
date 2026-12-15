@@ -17,12 +17,18 @@ pub(crate) const SPEC: ToolSpec = ToolSpec {
 pub(crate) struct FindInput {
     /// Absolute path of the directory to search.
     pub path: PathBuf,
-    /// Substring to match against file names.
+    /// Substring to match against file names. Must not be empty.
     pub name: String,
 }
 
 /// Find files beneath a directory whose name contains a substring.
 pub(crate) fn execute(input: FindInput, ctx: &ExecutionContext) -> Result<ToolOutput, ToolError> {
+    if input.name.is_empty() {
+        return Err(ToolError::BadInput {
+            detail: "name is empty: it would match every file".to_string(),
+        });
+    }
+
     let walk = ctx
         .guard()
         .walk_readable(&input.path, ctx.limits().max_files_scanned)
