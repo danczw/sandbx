@@ -2,7 +2,7 @@ use std::fs;
 use std::fs::Permissions;
 use std::os::unix::fs as unix_fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use secrecy::{ExposeSecret, SecretString};
 
@@ -202,8 +202,9 @@ fn a_symlink_is_vetted_where_it_points_not_where_it_sits() {
     );
 }
 
-/// `credentials.toml` linked to an owner-only `0600` file holding `key`, as `(link, target)`.
-fn linked_credential(dir: &Path, key: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+/// An owner-only `0600` file holding `key` outside the config directory, and the
+/// `credentials.toml` path inside it, still unlinked: `(link, target)`.
+fn link_fixture(dir: &Path, key: &str) -> (PathBuf, PathBuf) {
     let target = dir.join("dotfiles/credentials.toml");
     write_at(
         &target,
@@ -218,7 +219,6 @@ fn linked_credential(dir: &Path, key: &str) -> (std::path::PathBuf, std::path::P
         Permissions::from_mode(DIR_OWNER_ONLY),
     )
     .unwrap();
-    unix_fs::symlink(&target, &link).unwrap();
 
     (link, target)
 }
@@ -227,7 +227,8 @@ fn linked_credential(dir: &Path, key: &str) -> (std::path::PathBuf, std::path::P
 #[test]
 fn discard_refuses_a_symlink_and_keeps_the_key() {
     let dir = tempfile::tempdir().unwrap();
-    let (link, target) = linked_credential(dir.path(), "k");
+    let (link, target) = link_fixture(dir.path(), "k");
+    unix_fs::symlink(&target, &link).unwrap();
 
     assert!(matches!(discard(&link), Err(AuthError::Symlink { .. })));
     assert!(link.is_symlink());
@@ -238,7 +239,8 @@ fn discard_refuses_a_symlink_and_keeps_the_key() {
 #[test]
 fn store_refuses_a_symlink_and_keeps_the_link() {
     let dir = tempfile::tempdir().unwrap();
-    let (link, target) = linked_credential(dir.path(), "old");
+    let (link, target) = link_fixture(dir.path(), "old");
+    unix_fs::symlink(&target, &link).unwrap();
 
     assert!(matches!(
         store(&link, &SecretString::from("new".to_string())),
@@ -246,6 +248,34 @@ fn store_refuses_a_symlink_and_keeps_the_link() {
     ));
     assert!(link.is_symlink());
     assert_eq!(stored(&target).unwrap().unwrap().expose_secret(), "old");
+}
+
+/// As with a symlink: the unlink takes one name, and the key survives under the other.
+#[test]
+fn discard_refuses_a_hard_link_and_keeps_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (link, target) = link_fixture(dir.path(), "k");
+    fs::hard_link(&target, &link).unwrap();
+
+    assert!(matches!(
+        discard(&link),
+        Err(AuthError::HardLinked { links: 2, .. })
+    ));
+    assert_eq!(stored(&link).unwrap().unwrap().expose_secret(), "k");
+}
+
+/// The rename gives one name the new key and leaves the old one under the other.
+#[test]
+fn store_refuses_a_hard_link_and_keeps_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (link, target) = link_fixture(dir.path(), "old");
+    fs::hard_link(&target, &link).unwrap();
+
+    assert!(matches!(
+        store(&link, &SecretString::from("new".to_string())),
+        Err(AuthError::HardLinked { .. })
+    ));
+    assert_eq!(stored(&link).unwrap().unwrap().expose_secret(), "old");
 }
 
 /// Refusing would leave the disclosed key on disk and advise narrowing a file being
