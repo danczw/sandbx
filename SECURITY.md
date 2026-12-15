@@ -245,10 +245,10 @@ architecture the filter gates on.
   fresh per mount, so a granted tree on a network or autofs mount that remounts
   mid-session starts refusing until the policy is rebuilt.
 - **`read`, `write` and `edit` read and write regular files only.** Each opens
-  with `O_NONBLOCK`, `fstat`s the handle it holds, and refuses a FIFO, socket or
-  device inside a granted root as `not a regular file`, so a FIFO the agent
-  planted with no peer on the other end answers at once instead of blocking a
-  `write` that a stop waits on
+  with `O_NONBLOCK`, `fstat`s the handle it holds, and refuses a directory, FIFO,
+  socket or device inside a granted root as `not a regular file`, so a FIFO the
+  agent planted with no peer on the other end answers at once instead of
+  blocking a `write` that a stop waits on
   ([#544](https://github.com/danczw/sandbx/issues/544)). The refusal comes after
   the open, not before it: a device node in a granted root is opened, with
   `O_NOCTTY`, so a driver that acts on open or close (a tape rewinding, a

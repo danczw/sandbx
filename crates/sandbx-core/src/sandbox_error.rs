@@ -75,7 +75,8 @@ pub enum SandboxError {
         source: io::Error,
     },
 
-    /// A path inside a granted root that is not a regular file: a FIFO, socket or device.
+    /// A path inside a granted root that is not a regular file: a directory, FIFO, socket or
+    /// device.
     /// The in-process tools read and write files whole, and a FIFO with no peer or a
     /// terminal blocks the call on a thread nothing can cancel (#544).
     NotAFile {
