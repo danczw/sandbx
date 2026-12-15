@@ -393,7 +393,13 @@ where
         }
 
         // Before pushing: answering borrows `round.blocks`, pushing moves them.
-        let answered = answer_calls(&round.blocks, ctx, turn.tools, &mut gate);
+        let answered = answer_calls(
+            &round.blocks,
+            ctx,
+            turn.tools,
+            &mut gate,
+            BuiltinTool::execute,
+        );
         let (answers, stopped) = unless_cancelling(stop.as_mut(), &cancel, answered).await;
         let Answers {
             results,

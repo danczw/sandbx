@@ -1,11 +1,11 @@
 //! Public contract of `run_turn_until`: what a stopped turn keeps.
+use std::fs;
 use std::future::{self, Future};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::task::Poll;
-use std::time::{Duration, Instant};
-use std::{fs, thread};
+use std::time::Duration;
 
 use futures_util::task::AtomicWaker;
 use futures_util::{StreamExt, stream};
@@ -16,7 +16,7 @@ use sandbx_prompt::{ContentBlock, RequestMessage, Role};
 use sandbx_provider::EventStream;
 use sandbx_tools::{BuiltinTool, ExecutionContext};
 use sandbx_turn::{Compaction, Turn, TurnLimits, TurnOutcome, TurnStop, run_turn_until};
-use sandbx_turn_fixture::{AllowAll, Script, call, ctx, mkfifo, stop, text, turn, vetted};
+use sandbx_turn_fixture::{AllowAll, Script, call, ctx, stop, text, turn, vetted};
 
 /// A round asking for one `ls` of `root`.
 fn listing(root: &tempfile::TempDir) -> Vec<AgentEvent> {
@@ -27,27 +27,6 @@ fn listing(root: &tempfile::TempDir) -> Vec<AgentEvent> {
         ),
         stop(StopReason::ToolUse),
     ]
-}
-
-/// Opens `fifo` for writing once `delay` has passed, which wakes a reader parked on it, and
-/// joins that thread when dropped.
-struct Release(Option<thread::JoinHandle<()>>);
-
-impl Release {
-    fn after(delay: Duration, fifo: std::path::PathBuf) -> Self {
-        Self(Some(thread::spawn(move || {
-            thread::sleep(delay);
-            let _ = fs::OpenOptions::new().write(true).open(fifo);
-        })))
-    }
-}
-
-impl Drop for Release {
-    fn drop(&mut self) {
-        if let Some(thread) = self.0.take() {
-            let _ = thread.join();
-        }
-    }
 }
 
 /// The `(content, is_error)` of each `tool_result` in a user turn.
@@ -366,64 +345,6 @@ fn a_stop_mid_call_keeps_the_rounds_before_it() {
         "got {last:?}"
     );
     assert_eq!(script.sent.len(), 2, "no third request after the stop");
-}
-
-/// A `read` of a FIFO with no writer waits in `open` for as long as it takes someone to
-/// write, which no stop can interrupt. It is read-only and writes nothing, so the stop
-/// abandons it instead of waiting (#26).
-#[tokio::test]
-async fn a_stop_does_not_wait_for_a_read_that_cannot_finish() {
-    let root = tempfile::tempdir().unwrap();
-    let fifo = root.path().join("pipe");
-    mkfifo(&fifo);
-    let mut script = Script::new([
-        vec![
-            call(
-                "read",
-                serde_json::json!({ "path": fifo.to_str().unwrap() }),
-            ),
-            stop(StopReason::ToolUse),
-        ],
-        vec![text("never asked"), stop(StopReason::EndTurn)],
-    ]);
-    // Frees the thread the read is parked on after two seconds, a stop that waits for it
-    // then failing the bound below instead of hanging the runtime's drop. Declared after
-    // `root`, so it is joined before the directory goes: with the FIFO unlinked the open
-    // fails, and the read stays parked.
-    let _release = Release::after(Duration::from_secs(2), fifo.clone());
-    let started = Instant::now();
-
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(10),
-        run_turn_until(
-            async |r| script.open(r).await,
-            turn(&[], &[BuiltinTool::Read]),
-            &ctx(SandboxPolicy::default().allow_read(vetted(root.path()))),
-            |_| {},
-            AllowAll,
-            tokio::time::sleep(Duration::from_millis(200)),
-        ),
-    )
-    .await
-    .expect("the stop ended the turn")
-    .unwrap();
-    let elapsed = started.elapsed();
-
-    assert_eq!(outcome.stop, TurnStop::Interrupted);
-    assert!(
-        elapsed < Duration::from_secs(1),
-        "the stop waited {elapsed:?} for a read"
-    );
-    let [_, user] = &outcome.messages[..] else {
-        panic!("expected the stopped round, got {:?}", outcome.messages);
-    };
-    let [result] = &answers(user)[..] else {
-        panic!("a result for the one call, got {user:?}");
-    };
-    assert!(result.0.contains("cancelled"), "got {result:?}");
-    // A killed `bash` shares this text, and may have changed state before it died.
-    assert!(result.0.contains("already done"), "got {result:?}");
-    assert_eq!(result.1, Some(true));
 }
 
 /// A round that streams forever: only the stop can end it under a 300-second bound.

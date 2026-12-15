@@ -1,6 +1,214 @@
-use sandbx_tools::{ToolError, ToolOutput};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use super::finished;
+use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
+use sandbx_core::SandboxPolicy;
+use sandbx_prompt::ContentBlock;
+use sandbx_tools::{BuiltinTool, Cancel, ExecutionContext, RiskLevel, ToolError, ToolOutput};
+use serde_json::json;
+
+use super::{Answers, Execute, answer_calls, finished};
+
+/// When the tests below raise the stop: long enough that every call has been spawned.
+const STOP_AFTER: Duration = Duration::from_millis(200);
+
+/// A gate that allows everything and logs `ask:{name}` and `settle:{name}` as they happen,
+/// so the interleaving of the two is the assertion.
+#[derive(Default)]
+struct Logged(Vec<String>);
+
+impl CallGate for Logged {
+    fn approve(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
+        self.0.push(format!("ask:{}", call.tool.name()));
+        ApprovalDecision::Allow
+    }
+
+    fn settled(&mut self, call: Settled<'_>) {
+        self.0.push(format!("settle:{}", call.name));
+    }
+}
+
+/// Releases every read [`parked`] holds when dropped, so the runtime's drop, which waits
+/// for its blocking threads, is not left waiting on one.
+#[derive(Default)]
+struct Release(Arc<AtomicBool>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// An executor whose read-only calls stay in flight until `release` drops: a read that
+/// cannot finish, which no real read can be made into since #544. Any other call only
+/// marks `ran`. Five seconds at most, so a stop that waits for a read fails its bound
+/// rather than hanging the test on a `Release` that drops only after the answers.
+fn parked(release: &Release, ran: &Arc<AtomicBool>) -> impl Execute {
+    let (released, ran) = (Arc::clone(&release.0), Arc::clone(ran));
+
+    move |tool: &BuiltinTool, _: serde_json::Value, _: &ExecutionContext| {
+        if tool.risk() != RiskLevel::ReadOnly {
+            ran.store(true, Ordering::SeqCst);
+            return Ok(ToolOutput::new("ran".to_string()));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !released.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(ToolOutput::new("released".to_string()))
+    }
+}
+
+/// A context whose stop is raised [`STOP_AFTER`] from now.
+fn stopped_soon() -> ExecutionContext {
+    let cancel = Cancel::new();
+    let raise = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(STOP_AFTER).await;
+        raise.raise();
+    });
+    ExecutionContext::new(SandboxPolicy::default()).with_cancel(cancel)
+}
+
+fn call(id: &str, name: &str, input: serde_json::Value) -> ContentBlock {
+    ContentBlock::ToolUse {
+        id: id.to_string(),
+        name: name.to_string(),
+        input,
+    }
+}
+
+/// The `(tool_use_id, content)` of each answer, in order.
+fn contents(answers: &Answers) -> Vec<(&str, &str)> {
+    answers
+        .results
+        .iter()
+        .map(|block| match block {
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } => (tool_use_id.as_str(), content.as_str()),
+            other => panic!("not a tool_result: {other:?}"),
+        })
+        .collect()
+}
+
+/// Each read waits up to five seconds for the other to start, so run one after the other
+/// the first fails instead of finishing. `a` finishes last, so an order of results that
+/// followed completion would read `b, a`.
+#[tokio::test]
+async fn reads_in_one_round_run_together() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let execute = move |_: &BuiltinTool, input: serde_json::Value, _: &ExecutionContext| {
+        started.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while started.load(Ordering::SeqCst) < 2 {
+            if Instant::now() > deadline {
+                return Err(ToolError::Failed {
+                    subject: "read".to_string(),
+                    detail: "ran alone".to_string(),
+                });
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let path = input["path"].as_str().expect("a path").to_string();
+        if path == "a" {
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(ToolOutput::new(path))
+    };
+    let blocks = [
+        call("first", "read", json!({ "path": "a" })),
+        call("second", "read", json!({ "path": "b" })),
+    ];
+
+    let answers = answer_calls(
+        &blocks,
+        &ExecutionContext::new(SandboxPolicy::default()),
+        &[BuiltinTool::Read],
+        &mut Logged::default(),
+        execute,
+    )
+    .await;
+
+    assert_eq!(
+        contents(&answers),
+        [("first", "a"), ("second", "b")],
+        "both reads ran at once, answered in the order asked"
+    );
+}
+
+/// A stop that lands while the reads ahead of a `write` run ends the round there: the
+/// operator is never asked about a call behind the stop, and it is answered as not run.
+#[tokio::test]
+async fn a_stop_during_the_reads_skips_the_write() {
+    let release = Release::default();
+    let wrote = Arc::new(AtomicBool::new(false));
+    let blocks = [
+        call("read", "read", json!({})),
+        call("write", "write", json!({})),
+    ];
+    let mut gate = Logged::default();
+
+    let answers = answer_calls(
+        &blocks,
+        &stopped_soon(),
+        &[BuiltinTool::Read, BuiltinTool::Write],
+        &mut gate,
+        parked(&release, &wrote),
+    )
+    .await;
+
+    assert_eq!(
+        gate.0,
+        ["ask:read", "settle:read"],
+        "the write behind the stop was put to the gate"
+    );
+    assert!(!wrote.load(Ordering::SeqCst), "a write behind the stop ran");
+    let results = contents(&answers);
+    assert!(
+        results[1].1.starts_with("not run"),
+        "the write is answered as never run, got {results:?}"
+    );
+}
+
+/// A stop abandons a batch's reads together, not one `STOP_POLL` after another, and says
+/// each may have done something: a killed `bash` shares the text (#26).
+#[tokio::test]
+async fn a_stop_abandons_a_batch_at_once() {
+    const READS: usize = 20;
+    let release = Release::default();
+    let blocks: Vec<_> = (0..READS)
+        .map(|n| call(&format!("call{n}"), "read", json!({})))
+        .collect();
+    let started = Instant::now();
+
+    let answers = answer_calls(
+        &blocks,
+        &stopped_soon(),
+        &[BuiltinTool::Read],
+        &mut Logged::default(),
+        parked(&release, &Arc::default()),
+    )
+    .await;
+    let waited = started.elapsed().saturating_sub(STOP_AFTER);
+
+    assert!(
+        waited < Duration::from_millis(400),
+        "the stop waited {waited:?} on {READS} reads: a poll each, not one for the batch"
+    );
+    let results = contents(&answers);
+    assert_eq!(results.len(), READS, "every parked read is answered");
+    for (id, content) in results {
+        assert!(
+            content.contains("cancelled") && content.contains("already done"),
+            "{id} was not answered as abandoned: {content}"
+        );
+    }
+}
 
 /// A panic is answered as a failure and flagged, so its round is kept with every call
 /// answered and the turn still ends on it (#548).

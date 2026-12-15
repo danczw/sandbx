@@ -1,17 +1,17 @@
-//! Public contract of `run_turn` for a round of several calls: which run together, and
-//! in what order the gate and the model hear about them (#242).
+//! Public contract of `run_turn` for a round of several calls: in what order the gate and
+//! the model hear about them (#242). Which calls overlap, and what a stop does to those in
+//! flight, is pinned in `tools_tests.rs`, where a call can be held running on demand.
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-use std::{fs, thread};
+use std::fs;
+use std::path::Path;
 
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
 use sandbx_core::SandboxPolicy;
-use sandbx_event::{AgentEvent, StopReason};
+use sandbx_event::StopReason;
 use sandbx_prompt::{ContentBlock, RequestMessage};
 use sandbx_tools::BuiltinTool;
-use sandbx_turn::{TurnStop, run_turn, run_turn_until};
-use sandbx_turn_fixture::{AllowAll, Script, call_id, ctx, mkfifo, stop, text, turn, vetted};
+use sandbx_turn::run_turn;
+use sandbx_turn_fixture::{Script, call_id, ctx, stop, text, turn, vetted};
 
 /// A gate that allows everything and logs `ask:{name}` and `settle:{name}` as they happen,
 /// so the interleaving of the two is the assertion.
@@ -47,95 +47,6 @@ fn answers(message: &RequestMessage) -> Vec<(&str, &str)> {
             other => panic!("not a tool_result: {other:?}"),
         })
         .collect()
-}
-
-/// Writes `b` and then `a`, each into the FIFO of that name, on a thread of its own.
-///
-/// A writer's `open` waits for a reader, so this finishes only if `read a` and `read b` are
-/// both open at once. Dropped, it holds both FIFOs open read-write while it joins the
-/// writer, which unparks every side of a run that never overlapped: the `read` left on
-/// `a` sees a writer, the writer sees a reader, and the runtime's drop is not left waiting.
-struct Writer {
-    fifos: [PathBuf; 2],
-    thread: Option<thread::JoinHandle<()>>,
-}
-
-impl Writer {
-    fn b_then_a(a: PathBuf, b: PathBuf) -> Self {
-        let order = [b.clone(), a.clone()];
-        let thread = thread::spawn(move || {
-            for fifo in order {
-                let name = fifo.file_name().expect("a FIFO this test named").to_owned();
-                if let Ok(mut pipe) = fs::OpenOptions::new().write(true).open(&fifo) {
-                    let _ = std::io::Write::write_all(&mut pipe, name.as_encoded_bytes());
-                }
-            }
-        });
-        Self {
-            fifos: [a, b],
-            thread: Some(thread),
-        }
-    }
-}
-
-impl Drop for Writer {
-    fn drop(&mut self) {
-        let held: Vec<_> = self
-            .fifos
-            .iter()
-            .filter_map(|fifo| {
-                fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(fifo)
-                    .ok()
-            })
-            .collect();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-        drop(held);
-    }
-}
-
-/// Run one after the other, `read a` waits in `open` for a writer that is itself waiting
-/// on `b`, so only a round whose reads overlap ends before the bound.
-#[tokio::test]
-async fn reads_in_one_round_run_together() {
-    let root = tempfile::tempdir().unwrap();
-    let (a, b) = (root.path().join("a"), root.path().join("b"));
-    mkfifo(&a);
-    mkfifo(&b);
-    let mut script = Script::new([
-        vec![
-            call_id("first", "read", path_of(&a)),
-            call_id("second", "read", path_of(&b)),
-            stop(StopReason::ToolUse),
-        ],
-        vec![text("Read both."), stop(StopReason::EndTurn)],
-    ]);
-    // After `root`, so it is dropped first: with the FIFOs unlinked its release would fail.
-    let _writer = Writer::b_then_a(a.clone(), b.clone());
-
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(5),
-        run_turn(
-            async |r| script.open(r).await,
-            turn(&[], &[BuiltinTool::Read]),
-            &ctx(SandboxPolicy::default().allow_read(vetted(root.path()))),
-            |_| {},
-            AllowAll,
-        ),
-    )
-    .await
-    .expect("two reads in one round ran one at a time, so `read a` never got its writer")
-    .unwrap();
-
-    assert_eq!(
-        answers(&outcome.messages[1]),
-        [("first", "a"), ("second", "b")],
-        "results are in the order asked, not the order `b` and `a` were written"
-    );
 }
 
 /// A `write` is asked about only once the reads before it have settled: nothing is in
@@ -246,116 +157,5 @@ async fn results_and_settles_keep_the_order_asked() {
         ids,
         ["one", "two", "three"],
         "one result per call, in order"
-    );
-}
-
-/// A stop that lands while the reads ahead of a `write` run ends the round there: the
-/// operator is never asked about a call behind the stop, and it is answered as not run.
-#[tokio::test]
-async fn a_stop_during_the_reads_skips_the_write() {
-    let root = tempfile::tempdir().unwrap();
-    let (fifo, unread) = (root.path().join("a"), root.path().join("b"));
-    mkfifo(&fifo);
-    mkfifo(&unread);
-    let target = root.path().join("note.txt");
-    let mut script = Script::new([
-        vec![
-            call_id("read", "read", path_of(&fifo)),
-            call_id(
-                "write",
-                "write",
-                serde_json::json!({ "path": target.to_str().unwrap(), "content": "late" }),
-            ),
-            stop(StopReason::ToolUse),
-        ],
-        vec![text("never asked"), stop(StopReason::EndTurn)],
-    ]);
-    // Nothing reads `b`, so `a` gets no writer until the drop frees the parked `read`.
-    let _writer = Writer::b_then_a(fifo.clone(), unread.clone());
-    let mut gate = Logged::default();
-
-    let outcome = run_turn_until(
-        async |r| script.open(r).await,
-        turn(&[], &[BuiltinTool::Read, BuiltinTool::Write]),
-        &ctx(SandboxPolicy::default()
-            .allow_read(vetted(root.path()))
-            .allow_write(vetted(root.path()))),
-        |_| {},
-        &mut gate,
-        tokio::time::sleep(Duration::from_millis(200)),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(outcome.stop, TurnStop::Interrupted);
-    assert_eq!(
-        gate.0,
-        ["ask:read", "settle:read"],
-        "the write behind the stop was put to the gate"
-    );
-    assert!(!target.exists(), "a write behind the stop ran");
-    let results = answers(&outcome.messages[1]);
-    assert!(
-        results[1].1.starts_with("not run"),
-        "the write is answered as never run, got {results:?}"
-    );
-}
-
-/// Opens every FIFO read-write when dropped, which gives each parked `read` the writer it
-/// waits on: the runtime's drop then has no blocking thread left to wait for.
-struct Unpark(Vec<PathBuf>);
-
-impl Drop for Unpark {
-    fn drop(&mut self) {
-        for fifo in &self.0 {
-            let _ = fs::OpenOptions::new().read(true).write(true).open(fifo);
-        }
-    }
-}
-
-/// A stop abandons a batch's reads together, not one `STOP_POLL` after another: the round
-/// is answered in about one poll however many reads were in flight.
-#[tokio::test]
-async fn a_stop_abandons_a_batch_at_once() {
-    const READS: usize = 20;
-    let root = tempfile::tempdir().unwrap();
-    let fifos: Vec<PathBuf> = (0..READS)
-        .map(|n| root.path().join(format!("pipe{n}")))
-        .collect();
-    let mut round: Vec<AgentEvent> = fifos
-        .iter()
-        .enumerate()
-        .map(|(n, fifo)| {
-            mkfifo(fifo);
-            call_id(&format!("call{n}"), "read", path_of(fifo))
-        })
-        .collect();
-    round.push(stop(StopReason::ToolUse));
-    let mut script = Script::new([round, vec![text("never asked"), stop(StopReason::EndTurn)]]);
-    let _unpark = Unpark(fifos);
-    let stop_after = Duration::from_millis(200);
-    let started = Instant::now();
-
-    let outcome = run_turn_until(
-        async |r| script.open(r).await,
-        turn(&[], &[BuiltinTool::Read]),
-        &ctx(SandboxPolicy::default().allow_read(vetted(root.path()))),
-        |_| {},
-        AllowAll,
-        tokio::time::sleep(stop_after),
-    )
-    .await
-    .unwrap();
-    let waited = started.elapsed() - stop_after;
-
-    assert_eq!(outcome.stop, TurnStop::Interrupted);
-    assert_eq!(
-        answers(&outcome.messages[1]).len(),
-        READS,
-        "every parked read is answered"
-    );
-    assert!(
-        waited < Duration::from_millis(400),
-        "the stop waited {waited:?} on {READS} reads: a poll each, not one for the batch"
     );
 }
