@@ -35,10 +35,14 @@ the file *or* on the directory holding it, because a file that was already
 disclosed cannot be undisclosed by using it, and a directory another user may
 write is one they can substitute a file in. The directory is the canonicalised
 one, so a symlinked credential is judged by where the key actually sits rather
-than by where the link does. Refused, never repaired: a mode sandbx
-quietly narrowed would hide that the key needs rotating. `auth logout` is the one
-command that tolerates a too-wide file, because refusing there would leave the
-exposed key on disk in order to protect it.
+than by where the link does. Writing follows no link: `login` renames over the
+path and `logout` unlinks it, both acting on the link itself, so both refuse a
+symlinked file rather than report a key replaced or removed that still sits at
+the target. Acting on the target instead would mean `chmod 0700` on a directory
+the operator chose, such as a dotfiles repository. Refused, never repaired: a
+mode sandbx quietly narrowed would hide that the key needs rotating. `auth
+logout` is the one command that tolerates a too-wide file, because refusing
+there would leave the exposed key on disk in order to protect it.
 
 A parse failure reports a line number and withholds the parser's own message.
 `toml::de::Error` quotes the line it failed on, and for a hand-written

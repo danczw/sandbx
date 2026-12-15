@@ -127,8 +127,30 @@ fn line_of(text: &str, error: &toml::de::Error) -> usize {
     })
 }
 
+/// Refuses `path` when it is itself a symlink, for the two calls that change the file.
+///
+/// The rename in [`write()`] and the unlink in [`discard`] act on the link, not its target, so
+/// following it would leave the key there under a report that it was replaced or removed.
+/// The leaf only: both resolve a symlinked directory through to the file. A check, not
+/// `O_NOFOLLOW`, which std does not name: the gap after it is open only to your own uid.
+fn refuse_symlink(path: &Path) -> Result<(), AuthError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => Err(AuthError::Symlink {
+            path: path.to_path_buf(),
+        }),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(AuthError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
 /// Write `key` to the file, keeping every entry this did not write.
 pub(crate) fn store(path: &Path, key: &SecretString) -> Result<(), AuthError> {
+    refuse_symlink(path)?;
+
     // Read before create, so a file whose mode is already too wide is refused rather than
     // silently replaced along with whatever else it held.
     let mut table = read(path, Shared::Refuse)?.unwrap_or_default();
@@ -153,6 +175,8 @@ pub(crate) fn store(path: &Path, key: &SecretString) -> Result<(), AuthError> {
 
 /// Drop the stored key, reporting whether there was one, and remove a file left empty.
 pub(crate) fn discard(path: &Path) -> Result<bool, AuthError> {
+    refuse_symlink(path)?;
+
     let Some(mut table) = read(path, Shared::Tolerate)? else {
         return Ok(false);
     };

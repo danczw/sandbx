@@ -202,6 +202,52 @@ fn a_symlink_is_vetted_where_it_points_not_where_it_sits() {
     );
 }
 
+/// `credentials.toml` linked to an owner-only `0600` file holding `key`, as `(link, target)`.
+fn linked_credential(dir: &Path, key: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let target = dir.join("dotfiles/credentials.toml");
+    write_at(
+        &target,
+        &format!("[anthropic]\napi_key = \"{key}\"\n"),
+        0o600,
+    );
+
+    let link = dir.join("sandbx/credentials.toml");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    fs::set_permissions(
+        link.parent().unwrap(),
+        Permissions::from_mode(DIR_OWNER_ONLY),
+    )
+    .unwrap();
+    unix_fs::symlink(&target, &link).unwrap();
+
+    (link, target)
+}
+
+/// The unlink would take the link and report a removal while the key stays at its target.
+#[test]
+fn discard_refuses_a_symlink_and_keeps_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (link, target) = linked_credential(dir.path(), "k");
+
+    assert!(matches!(discard(&link), Err(AuthError::Symlink { .. })));
+    assert!(link.is_symlink());
+    assert_eq!(stored(&target).unwrap().unwrap().expose_secret(), "k");
+}
+
+/// The rename would replace the link with a new file and leave the old key at its target.
+#[test]
+fn store_refuses_a_symlink_and_keeps_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let (link, target) = linked_credential(dir.path(), "old");
+
+    assert!(matches!(
+        store(&link, &SecretString::from("new".to_string())),
+        Err(AuthError::Symlink { .. })
+    ));
+    assert!(link.is_symlink());
+    assert_eq!(stored(&target).unwrap().unwrap().expose_secret(), "old");
+}
+
 /// Refusing would leave the disclosed key on disk and advise narrowing a file being
 /// deleted.
 #[test]
