@@ -75,6 +75,14 @@ pub enum SandboxError {
         source: io::Error,
     },
 
+    /// A path inside a granted root that is not a regular file: a FIFO, socket or device.
+    /// The in-process tools read and write files whole, and a FIFO with no peer or a
+    /// terminal blocks the call on a thread nothing can cancel (#544).
+    NotAFile {
+        /// The path as the caller supplied it.
+        requested: PathBuf,
+    },
+
     /// The helper process was given argv it could not parse. Not parsed best-effort: a
     /// policy other than the one sandbx intended is the failure the sandbox prevents.
     BadHelperArgs {
@@ -294,6 +302,9 @@ impl fmt::Display for SandboxError {
             Self::NotFound { requested, source } => {
                 write!(f, "could not find {}: {source}", requested.display())
             }
+            Self::NotAFile { requested } => {
+                write!(f, "not a regular file: {}", requested.display())
+            }
             Self::TimedOut { after } => {
                 write!(f, "command exceeded its {after:?} limit and was killed")
             }
@@ -424,6 +435,7 @@ impl std::error::Error for SandboxError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::PathNotAllowed { .. }
+            | Self::NotAFile { .. }
             | Self::Unsupported { .. }
             | Self::UnboundedResolution { .. }
             | Self::GrantBoundByResolver { .. }

@@ -45,6 +45,9 @@ fn every_variant() -> Vec<SandboxError> {
             requested: PathBuf::from("/sample"),
             source: io::Error::from(io::ErrorKind::NotFound),
         },
+        SandboxError::NotAFile {
+            requested: PathBuf::from("/sample"),
+        },
         SandboxError::BadHelperArgs { detail: "sample" },
         SandboxError::Landlock {
             detail: "sample".to_string(),
@@ -120,6 +123,7 @@ fn every_variant() -> Vec<SandboxError> {
             SandboxError::PathNotAllowed { .. }
             | SandboxError::Unresolvable { .. }
             | SandboxError::NotFound { .. }
+            | SandboxError::NotAFile { .. }
             | SandboxError::BadHelperArgs { .. }
             | SandboxError::Landlock { .. }
             | SandboxError::GrantRedirected { .. }
@@ -166,6 +170,7 @@ fn each_variant_keeps_the_label_a_trail_filters_by() {
             SandboxError::PathNotAllowed { .. } => "path_not_allowed",
             SandboxError::Unresolvable { .. } => "unresolvable",
             SandboxError::NotFound { .. } => "not_found",
+            SandboxError::NotAFile { .. } => "not_a_file",
             SandboxError::BadHelperArgs { .. } => "bad_helper_args",
             SandboxError::Landlock { .. } => "landlock",
             SandboxError::GrantRedirected { .. } => "grant_redirected",
@@ -257,6 +262,7 @@ fn the_reasons_the_helper_does_not_decide_are_not_refusals() {
             SandboxError::PathNotAllowed { .. }
                 | SandboxError::Unresolvable { .. }
                 | SandboxError::NotFound { .. }
+                | SandboxError::NotAFile { .. }
                 | SandboxError::RootReplaced { .. }
                 | SandboxError::GrantUnpinnable { .. }
                 | SandboxError::SpawnFailed { .. }

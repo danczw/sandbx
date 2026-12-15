@@ -237,6 +237,8 @@ pub sandbx_core::SandboxError::Landlock
 pub sandbx_core::SandboxError::Landlock::detail: alloc::string::String
 pub sandbx_core::SandboxError::NamespaceSetupFailed
 pub sandbx_core::SandboxError::NamespaceSetupFailed::detail: &'static str
+pub sandbx_core::SandboxError::NotAFile
+pub sandbx_core::SandboxError::NotAFile::requested: std::path::PathBuf
 pub sandbx_core::SandboxError::NotFound
 pub sandbx_core::SandboxError::NotFound::requested: std::path::PathBuf
 pub sandbx_core::SandboxError::NotFound::source: core::io::error::Error

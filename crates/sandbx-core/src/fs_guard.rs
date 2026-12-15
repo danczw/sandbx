@@ -242,12 +242,11 @@ impl FsGuard {
         let opened = beneath(
             root,
             &permitted.resolved,
-            OFlag::O_RDONLY,
+            OFlag::O_RDONLY | OFlag::O_NONBLOCK,
             nix::sys::stat::Mode::empty(),
         );
 
-        self.record(opened.map(File::from), Access::Read, path, names_nothing)
-            .map_err(|source| classify(source, path))
+        self.settle(opened, Access::Read, path)
     }
 
     /// Read the entries of `path`, refusing anything the policy does not allow. Here and not
@@ -290,15 +289,13 @@ impl FsGuard {
             let opened = beneath(
                 root,
                 &permitted.resolved,
-                OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC,
+                OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC | OFlag::O_NONBLOCK,
                 // `OpenOptions`' own default, not a choice: `OpenHow` zeroes the mode, so
                 // omitting it creates every file `0o000` and the handle already open hides it.
                 nix::sys::stat::Mode::from_bits_truncate(0o666),
             );
 
-            return self
-                .record(opened.map(File::from), Access::Write, path, names_nothing)
-                .map_err(|source| classify(source, path));
+            return self.settle(opened, Access::Write, path);
         }
 
         let resolved = permitted.resolved;
@@ -604,6 +601,26 @@ const ROOT_REPLACED: &str = "granted root is not the object it was vetted on";
 /// a full disk, a read-only mount, a directory opened as a file. Not `UNRESOLVABLE`, which
 /// an operator counting refusals reads as a traversal attempt.
 const INCOMPLETE: &str = "access did not complete";
+
+/// An approved path that is a FIFO, socket or device. Not `INCOMPLETE`: the access was
+/// refused, not attempted and failed.
+const NOT_A_FILE: &str = "not a regular file";
+
+/// The handle as a blocking [`File`] if it is a regular file, `None` if it is anything else.
+///
+/// `O_NONBLOCK` is cleared on what passes, not left: the tools expect a read or write to
+/// complete, and a FUSE filesystem hands the flag to its daemon, which may answer `EAGAIN`.
+fn regular(handle: OwnedFd) -> io::Result<Option<File>> {
+    use nix::fcntl::{FcntlArg, fcntl};
+
+    if nix::sys::stat::fstat(&handle)?.st_mode & libc::S_IFMT != libc::S_IFREG {
+        return Ok(None);
+    }
+
+    let flags = OFlag::from_bits_retain(fcntl(&handle, FcntlArg::F_GETFL)?);
+    fcntl(&handle, FcntlArg::F_SETFL(flags - OFlag::O_NONBLOCK))?;
+    Ok(Some(File::from(handle)))
+}
 
 /// A permitted access whose resolution left the root it was rooted at — the swap window
 /// #230 closes, caught in the act. `RESOLVE_BENEATH` answers `EXDEV` only for a `rename(2)`
@@ -1227,10 +1244,45 @@ impl FsGuard {
     ) -> Result<File, SandboxError> {
         use std::os::unix::fs::OpenOptionsExt;
 
-        let opened = options.custom_flags(libc::O_NOFOLLOW).open(resolved);
+        let opened = options
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(resolved);
+
+        self.settle(opened.map(OwnedFd::from), access, requested)
+    }
+
+    /// Record and hand back an approved open, refusing a handle that is not a regular file.
+    ///
+    /// Every open reaching this carries `O_NONBLOCK`, so a FIFO with no peer answers at once
+    /// rather than blocking a thread no stop can cancel (#544): a read-open succeeds and the
+    /// `fstat` refuses it, and a write-open fails `ENXIO`, which after the gate only a FIFO
+    /// with no reader, a socket or a driverless device gives. The `fstat` is on the held
+    /// handle, not the path, so what is judged is what would be read or written.
+    fn settle(
+        &self,
+        opened: io::Result<OwnedFd>,
+        access: Access,
+        requested: &Path,
+    ) -> Result<File, SandboxError> {
+        let opened = match opened.and_then(regular) {
+            Ok(Some(file)) => Ok(file),
+            Ok(None) => return Err(self.not_a_file(access, requested)),
+            Err(source) if source.raw_os_error() == Some(libc::ENXIO) => {
+                return Err(self.not_a_file(access, requested));
+            }
+            Err(source) => Err(source),
+        };
 
         self.record(opened, access, requested, names_nothing)
             .map_err(|source| classify(source, requested))
+    }
+
+    /// Refuse an approved path by its type, recording why.
+    fn not_a_file(&self, access: Access, requested: &Path) -> SandboxError {
+        self.denied(access, &requested.display().to_string(), NOT_A_FILE);
+        SandboxError::NotAFile {
+            requested: requested.to_path_buf(),
+        }
     }
 }
 
