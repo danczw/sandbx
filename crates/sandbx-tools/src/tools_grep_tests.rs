@@ -15,7 +15,11 @@ fn line_around(filler: &str, repeat: usize) -> (String, usize) {
 fn a_line_under_the_cap_is_whole() {
     let line = format!("let {NEEDLE} = 1;");
 
-    assert_eq!(excerpt(&line, 4, NEEDLE.len()), line);
+    assert_eq!(
+        excerpt(&line, 4, NEEDLE.len()),
+        line,
+        "a line under {MAX_LINE_BYTES} bytes was cut"
+    );
 }
 
 #[test]
@@ -37,7 +41,11 @@ fn a_match_at_the_start_is_cut_only_after() {
 
     assert!(cut.starts_with(NEEDLE), "{cut}");
     assert!(cut.ends_with("..."), "{cut}");
-    assert_eq!(cut.len(), MAX_LINE_BYTES + 3);
+    assert_eq!(
+        cut.len(),
+        MAX_LINE_BYTES + 3,
+        "not a full window plus its one marker"
+    );
 }
 
 /// The window is pulled back from the end rather than left short.
@@ -49,7 +57,11 @@ fn a_match_at_the_end_is_cut_only_before() {
 
     assert!(cut.ends_with(NEEDLE), "{cut}");
     assert!(cut.starts_with("..."), "{cut}");
-    assert_eq!(cut.len(), MAX_LINE_BYTES + 3);
+    assert_eq!(
+        cut.len(),
+        MAX_LINE_BYTES + 3,
+        "the window was left short, not pulled back from the end"
+    );
 }
 
 /// Three-byte filler puts the pulled-back start mid-character; snapping it down would
