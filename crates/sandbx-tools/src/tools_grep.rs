@@ -18,7 +18,7 @@ pub(crate) const SPEC: ToolSpec = ToolSpec {
 pub(crate) struct GrepInput {
     /// Absolute path of the directory to search.
     pub path: PathBuf,
-    /// Literal text to look for. Not a regular expression.
+    /// Literal text to look for. Not a regular expression. Must not be empty.
     pub pattern: String,
 }
 
@@ -27,6 +27,12 @@ pub(crate) struct GrepInput {
 /// A literal search, not a regex: a regex adds a dependency and a class of
 /// pathological-pattern behaviour, for a tool mostly asked where a symbol appears.
 pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOutput, ToolError> {
+    if input.pattern.is_empty() {
+        return Err(ToolError::BadInput {
+            detail: "pattern is empty: it would match every line".to_string(),
+        });
+    }
+
     let walk = ctx
         .guard()
         .walk_readable(&input.path, ctx.limits().max_files_scanned)

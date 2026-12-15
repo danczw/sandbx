@@ -83,6 +83,24 @@ fn grep_reports_no_matches_rather_than_failing() {
     assert_eq!(out.content(), "no matches");
 }
 
+/// An empty pattern matches every line, so the tree holds a line it would return.
+#[test]
+fn grep_refuses_an_empty_pattern() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("a.txt"), "any line\n").unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let result = BuiltinTool::Grep.execute(
+        json!({ "path": root.path().to_str().unwrap(), "pattern": "" }),
+        &ctx,
+    );
+
+    assert!(
+        matches!(result, Err(ToolError::BadInput { .. })),
+        "an empty pattern was searched: {result:?}"
+    );
+}
+
 /// A stop is an error and not a short listing: a search that gave up must not read as one
 /// that found nothing.
 #[test]
