@@ -122,3 +122,16 @@ fn refuses_a_directory_outside_every_allowed_root() {
         "leaked an entry name"
     );
 }
+
+/// "no matches" is a search's answer; `ls` searched nothing.
+#[test]
+fn an_empty_directory_reads_as_empty() {
+    let root = tempfile::tempdir().unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let out = BuiltinTool::Ls
+        .execute(json!({ "path": root.path().to_str().unwrap() }), &ctx)
+        .unwrap();
+
+    assert_eq!(out.content(), "empty directory");
+}
