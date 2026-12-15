@@ -108,7 +108,8 @@ fn excerpt(line: &str, at: usize, len: usize) -> Cow<'_, str> {
 
     let head = if start > 0 { "..." } else { "" };
     let tail = if end < line.len() { "..." } else { "" };
-    Cow::Owned(format!("{head}{}{tail}", &line[start..end]))
+    // Trimmed inside the markers: the caller's trim cannot reach past a `...`.
+    Cow::Owned(format!("{head}{}{tail}", line[start..end].trim()))
 }
 
 /// The nearest character boundary at or after `index`, which is at most `line.len()`.
