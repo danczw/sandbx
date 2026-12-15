@@ -9,10 +9,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use sandbx_session_error::SessionError;
-use sandbx_session_message::{CompletedTurn, TurnStop, Usage};
+use sandbx_session_message::{CompletedTurn, Role, TurnStop, Usage};
 use sandbx_session_store::{Session, SessionStore};
 
-use common::{exchange, out_of_rounds, store};
+use common::{calling, exchange, out_of_rounds, said, store};
 
 /// One session with one turn in it, and the path it was written to.
 fn spoken_to(store: &SessionStore) -> Spoken {
@@ -141,6 +141,30 @@ fn an_interior_pair_of_user_turns_is_refused() {
 
     assert!(
         matches!(err, SessionError::Disordered { .. }),
+        "got {err:?}"
+    );
+}
+
+/// An append torn after the model's call: its role passes for a reply, but the API
+/// refuses every request after an unanswered call (#547).
+#[test]
+fn a_tear_after_a_tool_call_is_refused() {
+    let fixture = store();
+    let store = fixture.store;
+    let Spoken { id, path } = spoken_to(&store);
+
+    let mut body = fs::read_to_string(&path).unwrap();
+    for message in [said(Role::User, "what is in /srv?"), calling("toolu_01")] {
+        let mut line = serde_json::to_value(message).unwrap();
+        line["type"] = "message".into();
+        body.push_str(&format!("{line}\n"));
+    }
+    fs::write(&path, body).unwrap();
+
+    let err = store.resume(&id).unwrap_err();
+
+    assert!(
+        matches!(err, SessionError::Unresumable { .. }),
         "got {err:?}"
     );
 }

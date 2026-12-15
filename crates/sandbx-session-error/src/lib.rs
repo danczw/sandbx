@@ -110,15 +110,17 @@ pub enum SessionError {
         path: PathBuf,
     },
 
-    /// The stored transcript ends on a prompt nothing answered — the read-side twin of
-    /// `IncompleteTurn`, which refuses the same shape on the way in.
+    /// The stored transcript ends on a prompt or a tool call nothing answered, from a hand
+    /// edit or an append cut short: the read-side twin of `IncompleteTurn`, which refuses
+    /// the same shape on the way in.
     Unresumable {
         /// The transcript that was refused.
         path: PathBuf,
     },
 
-    /// The turn ends on a prompt nothing answered — neither the model's reply nor the
-    /// tool results a turn out of rounds breaks off on, so storing it bricks the session.
+    /// The turn ends on a prompt or a tool call nothing answered: neither the model's reply
+    /// nor the tool results a turn out of rounds breaks off on, so storing it bricks the
+    /// session.
     IncompleteTurn,
 
     /// The turn holds two messages of the same role in a row, joins the stored history on
@@ -199,15 +201,15 @@ impl fmt::Display for SessionError {
             ),
             Self::Unresumable { path } => write!(
                 f,
-                "{} ends on a prompt with nothing answering it, neither a reply nor a \
-                 tool result, so no turn can be replayed from it — it has been edited \
-                 since sandbx wrote it",
+                "{} ends on a prompt or a tool call with nothing answering it, so no \
+                 turn can be replayed from it; it has been edited since sandbx wrote it, \
+                 or an append to it was cut short",
                 path.display()
             ),
             Self::IncompleteTurn => write!(
                 f,
-                "the turn ends on a prompt with nothing answering it, \
-                 neither a reply nor a tool result, so there is nothing to append"
+                "the turn ends on a prompt or a tool call with nothing answering it, \
+                 so there is nothing to append"
             ),
             Self::DisorderedTurn => write!(
                 f,

@@ -46,17 +46,23 @@ pub(crate) fn exchange(ask: &str, reply: &str) -> Vec<Message> {
     reason = "used by transcript.rs and recovery.rs; permissions.rs builds none"
 )]
 fn called(id: &str) -> Vec<Message> {
-    vec![
-        Message {
-            role: Role::Assistant,
-            content: vec![Content::ToolUse {
-                id: id.to_owned(),
-                name: "ls".to_owned(),
-                input: serde_json::json!({ "path": "/srv" }),
-            }],
-        },
-        answered(id),
-    ]
+    vec![calling(id), answered(id)]
+}
+
+/// The model asking for call `id`.
+#[allow(
+    dead_code,
+    reason = "used by transcript.rs and recovery.rs; permissions.rs builds none"
+)]
+pub(crate) fn calling(id: &str) -> Message {
+    Message {
+        role: Role::Assistant,
+        content: vec![Content::ToolUse {
+            id: id.to_owned(),
+            name: "ls".to_owned(),
+            input: serde_json::json!({ "path": "/srv" }),
+        }],
+    }
 }
 
 /// A result answering call `id`.
