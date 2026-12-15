@@ -412,7 +412,11 @@ architecture the filter gates on.
   `0600`, a wider directory narrowed, and a resume refused when another user can
   write or owns the transcript or the directory holding it. One another user can
   merely *read* resumes, with a note on stderr — the disclosure has already
-  happened, and a conversation cannot be rotated.
+  happened, and a conversation cannot be rotated. An append cut short, by a kill
+  or by a full disk a tool of the run can cause, resumes from its last whole line
+  and cuts the torn rest from the file. Cut right after the prompt or a tool call
+  the model made, the conversation is refused instead, since no request can follow
+  either ([#547](https://github.com/danczw/sandbx/issues/547)).
 
   The store sits outside the working directory on purpose, and a path flag putting
   it back in reach is refused — `--allow-read ~` and `--allow-write` over the
