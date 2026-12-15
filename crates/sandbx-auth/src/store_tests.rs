@@ -250,6 +250,47 @@ fn store_refuses_a_symlink_and_keeps_the_link() {
     assert_eq!(stored(&target).unwrap().unwrap().expose_secret(), "old");
 }
 
+/// `fs::metadata` would call this absent, and the rename would put a file in the link's place.
+#[test]
+fn store_refuses_a_dangling_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let (link, target) = link_fixture(dir.path(), "k");
+    unix_fs::symlink(&target, &link).unwrap();
+    fs::remove_file(&target).unwrap();
+
+    assert!(matches!(
+        store(&link, &SecretString::from("new".to_string())),
+        Err(AuthError::Symlink { .. })
+    ));
+    assert!(link.is_symlink());
+}
+
+/// Only the leaf is refused: the rename resolves a symlinked directory through to the file.
+#[test]
+fn store_writes_through_a_symlinked_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("dotfiles");
+    fs::create_dir_all(&real).unwrap();
+    fs::set_permissions(&real, Permissions::from_mode(DIR_OWNER_ONLY)).unwrap();
+    let linked = dir.path().join("sandbx");
+    unix_fs::symlink(&real, &linked).unwrap();
+
+    store(
+        &linked.join("credentials.toml"),
+        &SecretString::from("k".to_string()),
+    )
+    .unwrap();
+
+    assert!(linked.is_symlink());
+    assert_eq!(
+        stored(&real.join("credentials.toml"))
+            .unwrap()
+            .unwrap()
+            .expose_secret(),
+        "k"
+    );
+}
+
 /// As with a symlink: the unlink takes one name, and the key survives under the other.
 #[test]
 fn discard_refuses_a_hard_link_and_keeps_the_key() {
