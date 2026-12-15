@@ -161,6 +161,7 @@ impl SandboxError {
             Self::PathNotAllowed { .. } => Parent("path_not_allowed"),
             Self::Unresolvable { .. } => Parent("unresolvable"),
             Self::NotFound { .. } => Parent("not_found"),
+            Self::NotAFile { .. } => Parent("not_a_file"),
             // `FsGuard`'s per-access measurement.
             Self::RootReplaced { .. } => Parent("root_replaced"),
             // The harness's own vetting.

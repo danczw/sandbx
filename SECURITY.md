@@ -244,6 +244,12 @@ architecture the filter gates on.
   filesystem with no backing block device takes an anonymous `st_dev`, allocated
   fresh per mount, so a granted tree on a network or autofs mount that remounts
   mid-session starts refusing until the policy is rebuilt.
+- **`read`, `write` and `edit` open regular files only.** Each opens with
+  `O_NONBLOCK`, `fstat`s the handle it holds, and refuses a FIFO, socket or
+  device inside a granted root as `not a regular file`, so a FIFO the agent
+  planted with no peer on the other end answers at once instead of blocking a
+  `write` that a stop waits on
+  ([#544](https://github.com/danczw/sandbx/issues/544)).
 - **The pin cannot see a reused inode, though the access no longer rests on it.**
   An inode number is free once what held it
   is unlinked, and whether it is reused is the filesystem's business, unspecified

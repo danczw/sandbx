@@ -110,8 +110,8 @@ pub(crate) fn read_capped(path: &Path, ctx: &ExecutionContext, max: u64) -> Opti
 pub(crate) enum Cut {
     Whole,
     /// More was left. `total` is the size the handle reports, dropped where it is no more
-    /// than what was read, since it is then provably false: a device or a procfs file
-    /// reports 0. A pseudo-filesystem's placeholder above that, sysfs's 4096, passes.
+    /// than what was read, since it is then provably false: a procfs file reports 0. A
+    /// pseudo-filesystem's placeholder above that, sysfs's 4096, passes.
     Short {
         total: Option<u64>,
     },
@@ -131,16 +131,16 @@ fn open(path: &Path, ctx: &ExecutionContext) -> Result<File, ToolError> {
 
 /// Read at most `max` bytes off an open handle, the path being for the error only.
 ///
-/// The bound is on the read, not on the handle's size: `/dev/zero` reports 0 and never
-/// ends, and a file can grow between the `fstat` and the read. Reading one byte past
+/// The bound is on the read, not on the handle's size: a procfs file reports 0 whatever it
+/// holds, and a file can grow between the `fstat` and the read. Reading one byte past
 /// `max` is how a file of exactly `max` bytes tells itself apart from a longer one.
 fn read_bounded(file: File, path: &Path, max: u64) -> Result<(Vec<u8>, Cut), ToolError> {
     use std::io::Read;
 
     let size = file.metadata().map(|metadata| metadata.len()).ok();
     // `Take` hides the size hint `File` gives `read_to_end`, which would then grow the
-    // buffer by doubling to up to twice the bound. A handle reporting 0 (a device, procfs)
-    // gives no hint to pass on, and still can.
+    // buffer by doubling to up to twice the bound. A handle reporting 0 (procfs) gives no
+    // hint to pass on, and still can.
     let hint = size.unwrap_or(0).min(max.saturating_add(1));
     let mut bytes = Vec::with_capacity(usize::try_from(hint).unwrap_or(0));
     file.take(max.saturating_add(1))

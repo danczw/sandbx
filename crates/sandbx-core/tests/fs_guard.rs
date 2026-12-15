@@ -674,6 +674,127 @@ fn open_write_truncates_existing_content() {
     assert_eq!(fs::read_to_string(&target).unwrap(), "short");
 }
 
+/// Run `open` on a thread and wait five seconds for it: a guard that blocks on the open
+/// fails the test instead of hanging the suite.
+fn promptly<T: Send + 'static>(open: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sent, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(open());
+    });
+    answer
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the open blocked: a FIFO with no peer must refuse at once")
+}
+
+/// A named pipe at `root/pipe`, asserted to be one so a refusal is not a missing file's.
+fn fifo_in(root: &Path) -> PathBuf {
+    use std::os::unix::fs::FileTypeExt;
+
+    let fifo = root.join("pipe");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600))
+        .expect("a FIFO fixture");
+    assert!(
+        fs::metadata(&fifo)
+            .expect("the FIFO just made")
+            .file_type()
+            .is_fifo(),
+        "the fixture is not a FIFO, so a refusal proves nothing about one"
+    );
+    fifo
+}
+
+#[test]
+fn open_read_refuses_a_fifo_without_blocking() {
+    let root = tempfile::tempdir().unwrap();
+    let fifo = fifo_in(root.path());
+    let guard = FsGuard::new(&SandboxPolicy::default().allow_read(vetted(root.path())));
+
+    let error = promptly(move || guard.open_read(&fifo)).unwrap_err();
+
+    assert!(
+        matches!(error, SandboxError::NotAFile { .. }),
+        "a FIFO is permitted by the grant and refused by its type, got {error:?}"
+    );
+}
+
+/// No reader: `O_NONBLOCK` makes the kernel answer `ENXIO` instead of waiting for one.
+#[test]
+fn open_write_refuses_a_fifo_with_no_reader() {
+    let root = tempfile::tempdir().unwrap();
+    let fifo = fifo_in(root.path());
+    let guard = FsGuard::new(&SandboxPolicy::default().allow_write(vetted(root.path())));
+
+    let error = promptly(move || guard.open_write(&fifo)).unwrap_err();
+
+    assert!(
+        matches!(error, SandboxError::NotAFile { .. }),
+        "ENXIO after the gate is a FIFO with no reader, got {error:?}"
+    );
+}
+
+/// A reader present: the open succeeds, so only the `fstat` after it refuses.
+#[test]
+fn open_write_refuses_a_fifo_with_a_reader() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let fifo = fifo_in(root.path());
+    let _reader = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo)
+        .expect("a reader on the FIFO");
+    let guard = FsGuard::new(&SandboxPolicy::default().allow_write(vetted(root.path())));
+
+    let error = promptly(move || guard.open_write(&fifo)).unwrap_err();
+
+    assert!(
+        matches!(error, SandboxError::NotAFile { .. }),
+        "an open FIFO must still be refused by type, got {error:?}"
+    );
+}
+
+/// The open is non-blocking so a FIFO cannot hang it; a file the tools then read or write
+/// must not inherit that, or a short read surfaces as `EAGAIN`.
+#[test]
+fn an_opened_file_is_blocking_again() {
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
+
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("notes.txt");
+    fs::write(&file, b"x").unwrap();
+    let guard = FsGuard::new(
+        &SandboxPolicy::default()
+            .allow_read(vetted(root.path()))
+            .allow_write(vetted(root.path())),
+    );
+
+    for (label, handle) in [
+        ("read", guard.open_read(&file).unwrap()),
+        ("write", guard.open_write(&file).unwrap()),
+    ] {
+        let flags = OFlag::from_bits_retain(fcntl(&handle, FcntlArg::F_GETFL).unwrap());
+        assert!(
+            !flags.contains(OFlag::O_NONBLOCK),
+            "{label} handed back a handle still non-blocking"
+        );
+    }
+}
+
+/// A device can block a read as a FIFO does, `/dev/tty` among them; `/dev/zero` stands in
+/// as the one every host has.
+#[test]
+fn open_read_refuses_a_character_device() {
+    let guard = FsGuard::new(&SandboxPolicy::default().allow_read(vetted("/dev/zero")));
+
+    let error = guard.open_read(Path::new("/dev/zero")).unwrap_err();
+
+    assert!(
+        matches!(error, SandboxError::NotAFile { .. }),
+        "a granted device is refused by type, got {error:?}"
+    );
+}
+
 /// A program needs `Execute` on the binary and `ReadFile` on the libraries its loader
 /// pulls in, so execute alone would start nothing; the kernel layer matches, as
 /// `AccessFs::from_read` bundles `ReadFile`/`ReadDir` with `Execute`.

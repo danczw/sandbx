@@ -75,6 +75,48 @@ fn a_swapped_leaf_opens_as_unresolvable() {
         "got {error:?}"
     );
 }
+/// The by-path branch opens through `OpenOptions`, not `openat2`, so the rooted tests in
+/// `tests/fs_guard.rs` say nothing about it. Off-thread with a deadline: the defect hangs.
+#[test]
+fn by_path_refuses_a_fifo_without_blocking() {
+    use std::os::unix::fs::FileTypeExt;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let fifo = root.path().join("pipe");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+    assert!(
+        fs::metadata(&fifo).unwrap().file_type().is_fifo(),
+        "the fixture is not a FIFO, so a refusal proves nothing about one"
+    );
+    let policy = SandboxPolicy::default()
+        .allow_read(VettedPath::vet(root.path()).unwrap())
+        .allow_write(VettedPath::vet(root.path()).unwrap());
+    let guard = FsGuard::with_rooting(&policy, None, Openat2::Absent);
+    assert!(
+        guard.readable[0].dir.is_none(),
+        "the guard holds a descriptor, so this tests the rooted branch twice"
+    );
+
+    let (sent, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        let read = guard.open_read(&fifo).map(drop);
+        let write = guard.open_write(&fifo).map(drop);
+        let _ = sent.send((read, write));
+    });
+    let (read, write) = answer
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the open blocked: a FIFO with no peer must refuse at once");
+
+    for (label, outcome) in [("read", read), ("write", write)] {
+        assert!(
+            matches!(outcome, Err(SandboxError::NotAFile { .. })),
+            "{label} of a granted FIFO is refused by type, got {outcome:?}"
+        );
+    }
+}
+
 /// Both branches of the rooting decision answer alike. No CI runner is below the 5.6
 /// `openat2` needs, so the by-path branch is reachable nowhere else — and a fallback no
 /// suite exercises is a hole every suite passes.

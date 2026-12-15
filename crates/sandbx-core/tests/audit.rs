@@ -235,6 +235,30 @@ fn an_access_that_fails_after_the_check_is_a_refusal() {
     );
 }
 
+/// The open succeeds and only the type refuses, so an `allowed` recorded at the open would
+/// claim an access that never happened. A device, not a FIFO: the capture is on this
+/// thread, which a blocking open would hang.
+#[test]
+fn a_device_open_records_one_refusal() {
+    let guard = FsGuard::new(&SandboxPolicy::default().allow_read(vetted("/dev/zero")));
+
+    let lines = capture(|| {
+        let _ = guard.open_read(Path::new("/dev/zero"));
+    });
+
+    assert_eq!(lines.len(), 1, "one access, one record: {lines:?}");
+    assert!(
+        lines[0].contains("decision=denied"),
+        "a refused type is not an allowed read: {}",
+        lines[0]
+    );
+    assert_eq!(
+        reason(&lines[0]),
+        "not a regular file",
+        "the reason an operator filters type refusals by"
+    );
+}
+
 /// A record per entry would name thousands of files the walk only listed.
 #[test]
 fn a_walk_records_one_access() {

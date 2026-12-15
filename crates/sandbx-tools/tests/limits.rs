@@ -212,17 +212,17 @@ fn read_truncates_on_a_character_boundary() {
     assert!(out.content().contains("truncated"));
 }
 
-/// `/dev/zero` never ends and its handle reports a length of 0, so only a bound on the
-/// read itself stops it. Unbounded, this never returns.
+/// A procfs file reports a length of 0 whatever it holds, so only a bound on the read
+/// itself cuts it. Every process has more than 100 bytes of mappings.
 #[test]
-fn read_stops_on_an_endless_file() {
+fn read_cuts_a_file_that_reports_no_size() {
     let ctx = context(
-        SandboxPolicy::default().allow_read(vetted("/dev/zero")),
+        SandboxPolicy::default().allow_read(vetted("/proc/self/maps")),
         ToolLimits::default().with_max_bytes(100),
     );
 
     let out = BuiltinTool::Read
-        .execute(json!({ "path": "/dev/zero" }), &ctx)
+        .execute(json!({ "path": "/proc/self/maps" }), &ctx)
         .unwrap();
 
     assert!(
@@ -283,22 +283,25 @@ fn read_refuses_an_invalid_byte_in_the_head() {
     );
 }
 
-/// `max_bytes` is the embedder's to raise, but `read` stops at 2 MiB of an endless file
-/// whatever it is set to. What is read, not what is allocated: no allocator is counted.
+/// `max_bytes` is the embedder's to raise, but `read` stops at 2 MiB whatever it is set
+/// to. What is read, not what is allocated: no allocator is counted.
 #[test]
 fn read_stops_at_the_cap_past_max_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("big.txt");
+    fs::write(&file, "x".repeat(3 * 1024 * 1024)).unwrap();
     let ctx = context(
-        SandboxPolicy::default().allow_read(vetted("/dev/zero")),
+        SandboxPolicy::default().allow_read(vetted(root.path())),
         ToolLimits::default().with_max_bytes(usize::MAX),
     );
 
     let out = BuiltinTool::Read
-        .execute(json!({ "path": "/dev/zero" }), &ctx)
+        .execute(json!({ "path": file.to_str().unwrap() }), &ctx)
         .unwrap();
 
     assert!(
         out.content()
-            .ends_with("... truncated: showing the first 2097152 bytes"),
+            .ends_with("... truncated: showing 2097152 of 3145728 bytes"),
         "{} bytes",
         out.content().len()
     );
