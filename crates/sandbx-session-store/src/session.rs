@@ -11,7 +11,8 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use nix::fcntl::OFlag;
+use nix::errno::Errno;
+use nix::fcntl::{Flock, FlockArg, OFlag};
 use sandbx_session_error::SessionError;
 use sandbx_session_id::{SessionId, clock_millis};
 use sandbx_session_message::{CompletedTurn, Message, TurnStop, Usage};
@@ -68,6 +69,7 @@ impl SessionStore {
 
             match open_at(&directory, &name, &path, create) {
                 Ok(file) => {
+                    let file = hold(file, &path)?;
                     let mut session = Session {
                         id,
                         path,
@@ -101,7 +103,8 @@ impl SessionStore {
     /// Refuses a transcript or directory somebody else can write or owns, directory first
     /// since writing it lets a rename replace the transcript regardless of its mode. Mode
     /// and uid come from the open descriptor, and the transcript is opened through the
-    /// root's, so the file and directory vetted are the ones read.
+    /// root's, so the file and directory vetted are the ones read. Refuses one another run
+    /// holds, as [`create`](Self::create) and this hold it until the session drops.
     pub fn resume(&self, id: &SessionId) -> Result<Session, SessionError> {
         let TranscriptPath { name, path } = self.transcript(id);
 
@@ -128,6 +131,11 @@ impl SessionStore {
         }
         let shared_read = mode & READABLE_BITS != 0;
 
+        // Held before the read, so the history replayed and the tail mended are ones no
+        // other run is appending to.
+        let writer = open_at(&directory, &name, &path, OFlag::O_WRONLY | OFlag::O_APPEND)?;
+        let mut writer = hold(writer, &path)?;
+
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|source| SessionError::Io {
@@ -153,14 +161,13 @@ impl SessionStore {
             }
         }
 
-        let mut file = open_at(&directory, &name, &path, OFlag::O_WRONLY | OFlag::O_APPEND)?;
         // After every refusal above, so a file this resume refuses is left as it was found.
-        mend(&mut file, &path, &body, end, read)?;
+        mend(&mut writer, &path, &body, end, read)?;
 
         Ok(Session {
             id: id.clone(),
             path,
-            file,
+            file: writer,
             messages,
             accounting,
             shared_read,
@@ -233,24 +240,13 @@ fn decode(bytes: Vec<u8>, path: &Path) -> Result<String, SessionError> {
 /// A torn line is cut, not terminated: a newline would make it an interior line, which
 /// `fold` refuses, and every resume with it. A record missing only its newline was
 /// replayed, so it is the one terminated.
-pub(crate) fn mend(
+fn mend(
     file: &mut File,
     path: &Path,
     body: &str,
     end: usize,
     read: usize,
 ) -> Result<(), SessionError> {
-    let io = |source| SessionError::Io {
-        path: path.to_owned(),
-        source,
-    };
-    // Only the file as read: another resume of this session that got there first has
-    // mended it already, and mending it again would cut that one's append or leave an
-    // empty line `fold` refuses. Narrows the race, no lock closes it.
-    if file.metadata().map_err(io)?.len() != read as u64 {
-        return Ok(());
-    }
-
     let mended = if end < read {
         file.set_len(end as u64)
     } else if !body.ends_with('\n') {
@@ -259,7 +255,27 @@ pub(crate) fn mend(
         return Ok(());
     };
 
-    mended.map_err(io)
+    mended.map_err(|source| SessionError::Io {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+/// Take the transcript for this run alone, refusing one another run holds (#547).
+///
+/// `flock`, released when the descriptor closes, so a run that dies frees it. Advisory:
+/// it binds sandbx runs and nothing else. Non-blocking, so a second run says why rather
+/// than waiting silently on a forgotten one.
+fn hold(file: File, path: &Path) -> Result<Flock<File>, SessionError> {
+    Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, errno)| match errno {
+        Errno::EWOULDBLOCK => SessionError::InUse {
+            path: path.to_owned(),
+        },
+        errno => SessionError::Io {
+            path: path.to_owned(),
+            source: errno.into(),
+        },
+    })
 }
 
 /// A transcript's file name within the root, and its full path.
@@ -273,7 +289,7 @@ struct TranscriptPath {
 pub struct Session {
     id: SessionId,
     path: PathBuf,
-    file: File,
+    file: Flock<File>,
     messages: Vec<Message>,
     accounting: Accounting,
     shared_read: bool,

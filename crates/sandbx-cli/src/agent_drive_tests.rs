@@ -170,14 +170,11 @@ impl Sessions {
         self.open(SessionChoice::Resume(&only_session(&self.store)), prompt)
     }
 
-    /// The one stored transcript.
+    /// The one stored transcript, by name rather than by resuming it: a conversation the
+    /// test still holds keeps it locked.
     pub(crate) fn transcript(&self) -> PathBuf {
         let id = only_session(&self.store);
-        self.store
-            .resume(&id)
-            .expect("it resumes")
-            .path()
-            .to_owned()
+        self.store.root().join(format!("{id}.jsonl"))
     }
 }
 
