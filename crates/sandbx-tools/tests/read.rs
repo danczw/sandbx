@@ -95,6 +95,22 @@ fn a_missing_file_reports_why_not_a_refusal() {
     assert!(!err.contains("refused by the sandbox policy"), "got {err}");
 }
 
+/// A directory is a mistake the model can correct with `ls`, not a refusal to ask about.
+#[test]
+fn a_directory_fails_as_not_a_file() {
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+
+    let err = BuiltinTool::Read
+        .execute(json!({ "path": root.path().to_str().unwrap() }), &ctx)
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, ToolError::Failed { detail, .. } if detail.contains("not a regular file")),
+        "a granted directory is failed by type, not denied: {err:?}"
+    );
+}
+
 /// Rejected before any filesystem access is attempted.
 #[test]
 fn rejects_input_that_does_not_match_the_schema() {

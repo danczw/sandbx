@@ -606,7 +606,7 @@ const ROOT_REPLACED: &str = "granted root is not the object it was vetted on";
 /// an operator counting refusals reads as a traversal attempt.
 const INCOMPLETE: &str = "access did not complete";
 
-/// An approved path that is a FIFO, socket or device. Not `INCOMPLETE`: the access was
+/// An approved path that is a directory, FIFO, socket or device. Not `INCOMPLETE`: the access was
 /// refused, not attempted and failed.
 const NOT_A_FILE: &str = "not a regular file";
 

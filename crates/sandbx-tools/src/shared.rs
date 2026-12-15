@@ -9,16 +9,19 @@ use crate::{ExecutionContext, ToolError, ToolOutput};
 
 /// Turn a guard verdict into the form the model sees, one shape for every tool.
 ///
-/// Absence is the one verdict that is not a refusal: no policy objected, so the agent's
-/// move is to fix the name rather than ask for a wider grant (#180).
+/// Absence and a path that is not a regular file are the verdicts that are not refusals: no
+/// policy objected, so the agent's move is to fix the name rather than ask for a wider
+/// grant (#180).
 pub(crate) fn guard_error(path: &Path, error: sandbx_core::SandboxError) -> ToolError {
     let subject = path.display().to_string();
 
     match error {
-        sandbx_core::SandboxError::NotFound { .. } => ToolError::Failed {
-            subject,
-            detail: error.to_string(),
-        },
+        sandbx_core::SandboxError::NotFound { .. } | sandbx_core::SandboxError::NotAFile { .. } => {
+            ToolError::Failed {
+                subject,
+                detail: error.to_string(),
+            }
+        }
         // `RootReplaced`'s `Display` names both `(dev, ino)` pairs, which the operator's trail
         // needs and the model cannot act on; it is told the grant is gone, its only move.
         sandbx_core::SandboxError::RootReplaced { granted, .. } => ToolError::Denied {

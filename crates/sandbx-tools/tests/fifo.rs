@@ -51,14 +51,15 @@ fn run_promptly(tool: BuiltinTool, root: &Path, input: Value) -> Result<ToolOutp
         .expect("the tool blocked: a FIFO with no peer must refuse at once")
 }
 
-/// The refusal names the type, so the model is told why and does not retry.
+/// `Failed` and not `Denied`: the grant covers the path, and the model's move is to name a
+/// file, not to ask for a grant. The detail names the type, so it knows which.
 fn assert_refused_as_not_a_file(label: &str, outcome: Result<ToolOutput, ToolError>) {
     match outcome {
-        Err(ToolError::Denied { reason, .. }) => assert!(
-            reason.contains("not a regular file"),
-            "{label} was refused for another reason: {reason}"
+        Err(ToolError::Failed { detail, .. }) => assert!(
+            detail.contains("not a regular file"),
+            "{label} failed for another reason: {detail}"
         ),
-        other => panic!("{label} of a FIFO must be denied by type, got {other:?}"),
+        other => panic!("{label} of a FIFO must fail by type, got {other:?}"),
     }
 }
 
