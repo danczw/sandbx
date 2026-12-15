@@ -31,15 +31,15 @@ pub(crate) fn execute(input: FindInput, ctx: &ExecutionContext) -> Result<ToolOu
 
     // Matched against the name being reported, not the one it was reached by: the
     // model would otherwise get hits whose filename lacks what it searched for.
-    let found = walk
-        .files
-        .into_iter()
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().contains(&input.name))
-        })
-        .map(|path| path.display().to_string())
-        .collect();
+    let mut found = crate::Hits::new(ctx.limits());
+    for path in walk.files {
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().contains(&input.name))
+        {
+            found.push(|| path.display().to_string());
+        }
+    }
 
-    Ok(crate::listing(found, ctx, scan))
+    Ok(found.render(scan))
 }

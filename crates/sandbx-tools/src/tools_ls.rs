@@ -44,6 +44,10 @@ pub(crate) fn execute(input: LsInput, ctx: &ExecutionContext) -> Result<ToolOutp
     // not read differently between calls.
     names.sort();
 
+    let mut hits = crate::Hits::new(ctx.limits());
+    for name in names {
+        hits.push(|| name);
+    }
     // Never partial: `ls` reads one directory, so there is no walk to cut off.
-    Ok(crate::listing(names, ctx, crate::Scan::Complete))
+    Ok(hits.render(crate::Scan::Complete))
 }

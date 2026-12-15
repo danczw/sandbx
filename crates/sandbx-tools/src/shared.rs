@@ -5,7 +5,7 @@ use std::fmt;
 use std::fs::File;
 use std::path::Path;
 
-use crate::{ExecutionContext, ToolError, ToolOutput};
+use crate::{ExecutionContext, ToolError, ToolLimits, ToolOutput};
 
 /// Turn a guard verdict into the form the model sees, one shape for every tool.
 ///
@@ -178,22 +178,76 @@ impl Scan {
     }
 }
 
-/// Render a list of results, bounded, distinguishing "none" from empty output.
+/// A list of results, held up to the entry cap and `max_bytes` and only counted past them.
 ///
-/// [`Scan::StoppedEarly`]'s marker is appended after the entry cap is applied, not
-/// before: a marker inside the list is a line the cap can trim away, which would leave a
-/// partial search looking complete.
-pub(crate) fn listing(lines: Vec<String>, ctx: &ExecutionContext, scan: Scan) -> ToolOutput {
-    if lines.is_empty() && scan == Scan::Complete {
-        return ToolOutput::new("no matches".to_string());
+/// Counted, not dropped: a model that knows it saw 200 of 4000 matches can narrow its
+/// search. Not held either, or a broad search holds megabytes to show 256 KiB (#545). Once
+/// full it stays full, so what is shown is always the first results, never a sample.
+pub(crate) struct Hits {
+    held: Vec<String>,
+    held_bytes: usize,
+    total: usize,
+    full: bool,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl Hits {
+    pub(crate) fn new(limits: &ToolLimits) -> Self {
+        Self {
+            held: Vec::new(),
+            held_bytes: 0,
+            total: 0,
+            full: false,
+            max_entries: limits.max_entries(),
+            max_bytes: limits.max_bytes(),
+        }
     }
 
-    let mut rendered = ctx.limits().cap_entries(lines);
-    if scan == Scan::StoppedEarly {
-        rendered.push(PARTIAL_SEARCH.to_string());
+    /// Count one result, and build and hold it only while both caps have room. A closure, so
+    /// a result past the cap is never formatted.
+    pub(crate) fn push(&mut self, result: impl FnOnce() -> String) {
+        self.total += 1;
+        if self.full {
+            return;
+        }
+        if self.held.len() < self.max_entries {
+            let result = result();
+            // `+ 1` for the newline that joins it to the next.
+            let bytes = self.held_bytes + result.len() + 1;
+            if bytes <= self.max_bytes {
+                self.held_bytes = bytes;
+                self.held.push(result);
+                return;
+            }
+        }
+        self.full = true;
     }
 
-    ToolOutput::new(rendered.join("\n"))
+    /// Render the results, distinguishing "none" from empty output.
+    ///
+    /// [`Scan::StoppedEarly`]'s marker is appended after the caps are applied, not before:
+    /// a marker inside the list is a line the cap can trim away, which would leave a partial
+    /// search looking complete.
+    pub(crate) fn render(self, scan: Scan) -> ToolOutput {
+        if self.total == 0 && scan == Scan::Complete {
+            return ToolOutput::new("no matches".to_string());
+        }
+
+        let shown = self.held.len();
+        let mut rendered = self.held;
+        if self.total > shown {
+            rendered.push(format!(
+                "... truncated: showing {shown} of {} results",
+                self.total
+            ));
+        }
+        if scan == Scan::StoppedEarly {
+            rendered.push(PARTIAL_SEARCH.to_string());
+        }
+
+        ToolOutput::new(rendered.join("\n"))
+    }
 }
 
 /// Tells the model its search was abandoned, not exhausted — otherwise a scan that

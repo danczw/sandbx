@@ -22,7 +22,6 @@ pub use tool_limits::ToolLimits;
 
 pub(crate) use builtin_tool::ToolSpec;
 pub(crate) use shared::{
-    Cut, MAX_FILE_BYTES, Scan, failed, guard_error, listing, parse, read_capped, read_file,
-    read_head,
+    Cut, Hits, MAX_FILE_BYTES, Scan, failed, guard_error, parse, read_capped, read_file, read_head,
 };
 pub(crate) use tool_limits::byte_marker;

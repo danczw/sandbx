@@ -56,20 +56,8 @@ impl ToolLimits {
         self
     }
 
-    /// Trim `lines` to the entry cap, reporting how many were dropped.
-    ///
-    /// The count, not a bare "truncated": a model that knows it saw 200 of 4000
-    /// matches can narrow its search.
-    pub(crate) fn cap_entries(&self, mut lines: Vec<String>) -> Vec<String> {
-        let total = lines.len();
-        if total > self.max_entries {
-            lines.truncate(self.max_entries);
-            lines.push(format!(
-                "... truncated: showing {} of {total} results",
-                self.max_entries
-            ));
-        }
-        lines
+    pub(crate) fn max_entries(&self) -> usize {
+        self.max_entries
     }
 
     pub(crate) fn max_bytes(&self) -> usize {
