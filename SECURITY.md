@@ -553,7 +553,9 @@ architecture the filter gates on.
   The mode is part of the claim: a too-wide file is refused and named, never
   quietly `chmod`ed back — it was already disclosed, and the fix is to rotate the
   key. `auth logout` is the single exception, removing a key from a too-wide file
-  rather than refusing.
+  rather than refusing. A symlinked `credentials.toml` is read and vetted at its
+  target, but `auth login` and `auth logout` refuse it and change nothing, so
+  neither reports a key replaced or removed while it stays where the link points.
 
   Not encryption: the key is plaintext, readable by your own uid and by root,
   held by the harness, which is not sandboxed. Storing it removes one exposure —
