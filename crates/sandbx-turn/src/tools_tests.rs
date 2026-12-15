@@ -200,6 +200,16 @@ async fn a_stop_abandons_a_batch_at_once() {
         waited < Duration::from_millis(400),
         "the stop waited {waited:?} on {READS} reads: a poll each, not one for the batch"
     );
+    assert!(
+        answers.results.iter().all(|block| matches!(
+            block,
+            ContentBlock::ToolResult {
+                is_error: Some(true),
+                ..
+            }
+        )),
+        "an abandoned read is answered as an error, so a resume does not take it as output"
+    );
     let results = contents(&answers);
     assert_eq!(results.len(), READS, "every parked read is answered");
     for (id, content) in results {
