@@ -1,6 +1,6 @@
 use super::{
     ESCAPED, FsGuard, Openat2, ReadableWalk, UNRESOLVABLE, collapsed, openat2_support_from,
-    probe_subject, reason,
+    probe_subject, reason, split_unread,
 };
 use crate::{Access, SandboxError, SandboxPolicy, VettedPath};
 use std::fs::OpenOptions;
@@ -304,4 +304,16 @@ fn umask() -> u32 {
     let mode = nix::sys::stat::umask(nix::sys::stat::Mode::empty());
     nix::sys::stat::umask(mode);
     mode.bits()
+}
+
+/// A `readdir` failing mid-stream cannot be staged on a real filesystem, so the split a
+/// listing refuses on is pinned on its own.
+#[test]
+fn an_unread_entry_is_kept_as_the_first_error() {
+    let items = [Ok(1), Err("first"), Ok(2), Err("second")];
+
+    let (read, unread) = split_unread(items.into_iter());
+
+    assert_eq!(read, [1, 2], "a readable entry was dropped");
+    assert_eq!(unread, Some("first"), "the first failure was not kept");
 }

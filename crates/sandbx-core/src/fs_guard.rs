@@ -466,7 +466,8 @@ impl FsGuard {
             let Ok(for_listing) = dir.try_clone() else {
                 continue;
             };
-            let Ok(entries) = entries_at(for_listing) else {
+            // An unreadable entry is skipped, as an unreadable subdirectory is.
+            let Ok((entries, _)) = entries_at(for_listing) else {
                 continue;
             };
 
@@ -930,10 +931,17 @@ fn listing_by_path(entries: ReadDir) -> io::Result<Listing> {
 }
 
 /// Read every entry of the directory `dir` holds open, as a [`Listing`].
+///
+/// One unreadable entry fails the listing: dropped, a directory whose every entry failed
+/// would read as empty.
 fn listing(dir: OwnedFd) -> io::Result<Listing> {
     use std::os::unix::ffi::OsStrExt;
 
-    let entries = entries_at(dir)?
+    let (entries, unread) = entries_at(dir)?;
+    if let Some(error) = unread {
+        return Err(error);
+    }
+    let entries = entries
         .into_iter()
         .map(|Dirent { name, kind }| Listed {
             name: OsStr::from_bytes(&name).to_owned(),
@@ -950,13 +958,15 @@ fn listing(dir: OwnedFd) -> io::Result<Listing> {
 /// borrows mutably: names and whatever the `dirent` carried first, then the unknowns.
 /// `None` out means the type could not be established at all, which every caller reads as
 /// neither a directory to descend nor a file to collect — the safe answer for both.
-fn entries_at(dir: OwnedFd) -> io::Result<Vec<Dirent>> {
+///
+/// The entries read, and the first `dirent` that could not be: the walk skips one, as the
+/// by-path walk does, and [`listing`] refuses on it, as [`listing_by_path`] does.
+fn entries_at(dir: OwnedFd) -> io::Result<(Vec<Dirent>, Option<io::Error>)> {
     let mut dir = nix::dir::Dir::from_fd(dir)?;
 
-    // `flatten`, not `?`, as in the by-path walk: one unreadable `dirent` costs that entry
-    // and not the whole directory, whose entries already read would be discarded unmarked.
+    let (read, unread) = split_unread(dir.iter());
     let mut entries = Vec::new();
-    for entry in dir.iter().flatten() {
+    for entry in read {
         let name = entry.file_name().to_bytes().to_vec();
         if name == b"." || name == b".." {
             continue;
@@ -972,7 +982,23 @@ fn entries_at(dir: OwnedFd) -> io::Result<Vec<Dirent>> {
             entry.kind = stat_kind(&dir, &entry.name);
         }
     }
-    Ok(entries)
+    Ok((entries, unread.map(io::Error::from)))
+}
+
+/// Every `Ok` of `items`, and the first `Err`. Later errors are dropped: the first is what a
+/// caller refusing on it reports.
+fn split_unread<T, E>(items: impl Iterator<Item = Result<T, E>>) -> (Vec<T>, Option<E>) {
+    let mut read = Vec::new();
+    let mut unread = None;
+    for item in items {
+        match item {
+            Ok(value) => read.push(value),
+            Err(error) => {
+                unread.get_or_insert(error);
+            }
+        }
+    }
+    (read, unread)
 }
 
 /// A directory the descriptor walk has yet to list.
