@@ -242,7 +242,7 @@ impl FsGuard {
         let opened = beneath(
             root,
             &permitted.resolved,
-            OFlag::O_RDONLY | OFlag::O_NONBLOCK,
+            OFlag::O_RDONLY | OFlag::O_NONBLOCK | OFlag::O_NOCTTY,
             nix::sys::stat::Mode::empty(),
         );
 
@@ -289,7 +289,11 @@ impl FsGuard {
             let opened = beneath(
                 root,
                 &permitted.resolved,
-                OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC | OFlag::O_NONBLOCK,
+                OFlag::O_WRONLY
+                    | OFlag::O_CREAT
+                    | OFlag::O_TRUNC
+                    | OFlag::O_NONBLOCK
+                    | OFlag::O_NOCTTY,
                 // `OpenOptions`' own default, not a choice: `OpenHow` zeroes the mode, so
                 // omitting it creates every file `0o000` and the handle already open hides it.
                 nix::sys::stat::Mode::from_bits_truncate(0o666),
@@ -1245,7 +1249,7 @@ impl FsGuard {
         use std::os::unix::fs::OpenOptionsExt;
 
         let opened = options
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
             .open(resolved);
 
         self.settle(opened.map(OwnedFd::from), access, requested)
@@ -1256,7 +1260,9 @@ impl FsGuard {
     /// Every open reaching this carries `O_NONBLOCK`, so a FIFO with no peer answers at once
     /// rather than blocking a thread no stop can cancel (#544): a read-open succeeds and the
     /// `fstat` refuses it, and a write-open fails `ENXIO`. The `fstat` is on the held handle,
-    /// not the path, so what is judged is what would be read or written. An `ENXIO` leaves
+    /// not the path, so what is judged is what would be read or written. A device is still
+    /// opened before it is refused, hence `O_NOCTTY` on every open: without it, a tty opened
+    /// by a session leader with no terminal becomes the harness's own. An `ENXIO` leaves
     /// no handle, so the path is stat'd for the label alone: a FUSE file can answer `ENXIO`
     /// too, and is not "not a regular file".
     fn settle(
