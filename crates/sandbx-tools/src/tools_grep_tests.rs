@@ -63,6 +63,19 @@ fn a_multibyte_line_keeps_a_match_at_its_end() {
     assert!(cut.ends_with(NEEDLE), "the match was cut: {cut}");
 }
 
+/// Indentation before a cut is trimmed as a short line's is, not shown after the `...`.
+#[test]
+fn a_cut_window_is_trimmed_inside_its_markers() {
+    let line = format!("{}{NEEDLE}{}", " ".repeat(3000), "x".repeat(3000));
+
+    let cut = excerpt(&line, 3000, NEEDLE.len());
+
+    assert!(
+        cut.starts_with("...needle"),
+        "blank kept after the marker: {cut}"
+    );
+}
+
 /// Two-byte filler on an odd offset puts both cuts mid-character unless snapped; slicing
 /// there panics.
 #[test]
