@@ -84,8 +84,8 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
 }
 
 /// The most of one line a hit shows, before escaping. 200 hits this long, each path under
-/// ~250 bytes, fit under the default 256 KiB `max_bytes`; control characters, escaped to up
-/// to 6 bytes each, can fit fewer, `max_bytes` still bounding the whole.
+/// ~250 bytes, fit under the default 256 KiB `max_bytes`; escaped characters, up to 8 bytes
+/// each (`\u{2028}`), can fit fewer, `max_bytes` still bounding the whole.
 const MAX_LINE_BYTES: usize = 1024;
 
 /// `line`, or [`MAX_LINE_BYTES`] of it around the match of `len` bytes at `at`, `...`
