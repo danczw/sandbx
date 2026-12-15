@@ -5,6 +5,9 @@ pub sandbx_auth::AuthError::DirPermissions
 pub sandbx_auth::AuthError::DirPermissions::mode: u32
 pub sandbx_auth::AuthError::DirPermissions::path: std::path::PathBuf
 pub sandbx_auth::AuthError::Encode(toml::ser::error::Error)
+pub sandbx_auth::AuthError::HardLinked
+pub sandbx_auth::AuthError::HardLinked::links: u64
+pub sandbx_auth::AuthError::HardLinked::path: std::path::PathBuf
 pub sandbx_auth::AuthError::Io
 pub sandbx_auth::AuthError::Io::path: std::path::PathBuf
 pub sandbx_auth::AuthError::Io::source: core::io::error::Error
@@ -20,6 +23,8 @@ pub sandbx_auth::AuthError::Permissions
 pub sandbx_auth::AuthError::Permissions::mode: u32
 pub sandbx_auth::AuthError::Permissions::path: std::path::PathBuf
 pub sandbx_auth::AuthError::Stdin(core::io::error::Error)
+pub sandbx_auth::AuthError::Symlink
+pub sandbx_auth::AuthError::Symlink::path: std::path::PathBuf
 pub sandbx_auth::AuthError::TtyInput
 impl core::error::Error for sandbx_auth::AuthError
 pub fn sandbx_auth::AuthError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
