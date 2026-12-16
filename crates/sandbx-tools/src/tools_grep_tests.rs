@@ -88,6 +88,17 @@ fn a_cut_window_is_trimmed_inside_its_markers() {
     );
 }
 
+/// The trim stops at the match: a blank pattern in a blank line would trim to nothing.
+#[test]
+fn a_blank_match_survives_the_trim() {
+    let pattern = "    ";
+    let line = format!("{}{}", " ".repeat(3000), "x".repeat(3000));
+
+    let cut = excerpt(&line, 2000, pattern.len());
+
+    assert!(cut.contains(pattern), "the match was trimmed away: {cut:?}");
+}
+
 /// Two-byte filler on an odd offset puts both cuts mid-character unless snapped; slicing
 /// there panics.
 #[test]
