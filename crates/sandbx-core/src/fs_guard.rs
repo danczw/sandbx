@@ -966,7 +966,7 @@ fn listing(dir: OwnedFd) -> io::Result<Listing> {
 fn entries_at(dir: OwnedFd) -> io::Result<(Vec<Dirent>, Option<io::Error>)> {
     let mut dir = nix::dir::Dir::from_fd(dir)?;
 
-    // Converted as read, so the raw `dirent`s, 280 bytes each, never pile up.
+    // Converted as read, so the raw `dirent64`s, 280 bytes each on x86_64, never pile up.
     let read = dir.iter().map(|entry| {
         entry.map(|entry| Dirent {
             name: entry.file_name().to_bytes().to_vec(),
