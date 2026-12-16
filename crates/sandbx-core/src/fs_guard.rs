@@ -372,7 +372,11 @@ impl FsGuard {
                 continue;
             };
 
-            for entry in entries.flatten() {
+            let (entries, unread) = split_unread(entries);
+            // The rest of this directory is unread, so the search cannot claim to be whole.
+            truncated |= unread.is_some();
+
+            for entry in entries {
                 let Ok(file_type) = entry.file_type() else {
                     continue;
                 };
