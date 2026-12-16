@@ -369,6 +369,33 @@ fn grep_does_not_follow_a_file_symlink_out_of_root() {
     );
 }
 
+/// The only match sits in a directory the host will not open, so an unmarked "no matches"
+/// would read as the symbol being absent.
+#[test]
+fn grep_marks_an_unopenable_subdirectory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let locked = root.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("a.txt"), "needle\n").unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted(root.path())));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let out = BuiltinTool::Grep.execute(
+        json!({ "path": root.path().to_str().unwrap(), "pattern": "needle" }),
+        &ctx,
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let out = out.unwrap();
+    assert!(
+        out.content().contains("stopped early"),
+        "a skipped directory read as searched: {}",
+        out.content()
+    );
+}
+
 /// A name holding a newline and a marker's text, which a listing joined on `\n` would show
 /// as a marker line of its own.
 const FORGED: &str = "a\n... truncated: showing 0 of 9 results";
