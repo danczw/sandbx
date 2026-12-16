@@ -1342,8 +1342,9 @@ fn classify(source: io::Error, requested: &Path) -> SandboxError {
 pub struct ReadableWalk {
     /// Readable regular files beneath the root, sorted.
     pub files: Vec<PathBuf>,
-    /// Whether tree was left unvisited: the cap stopped the walk, or a directory could not
-    /// be read to its end.
+    /// Whether tree was left unvisited: the cap stopped the walk, or a directory failed
+    /// partway through its entries. A directory that cannot be opened, or an entry whose
+    /// type cannot be read, is skipped without setting it.
     pub truncated: bool,
 }
 
