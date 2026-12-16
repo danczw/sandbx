@@ -351,7 +351,7 @@ impl FsGuard {
                 }
                 Err(_) => ReadableWalk {
                     files: Vec::new(),
-                    truncated: false,
+                    truncated: true,
                 },
             };
 
@@ -367,8 +367,10 @@ impl FsGuard {
         let mut truncated = false;
 
         'walk: while let Some(dir) = stack.pop() {
-            // An unreadable subdirectory is skipped, not fatal.
+            // An unreadable directory is skipped, not fatal, and marks the walk: unmarked, a
+            // match inside it would read as absent.
             let Ok(entries) = fs::read_dir(&dir) else {
+                truncated = true;
                 continue;
             };
 
@@ -381,6 +383,7 @@ impl FsGuard {
                     break;
                 };
                 let Ok(file_type) = entry.file_type() else {
+                    truncated = true;
                     continue;
                 };
 
@@ -463,17 +466,22 @@ impl FsGuard {
                 None => parent,
                 Some(name) => match open_dir_at(&parent, &name) {
                     Ok(opened) => Arc::new(opened),
-                    // An unreadable subdirectory is skipped, not fatal, as by path.
-                    Err(_) => continue,
+                    // An unreadable subdirectory is skipped and marks the walk, as by path.
+                    Err(_) => {
+                        truncated = true;
+                        continue;
+                    }
                 },
             };
 
             // `try_clone` because listing consumes a descriptor and this one is also the
             // parent its own subdirectories are opened beneath.
             let Ok(for_listing) = dir.try_clone() else {
+                truncated = true;
                 continue;
             };
             let Ok((entries, unread)) = entries_at(for_listing) else {
+                truncated = true;
                 continue;
             };
             // The rest of this directory is unread, so the search cannot claim to be whole.
@@ -506,8 +514,10 @@ impl FsGuard {
                         }
                         files.push(child);
                     }
+                    // An entry of no known type may be a directory with a match in it.
+                    None => truncated = true,
                     // A FIFO with no writer blocks forever, and a device is not a file the
-                    // tools read; an unclassifiable entry is neither descended nor collected.
+                    // tools read: skipped on purpose, so the walk stays whole.
                     _ => {}
                 }
             }
@@ -1342,9 +1352,8 @@ fn classify(source: io::Error, requested: &Path) -> SandboxError {
 pub struct ReadableWalk {
     /// Readable regular files beneath the root, sorted.
     pub files: Vec<PathBuf>,
-    /// Whether tree was left unvisited: the cap stopped the walk, or a directory failed
-    /// partway through its entries. A directory that cannot be opened, or an entry whose
-    /// type cannot be read, is skipped without setting it.
+    /// Whether tree was left unvisited: the cap stopped the walk, or a directory or entry
+    /// could not be read. A FIFO or device is skipped on purpose and does not set it.
     pub truncated: bool,
 }
 
