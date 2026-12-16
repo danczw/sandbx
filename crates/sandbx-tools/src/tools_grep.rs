@@ -89,8 +89,7 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
 const MAX_LINE_BYTES: usize = 1024;
 
 /// `line`, or [`MAX_LINE_BYTES`] of it around the match of `len` bytes at `at`, `...`
-/// marking each end that was cut, trimmed up to the match and no further. Up to 3 bytes
-/// over, to finish a character.
+/// marking each end that was cut, trimmed. Up to 3 bytes over, to finish a character.
 ///
 /// Around the match, not the head: a minified file's match can sit a megabyte in, and a
 /// hit that does not show it reads as a false positive. The trim stops at the match so a
@@ -99,7 +98,7 @@ fn excerpt(line: &str, at: usize, len: usize) -> Cow<'_, str> {
     let (start, end) = window(line, at, len);
     let matched = at..(at + len).min(end);
 
-    // Trimmed inside the markers, each side only up to the match.
+    // Trimmed inside the markers, which a trim of the result could not reach past.
     let before = line[start..matched.start].trim_start();
     let after = line[matched.end..end].trim_end();
     let (from, to) = (matched.start - before.len(), matched.end + after.len());
