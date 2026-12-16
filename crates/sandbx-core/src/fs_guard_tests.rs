@@ -1,6 +1,6 @@
 use super::{
     ESCAPED, FsGuard, Openat2, ReadableWalk, UNRESOLVABLE, collapsed, openat2_support_from,
-    probe_subject, reason, split_unread,
+    probe_subject, reason, split_unread, stat_kind,
 };
 use crate::{Access, SandboxError, SandboxPolicy, VettedPath};
 use std::fs::OpenOptions;
@@ -316,6 +316,26 @@ fn an_unread_entry_is_kept_as_the_first_error() {
 
     assert_eq!(read, [1], "read on past the first failure");
     assert_eq!(unread, Some("first"), "the first failure was not kept");
+}
+
+/// `None` marks a walk partial, so a FIFO classified on the `DT_UNKNOWN` fallback must come
+/// back as one, not as "could not be read".
+#[test]
+fn a_fifo_stats_as_a_fifo() {
+    let root = tempfile::tempdir().expect("a temp dir");
+    nix::unistd::mkfifo(&root.path().join("pipe"), nix::sys::stat::Mode::S_IRWXU).expect("a fifo");
+    let dir = nix::dir::Dir::open(
+        root.path(),
+        nix::fcntl::OFlag::O_RDONLY | nix::fcntl::OFlag::O_DIRECTORY,
+        nix::sys::stat::Mode::empty(),
+    )
+    .expect("the temp dir open");
+
+    assert_eq!(
+        stat_kind(&dir, b"pipe"),
+        Some(nix::dir::Type::Fifo),
+        "a fifo was classified as unreadable"
+    );
 }
 
 /// nix's `readdir` iterator yields the same error forever while `getdents` keeps failing at
