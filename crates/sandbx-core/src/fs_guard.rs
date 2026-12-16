@@ -1358,7 +1358,8 @@ pub struct ReadableWalk {
     /// Readable regular files beneath the root, sorted.
     pub files: Vec<PathBuf>,
     /// Whether tree was left unvisited: the cap stopped the walk, or a directory or entry
-    /// could not be read. A FIFO or device is skipped on purpose and does not set it.
+    /// could not be read. Skipped without setting it: a FIFO, socket or device, on purpose,
+    /// and a symlink that does not resolve inside the grants, which must read as absent.
     pub truncated: bool,
 }
 
