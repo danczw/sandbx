@@ -1049,6 +1049,11 @@ fn stat_kind(dir: &nix::dir::Dir, name: &[u8]) -> Option<nix::dir::Type> {
         libc::S_IFDIR => Some(nix::dir::Type::Directory),
         libc::S_IFREG => Some(nix::dir::Type::File),
         libc::S_IFLNK => Some(nix::dir::Type::Symlink),
+        // Named rather than `None`, which a walk reads as an entry it could not read.
+        libc::S_IFIFO => Some(nix::dir::Type::Fifo),
+        libc::S_IFSOCK => Some(nix::dir::Type::Socket),
+        libc::S_IFCHR => Some(nix::dir::Type::CharacterDevice),
+        libc::S_IFBLK => Some(nix::dir::Type::BlockDevice),
         _ => None,
     }
 }
