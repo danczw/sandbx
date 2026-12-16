@@ -8,6 +8,8 @@
 //!
 //! Two predicates, not one: U+2028 and U+2029 are line breaks rather than nothing, so a
 //! sink that spells `\n` spells them too, and one that keeps `\n` breaks on them (#478).
+//! `sandbx-tools` reads [`line_separator`] for the same reason: a listing joined on `\n`
+//! that broke on one would let a file name forge a line of its own (#545).
 //!
 //! Not `sandbx-core`, which is Linux-only, so a pure-Unicode predicate would be too — and
 //! it would add a terminal-UI → `core` edge. Not `sandbx-tui-transcript`, which would put

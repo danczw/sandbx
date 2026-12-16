@@ -215,7 +215,7 @@ wrappers = ["sandbx-cli", "sandbx-screen", "sandbx-tui-input"]
 
 [[bans.deny]]
 name = "sandbx-text"
-wrappers = ["sandbx-cli", "sandbx-tui-transcript"]
+wrappers = ["sandbx-cli", "sandbx-tools", "sandbx-tui-transcript"]
 
 [[bans.deny]]
 name = "sandbx-event"

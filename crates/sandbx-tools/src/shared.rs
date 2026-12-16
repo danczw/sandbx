@@ -251,16 +251,15 @@ impl Hits {
     }
 }
 
-/// `result` with every control character but tab escaped, and U+2028 and U+2029, so it
-/// renders as one line.
+/// `result` with every control character but tab escaped, and every
+/// [`sandbx_text::line_separator`], so it renders as one line.
 ///
 /// A name is any bytes but `/` and NUL: one holding a newline and a marker's text would
-/// otherwise read as a marker, or as two results. U+2028 and U+2029 are not control
-/// characters, but renderers break lines at them. Tab is kept because source lines hold
+/// otherwise read as a marker, or as two results. Tab is kept because source lines hold
 /// it. A name with a literal `\n` in it reads the same, which costs an exact name and
 /// cannot forge a line.
 fn one_line(result: String) -> String {
-    let escaped = |c: char| (c.is_control() && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}');
+    let escaped = |c: char| (c.is_control() && c != '\t') || sandbx_text::line_separator(c);
     if !result.contains(escaped) {
         return result;
     }

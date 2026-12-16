@@ -1889,6 +1889,7 @@ name = "sandbx-tools"
 version = "0.1.0-alpha.27"
 dependencies = [
  "sandbx-core",
+ "sandbx-text",
  "schemars",
  "serde",
  "serde_json",
