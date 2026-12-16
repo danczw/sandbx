@@ -466,10 +466,11 @@ impl FsGuard {
             let Ok(for_listing) = dir.try_clone() else {
                 continue;
             };
-            // An unreadable entry is skipped, as an unreadable subdirectory is.
-            let Ok((entries, _)) = entries_at(for_listing) else {
+            let Ok((entries, unread)) = entries_at(for_listing) else {
                 continue;
             };
+            // The rest of this directory is unread, so the search cannot claim to be whole.
+            truncated |= unread.is_some();
 
             for Dirent { name, kind } in entries {
                 let child = at.join(OsStr::from_bytes(&name));
@@ -959,23 +960,21 @@ fn listing(dir: OwnedFd) -> io::Result<Listing> {
 /// `None` out means the type could not be established at all, which every caller reads as
 /// neither a directory to descend nor a file to collect — the safe answer for both.
 ///
-/// The entries read, and the first `dirent` that could not be: the walk skips one, as the
-/// by-path walk does, and [`listing`] refuses on it, as [`listing_by_path`] does.
+/// The entries read before the first `dirent` that could not be, and its error: the walk
+/// marks itself cut short on one, and [`listing`] refuses on it, as [`listing_by_path`]
+/// does.
 fn entries_at(dir: OwnedFd) -> io::Result<(Vec<Dirent>, Option<io::Error>)> {
     let mut dir = nix::dir::Dir::from_fd(dir)?;
 
-    let (read, unread) = split_unread(dir.iter());
-    let mut entries = Vec::new();
-    for entry in read {
-        let name = entry.file_name().to_bytes().to_vec();
-        if name == b"." || name == b".." {
-            continue;
-        }
-        entries.push(Dirent {
-            name,
+    // Converted as read, so the raw `dirent`s, 280 bytes each, never pile up.
+    let read = dir.iter().map(|entry| {
+        entry.map(|entry| Dirent {
+            name: entry.file_name().to_bytes().to_vec(),
             kind: entry.file_type(),
-        });
-    }
+        })
+    });
+    let (mut entries, unread) = split_unread(read);
+    entries.retain(|entry| entry.name != b"." && entry.name != b"..");
 
     for entry in &mut entries {
         if entry.kind.is_none() {
@@ -985,20 +984,19 @@ fn entries_at(dir: OwnedFd) -> io::Result<(Vec<Dirent>, Option<io::Error>)> {
     Ok((entries, unread.map(io::Error::from)))
 }
 
-/// Every `Ok` of `items`, and the first `Err`. Later errors are dropped: the first is what a
-/// caller refusing on it reports.
+/// The `Ok`s of `items` up to its first `Err`, and that `Err`.
+///
+/// Stops there, as `std`'s `ReadDir` does: nix's `readdir` iterator yields the same error
+/// for as long as `getdents` keeps failing at one offset, so reading on would never end.
 fn split_unread<T, E>(items: impl Iterator<Item = Result<T, E>>) -> (Vec<T>, Option<E>) {
     let mut read = Vec::new();
-    let mut unread = None;
     for item in items {
         match item {
             Ok(value) => read.push(value),
-            Err(error) => {
-                unread.get_or_insert(error);
-            }
+            Err(error) => return (read, Some(error)),
         }
     }
-    (read, unread)
+    (read, None)
 }
 
 /// A directory the descriptor walk has yet to list.
@@ -1337,7 +1335,8 @@ fn classify(source: io::Error, requested: &Path) -> SandboxError {
 pub struct ReadableWalk {
     /// Readable regular files beneath the root, sorted.
     pub files: Vec<PathBuf>,
-    /// Whether the cap stopped the walk with tree left unvisited.
+    /// Whether tree was left unvisited: the cap stopped the walk, or a directory could not
+    /// be read to its end.
     pub truncated: bool,
 }
 
