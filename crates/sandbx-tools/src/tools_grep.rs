@@ -74,7 +74,7 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
             if let Some(at) = line.find(&input.pattern) {
                 hits.push(|| {
                     let shown = excerpt(line, at, input.pattern.len());
-                    format!("{}:{}: {}", file.display(), number + 1, shown.trim())
+                    format!("{}:{}: {shown}", file.display(), number + 1)
                 });
             }
         }
@@ -89,13 +89,33 @@ pub(crate) fn execute(input: GrepInput, ctx: &ExecutionContext) -> Result<ToolOu
 const MAX_LINE_BYTES: usize = 1024;
 
 /// `line`, or [`MAX_LINE_BYTES`] of it around the match of `len` bytes at `at`, `...`
-/// marking each end that was cut. Up to 3 bytes over, to finish a character.
+/// marking each end that was cut, trimmed up to the match and no further. Up to 3 bytes
+/// over, to finish a character.
 ///
 /// Around the match, not the head: a minified file's match can sit a megabyte in, and a
-/// hit that does not show it reads as a false positive.
+/// hit that does not show it reads as a false positive. The trim stops at the match so a
+/// blank pattern is not trimmed out of its own hit.
 fn excerpt(line: &str, at: usize, len: usize) -> Cow<'_, str> {
+    let (start, end) = window(line, at, len);
+    let matched = at..(at + len).min(end);
+
+    // Trimmed inside the markers, each side only up to the match.
+    let before = line[start..matched.start].trim_start();
+    let after = line[matched.end..end].trim_end();
+    let (from, to) = (matched.start - before.len(), matched.end + after.len());
+
+    if start == 0 && end == line.len() {
+        return Cow::Borrowed(&line[from..to]);
+    }
+    let head = if start > 0 { "..." } else { "" };
+    let tail = if end < line.len() { "..." } else { "" };
+    Cow::Owned(format!("{head}{}{tail}", &line[from..to]))
+}
+
+/// Where [`excerpt`]'s window starts and ends: the whole line if it fits.
+fn window(line: &str, at: usize, len: usize) -> (usize, usize) {
     if line.len() <= MAX_LINE_BYTES {
-        return Cow::Borrowed(line);
+        return (0, line.len());
     }
 
     let slack = MAX_LINE_BYTES.saturating_sub(len) / 2;
@@ -105,11 +125,7 @@ fn excerpt(line: &str, at: usize, len: usize) -> Cow<'_, str> {
     // `start` rounded down would drag `end` back into the match.
     let start = ceil_boundary(line, from);
     let end = ceil_boundary(line, (start + MAX_LINE_BYTES).min(line.len()));
-
-    let head = if start > 0 { "..." } else { "" };
-    let tail = if end < line.len() { "..." } else { "" };
-    // Trimmed inside the markers: the caller's trim cannot reach past a `...`.
-    Cow::Owned(format!("{head}{}{tail}", line[start..end].trim()))
+    (start, end)
 }
 
 /// The nearest character boundary at or after `index`, which is at most `line.len()`.
