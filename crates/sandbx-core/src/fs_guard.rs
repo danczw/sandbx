@@ -372,11 +372,14 @@ impl FsGuard {
                 continue;
             };
 
-            let (entries, unread) = split_unread(entries);
-            // The rest of this directory is unread, so the search cannot claim to be whole.
-            truncated |= unread.is_some();
-
+            // Read lazily, not through `split_unread`: the cap below stops the read
+            // mid-directory, so a huge one is never held whole.
             for entry in entries {
+                // The rest of this directory is unread, so the search cannot claim to be whole.
+                let Ok(entry) = entry else {
+                    truncated = true;
+                    break;
+                };
                 let Ok(file_type) = entry.file_type() else {
                     continue;
                 };
