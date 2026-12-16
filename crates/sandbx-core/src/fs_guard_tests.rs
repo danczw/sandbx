@@ -314,6 +314,18 @@ fn an_unread_entry_is_kept_as_the_first_error() {
 
     let (read, unread) = split_unread(items.into_iter());
 
-    assert_eq!(read, [1, 2], "a readable entry was dropped");
+    assert_eq!(read, [1], "read on past the first failure");
     assert_eq!(unread, Some("first"), "the first failure was not kept");
+}
+
+/// nix's `readdir` iterator yields the same error forever while `getdents` keeps failing at
+/// one offset, so reading on past it never ends.
+#[test]
+fn a_failing_readdir_ends_the_read() {
+    let items = std::iter::once(Ok(1)).chain(std::iter::repeat(Err("again")));
+
+    let (read, unread) = split_unread(items);
+
+    assert_eq!(read, [1], "an entry before the failure was dropped");
+    assert_eq!(unread, Some("again"), "the failure was not kept");
 }
