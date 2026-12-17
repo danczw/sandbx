@@ -186,17 +186,19 @@ outright; the x32 ABI is refused wholesale.
   or command and shows each argument cut at 512 characters, with no way to see
   the rest ([#169](https://github.com/danczw/sandbx/issues/169),
   [#539](https://github.com/danczw/sandbx/issues/539)); `agent-run` refuses to
-  start without a terminal. The model's text can still print a line that looks
-  like sandbx's own: newlines pass, and a piped stdout gets control characters
-  raw, and a pipe into a program drawing on the same terminal (`| cat`) can
-  erase earlier lines. Under `tui`, without the kitty keyboard protocol, a held
-  key's first repeat can answer where the terminal's repeat delay exceeds 700
-  ms. A terminal lost mid-run refuses
-  the pending call and exits 3
+  start without a terminal. Each question line opens with `sandbx:` in inverse
+  video, which the stripped arguments cannot produce, and under `tui` keys typed
+  before the question is drawn, or within 700 ms of it or of the last key, are
+  discarded. The model's text can still print a line that looks like sandbx's
+  own: newlines pass, and a piped stdout gets control characters raw, and a pipe
+  into a program drawing on the same terminal (`| cat`) can erase earlier lines.
+  Under `tui`, without the kitty keyboard protocol, a held key's first repeat
+  can answer where the terminal's repeat delay exceeds 700 ms. A terminal lost
+  mid-run refuses the pending call and exits 3
   ([#218](https://github.com/danczw/sandbx/issues/218),
   [#264](https://github.com/danczw/sandbx/issues/264)); a command line sandbx
-  would not take exits 64 first, so no run's code is reached by mistyping a
-  flag ([#265](https://github.com/danczw/sandbx/issues/265)). The model is told the
+  would not take exits 64 first, so no run's code is reached by mistyping a flag
+  ([#265](https://github.com/danczw/sandbx/issues/265)). The model is told the
   granted roots as absolute host paths. Only the sandbox bounds where an
   approved tool reaches
   ([context/decision-approval-gate.md](context/decision-approval-gate.md)).
@@ -204,8 +206,11 @@ outright; the x32 ABI is refused wholesale.
   prompts, replies, and every tool call's arguments and output as JSON lines
   under `$XDG_STATE_HOME/sandbx/sessions`, else
   `~/.local/state/sandbx/sessions`: a secret any tool read is in it, with no
-  encryption, redaction, expiry or deletion. A call still running when a turn
-  stops is stored with its output withheld; what it did still stands
+  encryption, redaction, expiry or deletion. A stop while the model is still
+  writing loses that round, text you already saw included, and one before the
+  first round finishes stores nothing. A call still running when a turn stops is
+  stored with its output withheld; what it did still stands. A failed turn keeps
+  only the rounds whose calls were answered
   ([#271](https://github.com/danczw/sandbx/issues/271),
   [#548](https://github.com/danczw/sandbx/issues/548)). Enforced: directory
   `0700`, file `0600`, a resume refused when another user can write or owns
