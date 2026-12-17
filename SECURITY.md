@@ -614,65 +614,34 @@ one is filed, that sentence changes with it.
 
 ## Not vulnerabilities
 
-Documented behaviour; reports of these will be closed as such:
+Documented behaviour, closed as such: anything under *What sandbx does not
+claim*, and:
 
-- Network reachable after you passed `--allow-network`, including any host on an
-  allowlisted port, name resolution *failing*, `bind` refused on an unlisted port,
-  and host loopback reachable: *A port allowlist is not a destination allowlist*.
-- A command reading a variable you passed with `--allow-env`, value whole, or one
-  of the startup set (`PATH`, `HOME`, `TERM`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`)
-  the CLI grants: *A variable you pass through is passed in full*.
-- An agent subcommand refusing `--allow-env ANTHROPIC_API_KEY` even when the
-  variable is unset, the flag being a statement of intent either way; and
-  `sandbox-run` continuing to pass it.
-- A path grant refused for reaching the session store or the credential file,
-  `--allow-read ~` and `--allow-read /` included, on any axis and on a host with
-  nothing stored; and every run refused while `HOME`, `XDG_STATE_HOME` or
-  `XDG_CONFIG_HOME` sits under `/usr`, `/bin`, `/lib` or `/lib64`. The spelling
-  verdict comes from the flags, not the disk; the mount table and a hard link
-  only add refusals, for a second spelling that exists on this host: *What sandbx
+- A command using what it was granted: reading or executing under
+  `--allow-read`, the system binaries granted by default, a variable from
+  `--allow-env` or the CLI's startup set (`PATH`, `HOME`, `TERM`, `LANG`,
+  `LC_ALL`, `LC_CTYPE`, `TZ`), and with no path flag the working directory, read
+  and write.
+- A command *reading* a path the CLI granted write on. The CLI grants read with
+  write; the library keeps them apart (`SandboxPolicy::allow_write`).
+- Under a path flag, the command starting in the first *directory* granted
+  write, else read, else in sandbx's own working directory.
+- A path grant refused for reaching sandbx's own state, on a host with nothing
+  stored too, and every run refused while `HOME`, `XDG_STATE_HOME` or
+  `XDG_CONFIG_HOME` sits under `/usr`, `/bin`, `/lib` or `/lib64`: *What sandbx
   keeps for itself is out of a grant's reach*.
-- No core dump of sandbx itself, and `gdb -p` or `strace -p` against a running
-  sandbx being refused: the cost of clearing the harness's own dumpable flag.
-- A command reading or executing files under a path you granted with
-  `--allow-read`, system binaries granted by default included.
-- A tool error reporting that a file does not exist, where the path you asked for
-  is inside a root you granted, already yours to enumerate with `ls`. Outside
-  every granted root, absence and refusal stay indistinguishable.
-
-  A symlink *inside* the grant does not widen that. An in-grant name pointing out
-  of the roots is in the grant only by its spelling: the six in-process tools
-  refuse it as out of bounds whether its target exists, is missing, or sits
-  behind an unreadable directory, so the refusal reports nothing about a path you
-  did not grant ([#187](https://github.com/danczw/sandbx/issues/187)). A symlink
-  loop is refused the same way. `bash` needs no symlink: Landlock has no access
-  right over path resolution, so `test -e` answers for any path already.
-- A command *reading* a path the CLI granted write on, typed or derived. The CLI
-  grants read alongside write either way; the library keeps the axes separate, so
-  a write-only drop directory is still expressible through
-  `SandboxPolicy::allow_write`.
-- A command reading or writing the directory you ran `sandbx` from, when you
-  passed no path flag: *It is default-deny*. Under a path flag the command does
-  not start there: it starts in the first *directory* the policy grants write
-  on, else the first it grants read on, and inherits sandbx's own only where the
-  policy names no directory at all.
-- An agent running a tool call the gate approved, including one a prompt
-  injection induced, which without `--approve call` means any call to a tool
-  approved for the run. The sandbox bounds it, not the asking: *Approval is not
-  enforcement*.
-- Refusal to run on a kernel older than 6.10, on one with Landlock disabled at
-  boot, or where unprivileged user namespaces are disabled, since the PID
-  namespace that bounds a command's descendants needs one whatever the policy
-  says. And failure to *build* for a non-Linux target. All fail-closed, as
-  intended.
-- A command surviving its *supervisor* being killed mid-run on an untimed call,
-  where no group kill fires and the init's parent death signal is the only path,
-  on a kernel that does not deliver it. The same holds for the harness being
-  killed, which leaves the outer stage's signal as the only path on any call
-  ([#540](https://github.com/danczw/sandbx/issues/540)).
-  [#272](https://github.com/danczw/sandbx/issues/272) measured the signal armed
-  and undelivered on WSL2; on mainline Linux the survivor it found was the
-  command shedding its own signal, which the init closes, and an armed signal is
-  delivered. A survivor is still fully confined (Landlock, seccomp and the
-  namespaces are irreversible and inherited), so it is unreaped, not
-  unrestricted.
+- An agent subcommand refusing `--allow-env ANTHROPIC_API_KEY` while the
+  variable is unset; `sandbox-run` passing it.
+- A tool reporting a missing file inside a granted root. Outside every root,
+  absence and refusal look the same: an in-grant symlink pointing out is refused
+  whatever its target, and a loop likewise
+  ([#187](https://github.com/danczw/sandbx/issues/187)). `bash` can `test -e`
+  any path, since Landlock does not govern path resolution.
+- No core dump of sandbx itself, and `gdb -p` or `strace -p` against it refused.
+- Refusal on a kernel older than 6.10, with Landlock disabled, or without
+  unprivileged user namespaces; failure to build for a non-Linux target.
+- A command outliving a killed supervisor (on an untimed call) or harness, on a
+  kernel that does not deliver the parent death signal
+  ([#540](https://github.com/danczw/sandbx/issues/540); WSL2 per
+  [#272](https://github.com/danczw/sandbx/issues/272)). The survivor stays
+  confined: unreaped, not unrestricted.
