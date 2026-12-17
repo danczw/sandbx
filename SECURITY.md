@@ -2,7 +2,7 @@
 
 sandbx confines what an AI agent can do, so a weakness in that boundary is a bug
 in the product. What is claimed, what is not, and how to report what it missed.
-The mechanism behind each line is in `context/` and the crate docs it links.
+The mechanism behind each line is in `context/` and the crate docs.
 
 ## Reporting a vulnerability
 
@@ -36,7 +36,7 @@ through `SandboxedCommand`:
 | entry point | SHA-256 over the descriptor the helper execs, when `--pin-sha256` names a digest | the bytes of the one program sandbx executes, not what it spawns. A mismatch, a `#!` script, or a program granted execute but not read refuses the run before anything executes ([context/decision-helper-audit-channel.md](context/decision-helper-audit-channel.md)) |
 | network | an empty network namespace; or, with a port allowlist, Landlock TCP port rules plus seccomp denial of UDP, raw sockets, non-TCP stream protocols, IP-tunnelling families, `TCP_ULP` conversion, TCP Fast Open | IP egress and abstract unix sockets when network is withheld; IP connect and bind narrowed to the allowlisted TCP ports when granted per port |
 | name resolution | with `--allow-dns NAME`: a `hosts` resolved before the command starts, an `nsswitch.conf` with no `dns` source and a nameserver-less `resolv.conf`, bind-mounted read-only over `/etc` | which names resolve, not which hosts are reachable; an unlisted name fails at once, with no nameserver left to ask. See *[What `--allow-dns` bounds](#what---allow-dns-bounds)* |
-| unix sockets | seccomp-bpf on `socket(AF_UNIX)` and a connectionless `socketpair(AF_UNIX)`; Landlock `ResolveUnix` on granted paths from ABI V9 (Linux 7.1) | whether the command may open a unix socket reaching outside itself: one boolean, never a chosen path. Which socket it may dial is bounded at V9 only |
+| unix sockets | seccomp-bpf on `socket(AF_UNIX)` and a connectionless `socketpair(AF_UNIX)`; Landlock `ResolveUnix` on granted paths from ABI V9 (Linux 7.1) | whether the command may open a unix socket reaching outside itself: one boolean, never a chosen path. A connected `socketpair` is allowed, both halves inside. Which socket it may dial is bounded at V9 only |
 | environment | `env_clear`, a name allowlist (`SandboxPolicy::allow_env`), then the constants `SandboxPolicy::imposed_env` sets | which variables the command inherits: everything unnamed is dropped at every spawn stage |
 | descriptors | the innermost helper stage closes every descriptor above stderr before installing seccomp and Landlock; a descriptor table it cannot list refuses the run | the command inherits stdin, stdout and stderr only, so a descriptor the harness inherited without `CLOEXEC` does not cross. One passed on purpose (a make jobserver, systemd's `LISTEN_FDS`) is closed too |
 | syscalls | seccomp-bpf | a denylist, plus a foreign architecture killed outright. See *[The syscall denylist](#the-syscall-denylist)* |
@@ -117,7 +117,7 @@ outright; the x32 ABI is refused wholesale.
   unless each rule's descriptor reads back as the granted spelling and that
   pair, and `FsGuard` re-checks the root on every access. A granted directory
   replaced by `rename(2)` is refused; a granted name that became a symlink is a
-  root to neither layer
+  root to neither layer, though both follow it
   ([context/decision-policy.md](context/decision-policy.md)).
 
 ## What sandbx does *not* claim
@@ -161,9 +161,9 @@ outright; the x32 ABI is refused wholesale.
   ([context/decision-policy.md](context/decision-policy.md#a-grant-names-an-object-not-a-name)).
 - **Write access to a project tree is write access to what you run in it next.**
   `.git/hooks/*`, `.git/config`, `.cargo/config.toml`, `Makefile`,
-  `package.json` scripts, `rust-toolchain`, or `sandbx` itself in an install
-  prefix run unconfined at your next `git commit` or `cargo build`. Grant read;
-  keep write to a scratch directory.
+  `package.json` scripts, `rust-toolchain`, or `sandbx` itself in a build tree
+  or install prefix run unconfined at your next `git commit` or `cargo build`.
+  Grant read; keep write to a scratch directory.
 - **A pin covers the entry point, not the code the run executes.** After the
   pinned `execve` the program may run anything the filesystem policy permits,
   the default `/usr`, `/bin`, `/lib`, `/lib64` included; a pinned `python3` does
@@ -188,9 +188,15 @@ outright; the x32 ABI is refused wholesale.
   [#539](https://github.com/danczw/sandbx/issues/539)); `agent-run` refuses to
   start without a terminal. The model's text can still print a line that looks
   like sandbx's own: newlines pass, and a piped stdout gets control characters
-  raw. A terminal lost mid-run refuses the pending call and exits 3
+  raw, and a pipe into a program drawing on the same terminal (`| cat`) can
+  erase earlier lines. Under `tui`, without the kitty keyboard protocol, a held
+  key's first repeat can answer where the terminal's repeat delay exceeds 700
+  ms. A terminal lost mid-run refuses
+  the pending call and exits 3
   ([#218](https://github.com/danczw/sandbx/issues/218),
-  [#264](https://github.com/danczw/sandbx/issues/264)). The model is told the
+  [#264](https://github.com/danczw/sandbx/issues/264)); a command line sandbx
+  would not take exits 64 first, so no run's code is reached by mistyping a
+  flag ([#265](https://github.com/danczw/sandbx/issues/265)). The model is told the
   granted roots as absolute host paths. Only the sandbox bounds where an
   approved tool reaches
   ([context/decision-approval-gate.md](context/decision-approval-gate.md)).
@@ -227,17 +233,26 @@ outright; the x32 ABI is refused wholesale.
   `find`, which run on until done or exit; a running `write` or `edit`
   completes. Nothing already done is undone
   ([#26](https://github.com/danczw/sandbx/issues/26)).
+- **A bound on the harness's own loop is not a containment claim.**
+  [`TurnLimits`](crates/sandbx-turn/src/turn.rs) caps model requests and
+  streaming time per turn: sandbx's own work, not what a command can reach.
+- **A command killed by a signal reports as exit `128 + n`, not as signalled**,
+  since the status passes through the namespace's init.
 - **A port allowlist is not a destination allowlist.** `--allow-network 443`
   reaches port 443 on every host: Landlock matches ports only, and seccomp
-  cannot read `connect`'s address. Per-host enforcement is declined
-  ([#512](https://github.com/danczw/sandbx/issues/512)), and `--allow-dns` does
-  not bound destinations either
+  cannot read `connect`'s address. Per-host enforcement is declined: a seccomp
+  notifier bounds addresses, not hosts, and a proxy is cooperation, not
+  enforcement ([#512](https://github.com/danczw/sandbx/issues/512)); and
+  `--allow-dns` does not bound destinations either
   ([#145](https://github.com/danczw/sandbx/issues/145)). Under a port list name
   resolution, QUIC, HTTP/3, `ping` and kTLS fail; README's *Resolving a name*
-  has two ways round the first. It is also wider locally than no network: the
-  command joins the host's network namespace, so host loopback on an allowlisted
-  port is reachable, and the host's abstract unix sockets sit behind only the
-  `AF_UNIX` denial. `bind` is refused on every unlisted port, `bind(0)` included
+  has two ways round the first, one of which leaves every name resolvable. It
+  stops a command reaching an SSH port or a database, not one exfiltrating over
+  HTTPS. It is also wider locally than no network: the command joins the host's
+  network namespace, so host loopback on an allowlisted port is reachable, and
+  the host's abstract unix sockets sit behind only the `AF_UNIX` denial, which
+  `--allow-unix-sockets` lifts. `bind` is refused on every unlisted port,
+  `bind(0)` included
   ([context/decision-port-allowlist.md](context/decision-port-allowlist.md)).
 - **Unix sockets are all-or-nothing.** `--allow-unix-sockets` grants every
   pathname socket the command can reach: an ssh-agent, a docker socket, the
@@ -254,12 +269,12 @@ outright; the x32 ABI is refused wholesale.
   same-uid process's `environ` stays readable through a `/proc` grant.
 - **A stored credential is protected from other users, not from the agent.**
   `auth login` writes `$XDG_CONFIG_HOME/sandbx/credentials.toml` at `0600` in a
-  `0700` directory, and sandbx refuses to read it if either is wider; rotate
-  rather than `chmod`. `auth logout` removes a key from a too-wide file unless
-  it is linked, and both refuse a symlinked or hard-linked file. The key is
-  plaintext, readable by your uid and root. Grants reaching it are refused
-  ([#184](https://github.com/danczw/sandbx/issues/184)); a hard link to it
-  inside a granted tree is not detected. Anything running as you outside
+  `0700` directory, and sandbx refuses to read it if either has a group or other
+  bit set; rotate rather than `chmod`. `auth logout` removes a key from a
+  too-wide file unless it is linked, and both refuse a symlinked or hard-linked
+  file. The key is plaintext, readable by your uid and root. Grants reaching it
+  are refused ([#184](https://github.com/danczw/sandbx/issues/184)); a hard link
+  to it inside a granted tree is not detected. Anything running as you outside
   sandbx can read it.
 - **The policy is visible to the command.** `/proc` inside the sandbox is the
   host's, not remounted for the PID namespace, so it shows host PIDs, and the
@@ -279,9 +294,11 @@ outright; the x32 ABI is refused wholesale.
 - **The sandboxed command is not non-dumpable.** `execve` resets the flag, so it
   has no ptrace-attach protection; `RLIMIT_CORE=0` still suppresses core dumps.
 - **A release archive's provenance says which run published it**, not that the
-  build is trustworthy: the runner image, the toolchain and `musl-tools` are
-  outside it, and it protects only users who run `gh attestation verify` with
-  `--signer-workflow`. The `.sha256` beside each archive detects corruption only.
+  build is trustworthy: a compromised build is attested all the same, and the
+  runner image, the toolchain and `musl-tools` are outside it. sandbx checks
+  nothing on download; it protects only users who run `gh attestation verify`
+  with `--signer-workflow`, on releases from `v0.1.0-alpha.26` on. The `.sha256`
+  beside each archive detects corruption only.
 
 ## Known weaknesses
 
@@ -308,8 +325,8 @@ one is filed, that sentence changes with it.
 
 ## Not vulnerabilities
 
-Documented behaviour, closed as such: anything under *What sandbx does not
-claim*, and:
+Documented behaviour, closed as such: the behaviour each non-claim above
+describes, and:
 
 - A command using what it was granted: reading or executing under
   `--allow-read`, the system binaries granted by default, a variable from
@@ -328,7 +345,7 @@ claim*, and:
   variable is unset; `sandbox-run` passing it.
 - A tool reporting a missing file inside a granted root. Outside every root,
   absence and refusal look the same: an in-grant symlink pointing out is refused
-  whatever its target, and a loop likewise
+  by the in-process tools whatever its target, and a loop likewise
   ([#187](https://github.com/danczw/sandbx/issues/187)). `bash` can `test -e`
   any path, since Landlock does not govern path resolution.
 - No core dump of sandbx itself, and `gdb -p` or `strace -p` against it refused.
