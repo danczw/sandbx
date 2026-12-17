@@ -36,7 +36,7 @@ through `SandboxedCommand`:
 | network | an empty network namespace; or, with a port allowlist, Landlock TCP port rules plus seccomp denial of UDP, raw sockets, non-TCP stream protocols, IP-tunnelling families, `TCP_ULP` conversion, TCP Fast Open | IP egress and abstract unix sockets when network is withheld; IP connect and bind narrowed to the allowlisted TCP ports when granted per port |
 | name resolution | with `--allow-dns NAME`: the files every resolver reads (a `hosts` sandbx resolved before the command started, `nsswitch.conf` with no `dns` source, a nameserver-less `resolv.conf`) bind-mounted read-only over `/etc` in the command's own mount namespace | which names resolve, not which hosts are reachable. An unlisted name fails immediately rather than by timeout, and no nameserver is left to ask instead. See *[What `--allow-dns` bounds](#what---allow-dns-bounds)* |
 | unix sockets | seccomp-bpf on `socket(AF_UNIX)` and on a connectionless `socketpair(AF_UNIX)`, plus Landlock `ResolveUnix` on every granted path from ABI V9 (Linux 7.1) | whether the command may open a unix socket that reaches anything outside itself: one boolean, never a chosen path. A connected `socketpair` is allowed: both halves are inside the sandbox, and neither can be re-aimed at a host socket. *Which* pathname socket it may dial is bounded by the filesystem policy at V9 only. See *[What sandbx does not claim](#what-sandbx-does-not-claim)* |
-| environment | `env_clear` plus a name allowlist on the policy (`SandboxPolicy::allow_env`), then the constants `SandboxPolicy::imposed_env` sets | which variables the command *inherits*: everything unnamed is dropped at every spawn stage, so a secret in the harness's own environment does not cross. The child holds the allowlist plus compile-time constants, such as `RES_OPTIONS=use-vc` under `--dns-over-tcp` with no `--allow-env` naming it. `permits_env` (allowlisted or imposed) is both the set `spawn::command` builds and the predicate the helper's inherited-environment check asks |
+| environment | `env_clear` plus a name allowlist on the policy (`SandboxPolicy::allow_env`), then the constants `SandboxPolicy::imposed_env` sets | which variables the command *inherits*: everything unnamed is dropped at every spawn stage, so a secret in the harness's own environment does not cross. The child holds the allowlist plus compile-time constants, such as `RES_OPTIONS=use-vc` under `--dns-over-tcp` with no `--allow-env` naming it. |
 | descriptors | the innermost helper stage closes every descriptor above stderr before installing seccomp and Landlock, keeping only its own `CLOEXEC` copy of the audit channel; a descriptor table it cannot list refuses the run | which open files the command *inherits*: stdin, stdout and stderr, nothing else. Otherwise a descriptor the harness inherited without `CLOEXEC` (a shell's `exec 3<file`, a CI runner's socket) would cross with no grant naming it, since Landlock checks an open and not a held descriptor, and an inherited unix socket would sidestep the `socket(AF_UNIX)` denial. A descriptor passed on purpose is closed too: a make jobserver named in an allowlisted `MAKEFLAGS`, or systemd's `LISTEN_FDS`, does not arrive |
 | syscalls | seccomp-bpf | a denylist (process inspection, namespace manipulation, mounting, loading code into the kernel, the keyring, `io_uring`, `userfaultfd`, `memfd_create`, whole-host state) plus a foreign architecture killed outright. See *[The syscall denylist](#the-syscall-denylist)* |
 | process state | prctl, rlimit, capset | `no_new_privs`, `RLIMIT_CORE=0`, empty effective/permitted/inheritable/ambient capability sets (bounding set best-effort, see below) |
@@ -110,9 +110,8 @@ the architecture the filter gates on.
   *no* path flag, read **and write** on the working directory, which any path
   flag replaces rather than adds to. That derived default refuses six shapes of
   working directory outright rather than deriving a narrower root; the
-  `sandbx-grants` crate documentation lists all six and why, and `vetted_root`'s
-  six arms implement them. What the write grant means for files executed
-  *later* is a non-claim below.
+  `sandbx-grants` crate documentation lists all six and why. What the write
+  grant means for files executed *later* is a non-claim below.
 - **Grants do not widen each other, with one named exception.** Read does not
   confer execute; write confers neither read nor execute, so a write-only drop
   directory stays unreadable on both enforcement layers. That is per *grant*: the
@@ -180,10 +179,7 @@ the architecture the filter gates on.
   `/proc/self/exe` on every run, and under `--allow-dns` the host's
   `/etc/nsswitch.conf` plus whatever `getaddrinfo` touches resolving each
   allowlisted name; it writes the identity maps that make the user namespace
-  usable, and renders and binds the files the command reads as `/etc`. These
-  reads cannot move to the confined stage: the lookups build the bound `hosts`
-  file, so they precede the bind, and the bind needs the mount namespace the
-  unshare creates.
+  usable, and renders and binds the files the command reads as `/etc`.
 - **A dependency is not contained.** Anything linked into the binary runs with the
   harness's privileges, not a tool's.
 - **The sandbox helper is reached by inode, not by name.** Re-exec goes through
@@ -225,18 +221,18 @@ the architecture the filter gates on.
   policy, left to be read off those.
 
   In those cases the window is a few syscalls wide for the four single-path
-  tools (`edit` confirms twice, `crate::read_file` then `open_write` once the
-  match is known unique) and the whole traversal for `find` and `grep`, whose
-  walk confirms its root once and then descends. `grep`'s per-file size test is
-  taken on the handle it is about to read in either shape, so the measurement and
-  the read cannot name different files, and it reaches the trail like any other
-  access ([#275](https://github.com/danczw/sandbx/issues/275)). The confirmation
-  stays in all three cases: it is the only layer that can refuse a root the
-  operator's name no longer holds. The bare `check_read` and `check_write` bound
-  nothing after the measurement; no tool uses them. One false positive comes with
-  the pin: a filesystem with no backing block device takes an anonymous
-  `st_dev`, allocated per mount, so a granted tree on a network or autofs mount
-  that remounts mid-session is refused until the policy is rebuilt.
+  tools (`edit` confirms twice, before reading and before writing) and the whole
+  traversal for `find` and `grep`, whose walk confirms its root once and then
+  descends. `grep`'s per-file size test is taken on the handle it is about to
+  read in either shape, so the measurement and the read cannot name different
+  files, and it reaches the trail like any other access
+  ([#275](https://github.com/danczw/sandbx/issues/275)). The confirmation stays
+  in all three cases: it is the only layer that can refuse a root the operator's
+  name no longer holds. The bare `check_read` and `check_write` bound nothing
+  after the measurement; no tool uses them. One false positive comes with the
+  pin: a filesystem with no backing block device takes an anonymous `st_dev`,
+  allocated per mount, so a granted tree on a network or autofs mount that
+  remounts mid-session is refused until the policy is rebuilt.
 - **`read`, `write` and `edit` read and write regular files only.** Each opens
   with `O_NONBLOCK`, `fstat`s the handle it holds, and refuses a directory, FIFO,
   socket or device inside a granted root as `not a regular file`, so a FIFO the
@@ -245,18 +241,17 @@ the architecture the filter gates on.
   refusal comes after the open: a device node in a granted root is opened, with
   `O_NOCTTY`, so a driver that acts on open or close (a tape rewinding, a
   watchdog arming) still does.
-- **The pin cannot see a reused inode, though the access no longer rests on it.**
-  An inode number is free once what held it is unlinked, and whether it is
+- **The pin cannot see a reused inode, though the access no longer rests on
+  it.** An inode number is free once what held it is unlinked, and whether it is
   reused is the filesystem's business, unspecified; on ext4, measured, a
   directory re-created at the same name got the number back every time. So a
   granted directory *deleted and re-created* can compare equal on both layers
-  although nothing the harness judged is left. That is the pin's floor, not a gap
-  in how it is checked: telling it from a swap needs a creation time or a
-  generation number beside the pair. Where the access resolves beneath a held
-  descriptor it reaches the object that descriptor holds, so the reused number
-  fools the *verdict* but not the access; in the three by-path cases above it
-  fools both. It takes the same write access to the granted root's parent a
-  `rename(2)` substitution does. Figures, and the host they were measured on:
+  although nothing the harness judged is left. That is the pin's floor, not a
+  gap in how it is checked. Where the access resolves beneath a held descriptor
+  it reaches the object that descriptor holds, so the reused number fools the
+  *verdict* but not the access; in the three by-path cases above it fools both.
+  It takes the same write access to the granted root's parent a `rename(2)`
+  substitution does. Figures, and the host they were measured on:
   [context/decision-policy.md](context/decision-policy.md#a-grant-names-an-object-not-a-name).
 - **Write access to a project tree is write access to what you run in it next.** A
   granted tree, typed or derived from the working directory, almost always holds
@@ -286,9 +281,9 @@ the architecture the filter gates on.
   only the dev-only `sandbx-helper-fixture` carries. A determined contributor can
   still add raw syscalls, and the lint sees only sandbx's own code. A dependency
   that spawns does so unsandboxed, with your privileges, unseen by it: crossterm
-  forks `tput`, found through `PATH`, when it cannot read a terminal's size.
-  `tui` no longer asks it to, but its key reader still can when a resize races a
-  hangup ([#269](https://github.com/danczw/sandbx/issues/269)).
+  forks `tput`, found through `PATH`, when it cannot read a terminal's size,
+  which `tui`'s key reader can still trigger when a resize races a hangup
+  ([#269](https://github.com/danczw/sandbx/issues/269)).
 - **Approval is not enforcement, and by default it is per tool per run**
   ([#165](https://github.com/danczw/sandbx/issues/165)). A gate sits between the
   model asking for a tool and `sandbx-tools` running it, and `agent-run` and
@@ -459,17 +454,13 @@ the architecture the filter gates on.
 - **A port allowlist is not a destination allowlist.** `--allow-network 443`
   bounds egress to port 443 on *every* routable host. Landlock's network rules
   match the port only, and seccomp's filter cannot read the address behind
-  `connect`'s pointer. A seccomp notifier could read it and connect on the
-  command's behalf, but it bounds addresses, not hosts, so an allowlisted API on
-  a shared CDN edge admits every site on that edge; priced and declined
-  ([#512](https://github.com/danczw/sandbx/issues/512)). Per-host would need a
-  userspace proxy terminating every connection, also declined: interception is
-  cooperation, not enforcement. `--allow-dns NAME` is no destination bound
-  either: an IP literal bypasses it
+  `connect`'s pointer. Per-host enforcement, by seccomp notifier or proxy, is
+  declined ([#512](https://github.com/danczw/sandbx/issues/512)).
+  `--allow-dns NAME` is no destination bound either: an IP literal bypasses it
   ([#145](https://github.com/danczw/sandbx/issues/145);
-  [context/decision-port-allowlist.md](context/decision-port-allowlist.md) prices
-  each piece). Blast-radius reduction: it stops a command reaching an SSH port or
-  a database, not one exfiltrating over HTTPS.
+  [context/decision-port-allowlist.md](context/decision-port-allowlist.md)
+  prices each piece). Blast-radius reduction: it stops a command reaching an SSH
+  port or a database, not one exfiltrating over HTTPS.
 
   **It costs more than it looks.** The claim holds only if everything Landlock
   cannot police is shut, so under a port list seccomp also denies UDP, raw
@@ -500,8 +491,7 @@ the architecture the filter gates on.
   Landlock ABI V9 (Linux 7.1) it does not: Landlock has no traversal right there,
   so a hardcoded `/run/docker.sock` is dialable with no grant naming it. At V9
   the flag confers `ResolveUnix` on the paths it granted, and only then does what
-  the command may reach bound what it may dial. Every kernel shipping today is
-  below V9.
+  the command may reach bound what it may dial.
 - **A variable you pass through is passed in full.** The allowlist is by *name*:
   `--allow-env GH_TOKEN` hands the command the value the harness holds, verbatim.
   No redaction, no partial value, no per-tool scoping, and every process the
@@ -595,10 +585,9 @@ the architecture the filter gates on.
   uploaded: a compromised build is attested all the same, and the runner image,
   the Rust toolchain and the `musl-tools` install are inputs it does not cover.
   It protects only a user who runs `gh attestation verify` with
-  `--signer-workflow` (sandbx checks nothing on download), and only releases
-  from `v0.1.0-alpha.26` on have one. The `.sha256` beside each archive detects
-  corruption and nothing more, since whoever can replace the archive can replace
-  it too.
+  `--signer-workflow`; sandbx checks nothing on download. The `.sha256` beside
+  each archive detects corruption and nothing more, since whoever can replace the
+  archive can replace it too.
 
 ## Known weaknesses
 
