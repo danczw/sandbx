@@ -179,7 +179,11 @@ permitting it is the failure mode, not refusing it.
 The same rule holds when network is withheld, for a different escape: vsock's
 guest transports never enter the empty netns, so an offline command reached a
 host listener at CID 2 (#543). There the list adds `AF_NETLINK`, which
-`getaddrinfo` needs and the netns confines.
+`getaddrinfo` needs and the netns confines. The cost is every other family
+offline: `AF_ALG` (the kernel crypto API, which cryptsetup and OpenSSL's `afalg`
+engine can use), `AF_PACKET`, `AF_CAN` and AF_BLUETOOTH. The rule guards
+`socketpair` as well, which opens a socket with no `socket` call and which
+`AF_TIPC` supports.
 
 ### `socket` is not the only entrance
 
