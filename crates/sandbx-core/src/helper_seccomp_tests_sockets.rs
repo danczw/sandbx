@@ -26,9 +26,10 @@ fn socket_is_blocked_only_while_unix_is_withheld() {
         denied.contains_key(&libc::SYS_socket),
         "socket() must be filtered when unix sockets are not granted"
     );
+    // The `AF_UNIX` rule and the network family allowlist.
     assert_eq!(
         denied[&libc::SYS_socket].len(),
-        1,
+        2,
         "the socket entry must be conditional, not an unconditional block"
     );
 
@@ -42,8 +43,9 @@ fn socket_is_blocked_only_while_unix_is_withheld() {
 
     let granted = blocked_syscalls(&SandboxPolicy::default().allow_unix_sockets()).unwrap();
     assert!(
-        !granted.contains_key(&libc::SYS_socket) && !granted.contains_key(&libc::SYS_socketpair),
-        "granting unix sockets must lift both routes to an AF_UNIX descriptor"
+        granted[&libc::SYS_socket].len() == 1 && !granted.contains_key(&libc::SYS_socketpair),
+        "granting unix sockets must lift both routes to an AF_UNIX descriptor, leaving only \
+         the network family allowlist"
     );
 }
 
@@ -311,6 +313,71 @@ fn a_denied_policy_permits_udp_in_an_empty_netns() {
              which the empty netns already confines and `getaddrinfo` needs"
         );
     }
+}
+
+/// vsock's guest transports do not go through the network namespace, so an empty netns leaves
+/// a host listener at CID 2 reachable. Every type, because a datagram reaches the host too.
+#[test]
+fn withheld_network_denies_families_outside_netns() {
+    let program = compiled_filter(&SandboxPolicy::default()).unwrap();
+
+    for domain in [libc::AF_VSOCK, libc::AF_BLUETOOTH] {
+        for socket_type in [libc::SOCK_STREAM, libc::SOCK_DGRAM, libc::SOCK_SEQPACKET] {
+            assert_eq!(
+                typed_socket_verdict(&program, domain as u64, socket_type as u64),
+                EPERM,
+                "with network withheld, a type {socket_type} socket in domain {domain} is \
+                 permitted, which the empty netns does not confine"
+            );
+        }
+    }
+}
+
+/// `domain` is an `int`: a `Qword` comparison would let `socket(0x1_0000_0028, …)` past while
+/// the kernel reads `AF_VSOCK`.
+#[test]
+fn the_family_rule_ignores_the_domains_high_half() {
+    let program = compiled_filter(&SandboxPolicy::default()).unwrap();
+    let noise = 0xdead_beef_0000_0000 | libc::AF_VSOCK as u64;
+
+    assert_eq!(
+        typed_socket_verdict(&program, noise, libc::SOCK_STREAM as u64),
+        EPERM,
+        "garbage in the high half of `domain` escapes the family allowlist"
+    );
+}
+
+/// The allowlist's other side: the families the empty netns confines, and `AF_UNIX`, which is
+/// its own axis and must not be narrowed by a network rule.
+#[test]
+fn withheld_network_keeps_ip_netlink_and_unix() {
+    let program = compiled_filter(&SandboxPolicy::default().allow_unix_sockets()).unwrap();
+
+    for (domain, socket_type) in [
+        (libc::AF_INET, libc::SOCK_STREAM),
+        (libc::AF_INET6, libc::SOCK_DGRAM),
+        (libc::AF_NETLINK, libc::SOCK_RAW),
+        (libc::AF_UNIX, libc::SOCK_DGRAM),
+    ] {
+        assert_eq!(
+            typed_socket_verdict(&program, domain as u64, socket_type as u64),
+            ALLOW,
+            "with network withheld, a type {socket_type} socket in domain {domain} is \
+             refused, which the family allowlist must leave alone"
+        );
+    }
+}
+
+/// Unrestricted egress was asked for, so no family is withheld from it.
+#[test]
+fn an_unrestricted_grant_permits_vsock() {
+    let program = compiled_filter(&SandboxPolicy::default().allow_network()).unwrap();
+
+    assert_eq!(
+        typed_socket_verdict(&program, libc::AF_VSOCK as u64, libc::SOCK_STREAM as u64),
+        ALLOW,
+        "`--allow-network` refuses vsock, which is narrower than the flag claims"
+    );
 }
 
 /// `blocked_syscalls` has two producers of `SYS_socket` rules, and rules for one syscall are

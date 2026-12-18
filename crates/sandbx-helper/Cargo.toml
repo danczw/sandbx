@@ -10,8 +10,9 @@ publish.workspace = true
 [features]
 # Needs a kernel with Landlock ABI 5 (Linux 6.10+), so it is out of the default
 # `cargo test` run. Forwards to `sandbx-core`'s feature of the same name, which is
-# what gates the probe that reaches `io_uring_setup`.
-sandbox-integration = ["dep:io-uring", "sandbx-core/sandbox-integration"]
+# what gates the probe that reaches `io_uring_setup`. `nix/socket` is the vsock
+# probe's, which `unsafe_code = "forbid"` keeps off raw `libc::socket`.
+sandbox-integration = ["dep:io-uring", "nix/socket", "sandbx-core/sandbox-integration"]
 
 [dependencies]
 sandbx-core = { path = "../sandbx-core" }
@@ -64,6 +65,11 @@ required-features = ["sandbox-integration"]
 [[bin]]
 name = "sandbx-iouring-probe"
 path = "tests/support/iouring_probe.rs"
+required-features = ["sandbox-integration"]
+
+[[bin]]
+name = "sandbx-vsock-probe"
+path = "tests/support/vsock_probe.rs"
 required-features = ["sandbox-integration"]
 
 [[bin]]
