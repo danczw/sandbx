@@ -240,13 +240,6 @@ pub(super) fn blocked_syscalls(
         }
     }
 
-    // A port allowlist claims egress reaches the ports it names and nowhere else, and below ABI
-    // V10 Landlock polices TCP alone: a UDP or raw socket would carry traffic anywhere and make
-    // the claim false. Unconditional at V10 too, because this filter is installed before the
-    // ABI is negotiated and cannot tell the two apart. For `Ports` only: `Denied` is already in
-    // an empty netns and needs `AF_NETLINK` (`SOCK_RAW`, how glibc's `__check_pf` opens it) for
-    // `getaddrinfo`, and `AnyPort` asked for unrestricted egress.
-    // `context/decision-port-allowlist.md` for what this costs.
     let (confine_to_tcp, families) = match policy.network() {
         crate::NetworkPolicy::AnyPort => (false, None),
         crate::NetworkPolicy::Denied => (false, Some(WITHHELD_NETWORK_FAMILIES)),
@@ -255,9 +248,9 @@ pub(super) fn blocked_syscalls(
 
     // A family allowlist, because some families carry traffic past the control the policy
     // relies on. Withheld, that control is the empty netns, which vsock's guest transports
-    // never enter: an "offline" command reached a host listener at CID 2. Under a port list
-    // it is Landlock's connect hook, which a family tunnelling IP skips by dialling its inner
-    // socket with `kernel_connect` — `smc_connect` (`net/smc/af_smc.c`) is the reachable one,
+    // never enter: an offline command reached a host listener at CID 2. Under a port list it
+    // is Landlock's connect hook, which a family tunnelling IP skips by dialling its inner
+    // socket with `kernel_connect`; `smc_connect` (`net/smc/af_smc.c`) is the reachable one,
     // `socket(AF_SMC, …)` autoloading `net-pf-43` unprivileged, and `AF_TIPC` and `AF_IB` have
     // the same shape. An allowlist rather than a denylist of the families known to escape, so
     // one a future kernel adds is refused without an edit here.
@@ -267,8 +260,22 @@ pub(super) fn blocked_syscalls(
             .map(|family| arg(0, Ne, *family as u64))
             .collect::<Result<Vec<_>, _>>()?;
         deny_when(&mut rules, libc::SYS_socket, others)?;
+
+        // `socketpair` opens a socket with no `socket` call, and `AF_TIPC` supports it
+        // (`tipc_socketpair`). `AF_UNIX` is left to the unix-socket rules above.
+        deny_when(
+            &mut rules,
+            libc::SYS_socketpair,
+            vec![arg(0, Ne, libc::AF_UNIX as u64)?],
+        )?;
     }
 
+    // A port allowlist claims egress reaches the ports it names and nowhere else, and below ABI
+    // V10 Landlock polices TCP alone: a UDP or raw socket would carry traffic anywhere and make
+    // the claim false. Unconditional at V10 too, because this filter is installed before the
+    // ABI is negotiated and cannot tell the two apart. Not under `Denied`: the empty netns
+    // confines datagrams, and `getaddrinfo` needs `AF_NETLINK` as `SOCK_RAW` (glibc's
+    // `__check_pf`). `context/decision-port-allowlist.md` for what this costs.
     if confine_to_tcp {
         // Unix sockets are the separate axis above: without this condition a denial aimed at
         // IP egress would also refuse `socket(AF_UNIX, SOCK_DGRAM)`, silently narrowing a
