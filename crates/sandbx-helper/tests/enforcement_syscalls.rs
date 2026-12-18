@@ -209,6 +209,22 @@ fn io_uring_setup_is_denied() {
     );
 }
 
+/// vsock's guest transports bypass the empty network namespace, so a command with network
+/// withheld could reach a host listener at CID 2. `EPERM` and not any failure: it is the
+/// filter's errno, which holds on a host with no vsock transport too.
+#[test]
+fn vsock_is_denied_with_network_withheld() {
+    let probe = env!("CARGO_BIN_EXE_sandbx-vsock-probe");
+    let policy = allow_probe(runtime_paths(SandboxPolicy::default()), probe);
+    let output = run(&policy, probe, &[]);
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        libc::EPERM.to_string(),
+        "socket(AF_VSOCK) should have been refused with EPERM by the seccomp filter"
+    );
+}
+
 /// `memfd_create` returns a descriptor backed by RAM with no path, so Landlock has nothing
 /// to match on. The errno and not the exit status: anything but `EPERM` is an unrelated
 /// failure.

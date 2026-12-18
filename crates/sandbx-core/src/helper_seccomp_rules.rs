@@ -121,6 +121,19 @@ pub(super) const NAMESPACE_CLONE_FLAGS: &[libc::c_int] = &[
 /// against `SOCK_DGRAM` never fires while the kernel still hands back a datagram socket.
 pub(super) const SOCK_TYPE_MASK: u64 = 0xf;
 
+/// The families an empty netns confines. `AF_NETLINK` because `getaddrinfo` needs it (glibc's
+/// `__check_pf`), and `AF_UNIX` because unix sockets are their own axis, which a network rule
+/// must not narrow.
+const WITHHELD_NETWORK_FAMILIES: &[libc::c_int] = &[
+    libc::AF_UNIX,
+    libc::AF_INET,
+    libc::AF_INET6,
+    libc::AF_NETLINK,
+];
+
+/// The families a Landlock port rule can speak about, plus `AF_UNIX` for the same reason.
+const PORT_LIST_FAMILIES: &[libc::c_int] = &[libc::AF_UNIX, libc::AF_INET, libc::AF_INET6];
+
 /// One comparison against one syscall argument.
 ///
 /// Always `Dword`, because every argument the rules below examine is read by the kernel as a
@@ -234,17 +247,33 @@ pub(super) fn blocked_syscalls(
     // an empty netns and needs `AF_NETLINK` (`SOCK_RAW`, how glibc's `__check_pf` opens it) for
     // `getaddrinfo`, and `AnyPort` asked for unrestricted egress.
     // `context/decision-port-allowlist.md` for what this costs.
-    let confine_to_tcp = match policy.network() {
-        crate::NetworkPolicy::Denied | crate::NetworkPolicy::AnyPort => false,
-        crate::NetworkPolicy::Ports(_) => true,
+    let (confine_to_tcp, families) = match policy.network() {
+        crate::NetworkPolicy::AnyPort => (false, None),
+        crate::NetworkPolicy::Denied => (false, Some(WITHHELD_NETWORK_FAMILIES)),
+        crate::NetworkPolicy::Ports(_) => (true, Some(PORT_LIST_FAMILIES)),
     };
+
+    // A family allowlist, because some families carry traffic past the control the policy
+    // relies on. Withheld, that control is the empty netns, which vsock's guest transports
+    // never enter: an "offline" command reached a host listener at CID 2. Under a port list
+    // it is Landlock's connect hook, which a family tunnelling IP skips by dialling its inner
+    // socket with `kernel_connect` — `smc_connect` (`net/smc/af_smc.c`) is the reachable one,
+    // `socket(AF_SMC, …)` autoloading `net-pf-43` unprivileged, and `AF_TIPC` and `AF_IB` have
+    // the same shape. An allowlist rather than a denylist of the families known to escape, so
+    // one a future kernel adds is refused without an edit here.
+    if let Some(families) = families {
+        let others = families
+            .iter()
+            .map(|family| arg(0, Ne, *family as u64))
+            .collect::<Result<Vec<_>, _>>()?;
+        deny_when(&mut rules, libc::SYS_socket, others)?;
+    }
 
     if confine_to_tcp {
         // Unix sockets are the separate axis above: without this condition a denial aimed at
         // IP egress would also refuse `socket(AF_UNIX, SOCK_DGRAM)`, silently narrowing a
         // grant it never mentions.
         let not_unix = arg(0, Ne, libc::AF_UNIX as u64)?;
-        let is_stream = arg(1, MaskedEq(SOCK_TYPE_MASK), libc::SOCK_STREAM as u64)?;
 
         // Every value of the 4-bit type field but `SOCK_STREAM`: fifteen rules also close
         // `SOCK_SEQPACKET` (SCTP, which `ConnectTcp` does not police), `SOCK_RDM`,
@@ -265,25 +294,7 @@ pub(super) fn blocked_syscalls(
             )?;
         }
 
-        // A stream socket outside the IP families, because a family that tunnels IP dials its
-        // inner socket with `kernel_connect`, which calls `sock->ops->connect` without
-        // `security_socket_connect` — so no Landlock hook runs. `smc_connect`
-        // (`net/smc/af_smc.c`) is the reachable one: `socket(AF_SMC, SOCK_STREAM, …)`
-        // autoloads `net-pf-43` unprivileged and reaches any TCP port. `AF_TIPC` and `AF_IB`
-        // have the same shape, hence an allowlist of the families a port rule can speak about
-        // rather than a denylist of the ones known to tunnel.
-        deny_when(
-            &mut rules,
-            libc::SYS_socket,
-            vec![
-                is_stream.clone(),
-                not_unix.clone(),
-                arg(0, Ne, libc::AF_INET as u64)?,
-                arg(0, Ne, libc::AF_INET6 as u64)?,
-            ],
-        )?;
-
-        // The rule above guards `socket`, where the family is not yet settled for good:
+        // The family rule guards `socket`, where the family is not yet settled for good:
         // `setsockopt(fd, SOL_TCP, TCP_ULP, "smc")` runs `smc_ulp_init`, which assigns
         // `file->private_data = smcsock`, so `sock_from_file` sends a later `connect` to
         // `smc_connect` and `sk_is_tcp` is false for the result. Nothing privileged is
