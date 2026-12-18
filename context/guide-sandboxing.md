@@ -292,15 +292,15 @@ filter starts, not the whole of it: `blocked_syscalls` seeds from it, then adds 
 `clone` rule per flag in `NAMESPACE_CLONE_FLAGS` — unconditional too — and then
 the policy-gated rules: the `socket(AF_UNIX)` and connectionless
 `socketpair(AF_UNIX)` denials unless unix sockets are granted, the family
-allowlist unless network is granted outright, and the `Ports` type/protocol,
-`TCP_ULP` and `MSG_FASTOPEN` rules. `installed_filters`
-installs that program, `clone3_filter` and, on x86\_64, `x32_gate`. Three rungs
-of evidence, strongest first:
+allowlist on `socket` and `socketpair` unless network is granted outright, and
+the `Ports` type/protocol, `TCP_ULP` and `MSG_FASTOPEN` rules.
+`installed_filters` installs that program, `clone3_filter` and, on x86\_64,
+`x32_gate`. Three rungs of evidence, strongest first:
 
 | Rung | Where | Covers |
 |---|---|---|
 | a real kernel refuses the call | `sandbx-helper/tests/enforcement_syscalls.rs` | 4 of them (`io_uring_setup`, `memfd_create`, `pidfd_open`, `pidfd_getfd`), a fifth (`userfaultfd`) only where `vm.unprivileged_userfaultfd` lets the call through without the filter, and, separately, the `socket(AF_UNIX)` and `socketpair(AF_UNIX)` rules and the family allowlist's `socket(AF_VSOCK)`, which are not list entries |
-| the compiled program returns `EPERM` for it | `eval` in `helper_seccomp_tests_bpf.rs` | every entry, plus what the two `AF_UNIX`, `clone`-flag and x32 rules compare against |
+| the compiled program returns `EPERM` for it | `eval` in `helper_seccomp_tests_bpf.rs` | every entry, plus what the two `AF_UNIX`, family-allowlist, `clone`-flag and x32 rules compare against |
 | the documented set matches the list | `sandbx-core/tests/denylist.rs` | every entry |
 
 The middle rung is a test-only classic-BPF interpreter run over a synthetic
