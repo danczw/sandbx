@@ -291,15 +291,16 @@ carries.
 filter starts, not the whole of it: `blocked_syscalls` seeds from it, then adds a
 `clone` rule per flag in `NAMESPACE_CLONE_FLAGS` — unconditional too — and then
 the policy-gated rules: the `socket(AF_UNIX)` and connectionless
-`socketpair(AF_UNIX)` denials unless unix sockets are granted, and the `Ports`
-type/family/protocol, `TCP_ULP` and `MSG_FASTOPEN` rules. `installed_filters`
-installs that program, `clone3_filter` and, on x86\_64, `x32_gate`. Three rungs
-of evidence, strongest first:
+`socketpair(AF_UNIX)` denials unless unix sockets are granted, the family
+allowlist on `socket` and `socketpair` unless network is granted outright, and
+the `Ports` type/protocol, `TCP_ULP` and `MSG_FASTOPEN` rules.
+`installed_filters` installs that program, `clone3_filter` and, on x86\_64,
+`x32_gate`. Three rungs of evidence, strongest first:
 
 | Rung | Where | Covers |
 |---|---|---|
-| a real kernel refuses the call | `sandbx-helper/tests/enforcement_syscalls.rs` | 4 of them (`io_uring_setup`, `memfd_create`, `pidfd_open`, `pidfd_getfd`), a fifth (`userfaultfd`) only where `vm.unprivileged_userfaultfd` lets the call through without the filter, and, separately, the `socket(AF_UNIX)` and `socketpair(AF_UNIX)` rules, which are not list entries |
-| the compiled program returns `EPERM` for it | `eval` in `helper_seccomp_tests_bpf.rs` | every entry, plus what the two `AF_UNIX`, `clone`-flag and x32 rules compare against |
+| a real kernel refuses the call | `sandbx-helper/tests/enforcement_syscalls.rs` | 4 of them (`io_uring_setup`, `memfd_create`, `pidfd_open`, `pidfd_getfd`), a fifth (`userfaultfd`) only where `vm.unprivileged_userfaultfd` lets the call through without the filter, and, separately, the `socket(AF_UNIX)` and `socketpair(AF_UNIX)` rules and the family allowlist's `socket(AF_VSOCK)`, which are not list entries |
+| the compiled program returns `EPERM` for it | `eval` in `helper_seccomp_tests_bpf.rs` | every entry, plus what the two `AF_UNIX`, family-allowlist, `clone`-flag and x32 rules compare against |
 | the documented set matches the list | `sandbx-core/tests/denylist.rs` | every entry |
 
 The middle rung is a test-only classic-BPF interpreter run over a synthetic
@@ -317,7 +318,8 @@ program, not a crash. `socket` carries two independent families of rule, so both
 append with `entry().or_default()` rather than `insert` — rules for one syscall
 are OR'd, and an `insert` in either would wipe the other silently. The
 `AF_UNIX` denial is gated on `allows_unix_sockets()`, independently of
-`allows_network`; the type, family and protocol denials are gated on
+`allows_network`; the family allowlist applies to `Denied` and `Ports`, with
+`AF_NETLINK` on `Denied`'s list only; the type and protocol denials are gated on
 `NetworkPolicy::Ports` alone, as is the `TCP_ULP` rule on `setsockopt` — the
 family of a socket is not fixed at `socket` time — and the `MSG_FASTOPEN` rules
 on the send syscalls. `context/decision-port-allowlist.md` is why.

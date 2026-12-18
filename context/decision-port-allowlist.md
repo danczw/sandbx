@@ -54,7 +54,7 @@ MPTCP, SCTP, AF_VSOCK, AF_BLUETOOTH and `espintcp`:
 - QUIC and HTTP/3, which are UDP.
 - `ping` and anything else over ICMP, which is a raw socket.
 - MPTCP and SCTP, which are stream sockets the Landlock hooks do not police.
-- AF_VSOCK and AF_BLUETOOTH streams, caught by the family allowlist below.
+- AF_VSOCK and AF_BLUETOOTH sockets, caught by the family allowlist below.
 - TCP Fast Open, for any client that asks for it by flag.
 - Every TCP upper-layer protocol, since the `TCP_ULP` denial is the option and
   not the ULP name — in practice in-process kTLS, which userspace TLS libraries
@@ -158,7 +158,7 @@ beyond them a protocol number means something else entirely. Protocol 0 passes
 beside `IPPROTO_TCP`: it means the family's default for the type, which for a
 stream socket is TCP.
 
-## Why stream sockets are allowlisted by family
+## Why socket families are allowlisted
 
 A protocol rule scoped to the IP families leaves a stream socket in some *other*
 family untouched, and a family that tunnels IP dials its inner socket from inside
@@ -169,12 +169,21 @@ runs and no port rule is consulted. `socket(AF_SMC, SOCK_STREAM, SMCPROTO_SMC)`
 needs no privilege, autoloads `net-pf-43`, and reached any TCP port. AF_TIPC and
 AF_IB are the same shape.
 
-Hence one rule denying a stream socket in any family but `AF_UNIX`, `AF_INET` and
+Hence one rule denying a socket in any family but `AF_UNIX`, `AF_INET` and
 `AF_INET6`, rather than a denylist of the families known to tunnel — the same
 argument as the type field, one layer up. It costs AF_VSOCK and AF_BLUETOOTH
-streams under an allowlist, which is the right side of the trade: a vsock to the
+under an allowlist, which is the right side of the trade: a vsock to the
 hypervisor is egress the allowlist makes no promise about, and silently
 permitting it is the failure mode, not refusing it.
+
+The same rule holds when network is withheld, for a different escape: vsock's
+guest transports never enter the empty netns, so an offline command reached a
+host listener at CID 2 (#543). There the list adds `AF_NETLINK`, which
+`getaddrinfo` needs and the netns confines. The cost is every other family
+offline: `AF_ALG` (the kernel crypto API, which cryptsetup and OpenSSL's `afalg`
+engine can use), `AF_PACKET`, `AF_CAN` and AF_BLUETOOTH. The rule guards
+`socketpair` as well, which opens a socket with no `socket` call and which
+`AF_TIPC` supports.
 
 ### `socket` is not the only entrance
 
