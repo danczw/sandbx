@@ -33,7 +33,7 @@ through `SandboxedCommand`:
 | control | mechanism | covers |
 |---------|-----------|--------|
 | filesystem | Landlock, ABI 5 minimum, negotiated up to the newest ABI the kernel enforces *in full*, hard-required at that level | reads, writes, execution by path, granted separately |
-| entry point | SHA-256 over the descriptor the helper execs, when `--pin-sha256` names a digest | the bytes of the one program sandbx executes, not what it spawns. A mismatch, a `#!` script, or a program granted execute but not read refuses the run before anything executes ([context/decision-helper-audit-channel.md](context/decision-helper-audit-channel.md)) |
+| entry point | SHA-256 over the descriptor the helper execs, when `--pin-sha256` names a digest | which file the one program sandbx executes is, not what it spawns: a rename or symlink swap after the hash cannot redirect the `execve`, a write to the same file can. A mismatch, a `#!` script, or a program granted execute but not read refuses the run before anything executes ([context/decision-helper-audit-channel.md](context/decision-helper-audit-channel.md)) |
 | network | an empty network namespace plus seccomp denial of every socket family but unix, IP and netlink; or, with a port allowlist, Landlock TCP port rules plus seccomp denial of UDP, raw sockets, non-TCP stream protocols, every family but unix and IP, `TCP_ULP` conversion, TCP Fast Open | IP egress, abstract unix sockets and families the netns does not isolate, such as vsock to the hypervisor, when network is withheld; IP connect and bind narrowed to the allowlisted TCP ports when granted per port |
 | name resolution | with `--allow-dns NAME`: a `hosts` resolved before the command starts, an `nsswitch.conf` with no `dns` source and a nameserver-less `resolv.conf`, bind-mounted read-only over `/etc` | which names resolve, not which hosts are reachable; an unlisted name fails at once, with no nameserver left to ask. See *[What `--allow-dns` bounds](#what---allow-dns-bounds)* |
 | unix sockets | seccomp-bpf on `socket(AF_UNIX)` and a connectionless `socketpair(AF_UNIX)`; Landlock `ResolveUnix` on granted paths from ABI V9 (Linux 7.1) | whether the command may open a unix socket reaching outside itself: one boolean, never a chosen path. A connected `socketpair` is allowed, both halves inside. Which socket it may dial is bounded at V9 only |
@@ -168,6 +168,11 @@ outright; the x32 ABI is refused wholesale.
   pinned `execve` the program may run anything the filesystem policy permits,
   the default `/usr`, `/bin`, `/lib`, `/lib64` included; a pinned `python3` does
   not pin its script ([#146](https://github.com/danczw/sandbx/issues/146)).
+- **A pin does not catch a write to the pinned file.** `ETXTBSY` starts at
+  `execve`, so a writer holding the binary open for write, inside the sandbox
+  through a grant or outside it, can patch it between the hash and the exec
+  ([#554](https://github.com/danczw/sandbx/issues/554)). Pin a binary nothing
+  else can write.
 - **System directories are not refused by name.** The derived default refuses
   the trees it grants execute on, not `/etc`, `/var`, `/proc` or `/sys`: a
   no-flag run from `/etc` as root gets write there.
@@ -294,8 +299,10 @@ outright; the x32 ABI is refused wholesale.
   not grant one
   ([context/decision-helper-audit-channel.md](context/decision-helper-audit-channel.md)).
 - **Denying `memfd_create` does not stop a descriptor being executed.** One
-  obtained another way runs through `/proc/self/fd/N`; Landlock's execute rules
-  are what bound it.
+  obtained another way runs through `/proc/self/fd/N`. Landlock's execute rules
+  bound a file on a mounted filesystem; a memfd lives on an internal mount
+  Landlock does not check, so one received over a granted unix socket
+  (`SCM_RIGHTS`) executes whatever it holds.
 - **The sandboxed command is not non-dumpable.** `execve` resets the flag, so it
   has no ptrace-attach protection; `RLIMIT_CORE=0` still suppresses core dumps.
 - **A release archive's provenance says which run published it**, not that the

@@ -305,6 +305,24 @@ open happens *after* `apply`, so the descriptor is provably one the policy
 authorizes — opening first would hash a file no grant covers and report a mismatch
 where the honest answer is a denied read.
 
+### What the descriptor does not close
+
+Holding one descriptor closes a rename or symlink swap, not a write to the same
+inode: `ETXTBSY` starts at `execve`, so a writer with the file open can patch it
+between the hash and the exec (#554). SECURITY.md says so rather than claiming
+the bytes.
+
+Executing a sealed memfd copy instead (runc's answer to CVE-2019-5736) was built
+and rejected. Landlock grants execute on any memfd, which lives on an internal
+mount, and refuses a rule naming one with `EBADFD`, so the kernel would check
+the copy and never the original. That drops every exec check on the program: an
+outer Landlock domain, AppArmor, SELinux, IMA. A userspace re-check by path is
+fooled by renaming a read-only directory over an execute grant after `apply`.
+And `/proc/self/exe` would name the memfd, which breaks every binary that finds
+its libraries through `$ORIGIN`, such as `rustc`. `AT_EXECVE_CHECK` (Linux 6.14)
+would restore the checks, but needs a raw `unsafe` syscall, and the `$ORIGIN`
+break remains.
+
 ### A pinned `#!` script is refused
 
 Not an ELF image, and the exception to the paragraph above. `binfmt_script`
