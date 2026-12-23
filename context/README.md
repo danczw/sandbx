@@ -74,6 +74,8 @@ decision changes.
 26. `guide-ci.md`: what runs before a push, and what runs after
 27. `guide-release-notes.md`: which half of a release body is written by hand,
     and which GitHub generates
+28. `glossary.md`: the words for a conversation with a model, and which ones to
+    avoid
 
 ## One home per fact
 
