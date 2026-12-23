@@ -11,6 +11,7 @@ pub(crate) fn outcome(stop: TurnStop, round_stop: Option<StopReason>) -> TurnOut
         withheld: 0,
         stop,
         round_stop,
+        stopped_calls: Vec::new(),
     }
 }
 

@@ -11,6 +11,8 @@ use std::pin::pin;
 use std::time::Duration;
 use tokio::task::{JoinError, JoinHandle};
 
+use crate::{CallFate, StoppedCall};
+
 /// Ask `gate`, then run and answer every tool call in `blocks`, in the order the model asked.
 ///
 /// Consecutive read-only calls run together; a `write`, `edit` or `bash` runs alone, after
@@ -50,6 +52,7 @@ where
     E: Execute,
 {
     let mut results = Vec::new();
+    let mut stopped_calls = Vec::new();
     // Set by the first `Abort`: the gate can no longer decide, so a later call isn't a
     // later decision to ask for.
     let mut aborted: Option<String> = None;
@@ -92,7 +95,15 @@ where
 
         let alone = tool.risk() != RiskLevel::ReadOnly;
         if alone {
-            panicked = run(&mut batch, ctx, gate, &mut results, &execute).await;
+            panicked = run(
+                &mut batch,
+                ctx,
+                gate,
+                &mut results,
+                &mut stopped_calls,
+                &execute,
+            )
+            .await;
             // The loop's own check ran before those reads; a stop during them is caught here.
             if panicked.is_some() || ctx.cancelled() {
                 break;
@@ -127,14 +138,30 @@ where
         });
 
         if alone {
-            panicked = run(&mut batch, ctx, gate, &mut results, &execute).await;
+            panicked = run(
+                &mut batch,
+                ctx,
+                gate,
+                &mut results,
+                &mut stopped_calls,
+                &execute,
+            )
+            .await;
             if panicked.is_some() {
                 break;
             }
         }
     }
     if panicked.is_none() {
-        panicked = run(&mut batch, ctx, gate, &mut results, &execute).await;
+        panicked = run(
+            &mut batch,
+            ctx,
+            gate,
+            &mut results,
+            &mut stopped_calls,
+            &execute,
+        )
+        .await;
     }
 
     // A stop or a panic ends the loop above early. Answered here, in the order asked,
@@ -165,6 +192,7 @@ where
         results,
         aborted: aborted.is_some(),
         panicked,
+        stopped_calls,
     }
 }
 
@@ -209,6 +237,7 @@ async fn run<G: CallGate, E: Execute>(
     ctx: &ExecutionContext,
     gate: &mut G,
     results: &mut Vec<ContentBlock>,
+    stopped_calls: &mut Vec<StoppedCall>,
     execute: &E,
 ) -> Option<String> {
     // Every call spawned before the first is awaited, which is all that makes them overlap.
@@ -267,12 +296,14 @@ async fn run<G: CallGate, E: Execute>(
             Verdict::Run(tool) => tool,
         };
 
+        let spawned = running.is_some();
         // Exhaustive on risk, so a fourth level must pick a side.
         let joined = match (running, tool.risk()) {
             (None, _) => None,
             (Some(mut running), RiskLevel::ReadOnly) => unless_stopped(&mut running, ctx).await,
             (Some(running), RiskLevel::Writes | RiskLevel::Executes) => Some(running.await),
         };
+        let abandoned = joined.is_none();
         let (outcome, panic) = finished(name, joined);
         // A panic after the stop ends nothing the stop has not already ended.
         if panic && !ctx.cancelled() {
@@ -281,28 +312,34 @@ async fn run<G: CallGate, E: Execute>(
 
         // Read after the join, never before the spawn: a call that finished a moment before
         // the stop is withheld too, which errs toward saying less of what the operator stopped.
-        let stopped = ctx.cancelled();
-        results.push(match outcome {
-            Ok(output) => {
-                gate.settled(settle(Some(tool), Outcome::Ran));
-                if stopped {
-                    refused(id, FINISHED_AFTER_STOP.to_string())
-                } else {
-                    ContentBlock::ToolResult {
-                        tool_use_id: id.to_string(),
-                        content: output.into_content(),
-                        is_error: None,
-                    }
-                }
-            }
-            Err(error) => {
-                gate.settled(settle(Some(tool), Outcome::Errored(&error)));
-                match (stopped, &error) {
-                    (false, _) => refused(id, error.to_string()),
-                    (true, ToolError::Cancelled { .. }) => refused(id, CANCELLED.to_string()),
-                    (true, _) => refused(id, ERRORED_AFTER_STOP.to_string()),
-                }
-            }
+        let fate = ctx.cancelled().then_some(match &outcome {
+            _ if abandoned => CallFate::Abandoned,
+            Ok(_) => CallFate::Finished,
+            Err(ToolError::Cancelled { .. }) => CallFate::Cut,
+            Err(_) => CallFate::Failed,
+        });
+        // A call never spawned was not running, so there is nothing the stop did to it.
+        if let Some(fate) = fate
+            && spawned
+        {
+            stopped_calls.push(StoppedCall { tool, fate });
+        }
+
+        gate.settled(settle(
+            Some(tool),
+            match &outcome {
+                Ok(_) => Outcome::Ran,
+                Err(error) => Outcome::Errored(error),
+            },
+        ));
+        results.push(match (fate, outcome) {
+            (Some(fate), _) => refused(id, told(fate).to_string()),
+            (None, Ok(output)) => ContentBlock::ToolResult {
+                tool_use_id: id.to_string(),
+                content: output.into_content(),
+                is_error: None,
+            },
+            (None, Err(error)) => refused(id, error.to_string()),
         });
     }
 
@@ -377,6 +414,9 @@ pub(crate) struct Answers {
     /// The tool that panicked before any stop, which ends the turn as
     /// [`TurnError::ToolPanicked`](crate::TurnError::ToolPanicked).
     pub(crate) panicked: Option<String>,
+
+    /// See [`TurnOutcome::stopped_calls`](crate::TurnOutcome::stopped_calls).
+    pub(crate) stopped_calls: Vec<StoppedCall>,
 }
 
 // What a stopped round stores in place of a call's own result. Fixed text and never a
@@ -404,6 +444,15 @@ const FINISHED_AFTER_STOP: &str = "was running when the turn was stopped; it fin
 /// `write` changed nothing, a timed-out `bash` may have.
 const ERRORED_AFTER_STOP: &str = "was running when the turn was stopped; it did not succeed, \
                                   and its error was withheld";
+
+/// What a resume is told of a call the stop found running.
+fn told(fate: CallFate) -> &'static str {
+    match fate {
+        CallFate::Cut | CallFate::Abandoned => CANCELLED,
+        CallFate::Finished => FINISHED_AFTER_STOP,
+        CallFate::Failed => ERRORED_AFTER_STOP,
+    }
+}
 
 fn refused(id: &str, content: String) -> ContentBlock {
     ContentBlock::ToolResult {

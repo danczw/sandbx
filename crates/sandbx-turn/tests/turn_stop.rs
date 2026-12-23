@@ -15,7 +15,9 @@ use sandbx_event::{AgentEvent, StopReason};
 use sandbx_prompt::{ContentBlock, RequestMessage, Role};
 use sandbx_provider::EventStream;
 use sandbx_tools::{BuiltinTool, ExecutionContext};
-use sandbx_turn::{Compaction, Turn, TurnLimits, TurnOutcome, TurnStop, run_turn_until};
+use sandbx_turn::{
+    CallFate, Compaction, StoppedCall, Turn, TurnLimits, TurnOutcome, TurnStop, run_turn_until,
+};
 use sandbx_turn_fixture::{AllowAll, Script, call, ctx, stop, text, turn, vetted};
 
 /// A round asking for one `ls` of `root`.
@@ -247,6 +249,14 @@ fn a_stop_mid_call_starts_no_call_behind_it() {
     assert_eq!(stopped.outcome.stop, TurnStop::Interrupted);
     assert_eq!(stopped.settled, 2, "the stopped call was not waited for");
     assert_eq!(stopped.asked, 2, "a call behind the stop reached the gate");
+    assert_eq!(
+        stopped.outcome.stopped_calls,
+        [StoppedCall {
+            tool: BuiltinTool::Write,
+            fate: CallFate::Finished,
+        }],
+        "only the call the stop found running is reported"
+    );
     assert_eq!(fs::read_to_string(&landed).unwrap(), "landed");
     assert!(!behind.exists(), "a call behind the stop ran");
 
@@ -303,6 +313,13 @@ fn a_call_that_fails_after_the_stop_is_not_stored_as_done() {
     );
 
     assert!(!refused.exists(), "the write was outside the policy");
+    assert_eq!(
+        stopped.outcome.stopped_calls,
+        [StoppedCall {
+            tool: BuiltinTool::Write,
+            fate: CallFate::Failed,
+        }]
+    );
     let [_, user] = &stopped.outcome.messages[..] else {
         panic!(
             "expected the stopped round, got {:?}",
@@ -383,6 +400,7 @@ async fn a_stop_mid_stream_drops_that_round_alone() {
 
     assert_eq!(outcome.stop, TurnStop::Interrupted);
     assert_eq!(opened, 2, "the stop landed in round two's stream");
+    assert_eq!(outcome.stopped_calls, [], "no call was running");
     assert_eq!(outcome.messages.len(), 2, "got {:?}", outcome.messages);
 }
 

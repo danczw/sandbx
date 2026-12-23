@@ -10,6 +10,7 @@ use sandbx_tools::{BuiltinTool, Cancel, ExecutionContext, RiskLevel, ToolError, 
 use serde_json::json;
 
 use super::{Answers, Execute, answer_calls, finished};
+use crate::{CallFate, StoppedCall};
 
 /// When the tests below raise the stop: long enough that every call has been spawned.
 const STOP_AFTER: Duration = Duration::from_millis(200);
@@ -210,6 +211,14 @@ async fn a_stop_abandons_a_batch_at_once() {
         )),
         "an abandoned read is answered as an error, so a resume does not take it as output"
     );
+    assert_eq!(
+        answers.stopped_calls,
+        [StoppedCall {
+            tool: BuiltinTool::Read,
+            fate: CallFate::Abandoned,
+        }; READS],
+        "every read was left running"
+    );
     let results = contents(&answers);
     assert_eq!(results.len(), READS, "every parked read is answered");
     for (id, content) in results {
@@ -217,6 +226,76 @@ async fn a_stop_abandons_a_batch_at_once() {
             content.contains("cancelled") && content.contains("already done"),
             "{id} was not answered as abandoned: {content}"
         );
+    }
+}
+
+/// A call that returns once stopped is reported by what it returned, and the `tool_result`
+/// stored for it says the same. One that returned before the stop is not reported at all.
+#[tokio::test]
+async fn a_stopped_call_is_reported_by_how_it_ended() {
+    type Returns = fn() -> Result<ToolOutput, ToolError>;
+    let cases: [(Returns, CallFate, &str); 4] = [
+        (
+            || {
+                Err(ToolError::Cancelled {
+                    subject: "run".to_string(),
+                })
+            },
+            CallFate::Cut,
+            "cancelled",
+        ),
+        (
+            || Ok(ToolOutput::new("done".to_string())),
+            CallFate::Finished,
+            "its effect stands",
+        ),
+        (
+            || {
+                Err(ToolError::Failed {
+                    subject: "run".to_string(),
+                    detail: "no".to_string(),
+                })
+            },
+            CallFate::Failed,
+            "did not succeed",
+        ),
+        (|| panic!("boom"), CallFate::Failed, "did not succeed"),
+    ];
+
+    for (returns, fate, told) in cases {
+        let execute = move |tool: &BuiltinTool, _: serde_json::Value, ctx: &ExecutionContext| {
+            if *tool == BuiltinTool::Read {
+                return Ok(ToolOutput::new("read".to_string()));
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !ctx.cancelled() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            returns()
+        };
+
+        let answers = answer_calls(
+            &[
+                call("before", "read", json!({})),
+                call("during", "bash", json!({})),
+            ],
+            &stopped_soon(),
+            &[BuiltinTool::Read, BuiltinTool::Bash],
+            &mut Logged::default(),
+            execute,
+        )
+        .await;
+
+        assert_eq!(
+            answers.stopped_calls,
+            [StoppedCall {
+                tool: BuiltinTool::Bash,
+                fate,
+            }]
+        );
+        let results = contents(&answers);
+        assert_eq!(results[0].1, "read", "{fate:?}");
+        assert!(results[1].1.contains(told), "{fate:?}: got {results:?}");
     }
 }
 

@@ -1,6 +1,27 @@
 pub mod sandbx_turn
 pub use sandbx_turn::Compaction
 pub use sandbx_turn::PromptUsage
+pub enum sandbx_turn::CallFate
+pub sandbx_turn::CallFate::Abandoned
+pub sandbx_turn::CallFate::Cut
+pub sandbx_turn::CallFate::Failed
+pub sandbx_turn::CallFate::Finished
+impl core::clone::Clone for sandbx_turn::CallFate
+pub fn sandbx_turn::CallFate::clone(&self) -> sandbx_turn::CallFate
+impl core::cmp::Eq for sandbx_turn::CallFate
+impl core::cmp::PartialEq for sandbx_turn::CallFate
+pub fn sandbx_turn::CallFate::eq(&self, &sandbx_turn::CallFate) -> bool
+impl core::fmt::Debug for sandbx_turn::CallFate
+pub fn sandbx_turn::CallFate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sandbx_turn::CallFate
+impl core::marker::StructuralPartialEq for sandbx_turn::CallFate
+impl core::marker::Freeze for sandbx_turn::CallFate
+impl core::marker::Send for sandbx_turn::CallFate
+impl core::marker::Sync for sandbx_turn::CallFate
+impl core::marker::Unpin for sandbx_turn::CallFate
+impl core::marker::UnsafeUnpin for sandbx_turn::CallFate
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_turn::CallFate
+impl core::panic::unwind_safe::UnwindSafe for sandbx_turn::CallFate
 pub enum sandbx_turn::TurnError
 pub sandbx_turn::TurnError::EndedMidToolUse
 pub sandbx_turn::TurnError::Provider(sandbx_provider::ProviderError)
@@ -44,6 +65,25 @@ impl core::marker::Unpin for sandbx_turn::TurnStop
 impl core::marker::UnsafeUnpin for sandbx_turn::TurnStop
 impl core::panic::unwind_safe::RefUnwindSafe for sandbx_turn::TurnStop
 impl core::panic::unwind_safe::UnwindSafe for sandbx_turn::TurnStop
+pub struct sandbx_turn::StoppedCall
+pub sandbx_turn::StoppedCall::fate: sandbx_turn::CallFate
+pub sandbx_turn::StoppedCall::tool: sandbx_tools::builtin_tool::BuiltinTool
+impl core::clone::Clone for sandbx_turn::StoppedCall
+pub fn sandbx_turn::StoppedCall::clone(&self) -> sandbx_turn::StoppedCall
+impl core::cmp::Eq for sandbx_turn::StoppedCall
+impl core::cmp::PartialEq for sandbx_turn::StoppedCall
+pub fn sandbx_turn::StoppedCall::eq(&self, &sandbx_turn::StoppedCall) -> bool
+impl core::fmt::Debug for sandbx_turn::StoppedCall
+pub fn sandbx_turn::StoppedCall::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sandbx_turn::StoppedCall
+impl core::marker::StructuralPartialEq for sandbx_turn::StoppedCall
+impl core::marker::Freeze for sandbx_turn::StoppedCall
+impl core::marker::Send for sandbx_turn::StoppedCall
+impl core::marker::Sync for sandbx_turn::StoppedCall
+impl core::marker::Unpin for sandbx_turn::StoppedCall
+impl core::marker::UnsafeUnpin for sandbx_turn::StoppedCall
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_turn::StoppedCall
+impl core::panic::unwind_safe::UnwindSafe for sandbx_turn::StoppedCall
 pub struct sandbx_turn::Turn<'a>
 pub sandbx_turn::Turn::history: &'a [sandbx_prompt::RequestMessage]
 pub sandbx_turn::Turn::limits: sandbx_turn::TurnLimits
@@ -104,6 +144,7 @@ pub struct sandbx_turn::TurnOutcome
 pub sandbx_turn::TurnOutcome::messages: alloc::vec::Vec<sandbx_prompt::RequestMessage>
 pub sandbx_turn::TurnOutcome::round_stop: core::option::Option<sandbx_event::StopReason>
 pub sandbx_turn::TurnOutcome::stop: sandbx_turn::TurnStop
+pub sandbx_turn::TurnOutcome::stopped_calls: alloc::vec::Vec<sandbx_turn::StoppedCall>
 pub sandbx_turn::TurnOutcome::usage: core::option::Option<sandbx_compact::PromptUsage>
 pub sandbx_turn::TurnOutcome::withheld: usize
 impl core::fmt::Debug for sandbx_turn::TurnOutcome
