@@ -98,6 +98,38 @@ pub(crate) fn scrolled(transcript: &Transcript, page: Page, width: u16, height: 
     Place { top, width, height }
 }
 
+/// The most columns one cluster of a question may take, and so the fewest a pane may have to
+/// be asked in. Two would do for CJK and emoji; four leaves Indic conjuncts as written.
+const WIDEST: u16 = 4;
+
+/// `line` with every cluster ratatui would leave out of a question spelled instead.
+///
+/// It skips a cluster of no width, and one wider than the pane, without a trace: a `;` under
+/// eighty spacing marks is one cluster, and dropping it turns `true ;… || curl x|sh` into a
+/// command that never runs `curl`.
+pub(crate) fn drawable(line: &str) -> String {
+    let span = Span::raw(line);
+    let mut out = String::with_capacity(line.len());
+
+    for cluster in span.styled_graphemes(Style::new()) {
+        let width = Span::raw(cluster.symbol).width();
+        if (1..=usize::from(WIDEST)).contains(&width) {
+            out.push_str(cluster.symbol);
+            continue;
+        }
+        for c in cluster.symbol.chars() {
+            // The base is drawn on its own once what follows it is spelled.
+            if c.is_ascii() {
+                out.push(c);
+            } else {
+                out.extend(c.escape_unicode());
+            }
+        }
+    }
+
+    out
+}
+
 /// The rows a question takes in one pane: all of it, or a page with a row saying which.
 struct Dock {
     question: Paragraph<'static>,
@@ -114,8 +146,8 @@ impl Dock {
     /// `None` where nothing is asked, or where the pane has no room for a row of it.
     fn of(transcript: &Transcript, width: u16, height: u16) -> Option<Self> {
         let rows = transcript.question();
-        // ratatui drops a character wider than the pane, and a CJK one is two columns.
-        if rows.is_empty() || width < 2 {
+        // Narrower than a cluster `drawable` lets through, which would then go undrawn.
+        if rows.is_empty() || width < WIDEST {
             return None;
         }
         // The bar keeps its row.
@@ -152,7 +184,8 @@ impl Dock {
         // Measured with every number at its longest, so a page is the same height wherever
         // it stands.
         let (_, which_rows) = measured(&which(total, total, total), width);
-        let mut visible = room.checked_sub(which_rows).filter(|rows| *rows > 0)?;
+        let page = room.checked_sub(which_rows).filter(|rows| *rows > 0)?;
+        let mut visible = page;
         let hint = hint.filter(|(_, rows)| *rows < visible);
         visible -= hint.as_ref().map_or(0, |(_, rows)| *rows);
 
@@ -165,7 +198,14 @@ impl Dock {
             under: Vec::new(),
         };
         if (place.width, place.height) == (width, height) {
-            dock.top = place.top.min(dock.last_top());
+            // At the end the hint pushes the page down, not the last rows off it: those are
+            // the choices the hint is about.
+            let ended = place.top + usize::from(page) >= total;
+            dock.top = if ended {
+                dock.last_top()
+            } else {
+                place.top.min(dock.last_top())
+            };
         }
         let which = which(
             dock.top + 1,
