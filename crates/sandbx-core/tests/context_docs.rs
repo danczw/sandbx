@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const TAXONOMY: [&str; 2] = ["guide-", "decision-"];
+const TAXONOMY: [&str; 3] = ["guide-", "adr-", "decision-"];
 
 /// Named rather than globbed: a `read_dir` of the root would also read `CLAUDE.local.md`,
 /// which is untracked, so the set of files under test would differ per checkout.
