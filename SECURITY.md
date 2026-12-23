@@ -247,8 +247,9 @@ outright; the x32 ABI is refused wholesale.
   completes. Nothing already done is undone
   ([#26](https://github.com/danczw/sandbx/issues/26)).
 - **A bound on the harness's own loop is not a containment claim.**
-  [`TurnLimits`](crates/sandbx-turn/src/turn.rs) caps model requests and
-  streaming time per turn: sandbx's own work, not what a command can reach.
+  [`TurnLimits`](crates/sandbx-turn/src/turn.rs) caps model requests per turn
+  and each round's time, opening the request included: sandbx's own work, not
+  what a command can reach.
 - **A command killed by a signal reports as exit `128 + n`, not as signalled**,
   since the status passes through the namespace's init.
 - **A port allowlist is not a destination allowlist.** `--allow-network 443`
