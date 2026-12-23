@@ -126,8 +126,8 @@ fn writes_through_a_symlink_to_a_target_in_the_root() {
 }
 
 /// The agent can plant symlinks in any writable root, so following one out of it would
-/// land a write outside the policy. Both links: a dangling one does not resolve, so it is
-/// refused on another path than one whose target is there.
+/// land a write outside the policy. A dangling link and a resolving one, since a different
+/// check refuses each.
 #[cfg(unix)]
 #[test]
 fn refuses_a_symlink_leaf_out_of_the_root() {
