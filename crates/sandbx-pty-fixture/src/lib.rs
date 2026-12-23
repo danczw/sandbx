@@ -47,16 +47,21 @@ pub struct Pty {
 /// Echo off, so what the slave reads is only what the master wrote; `ONLCR` off, so what
 /// the master reads is only what the slave wrote, a `\n` not becoming `\r\n` on the way.
 pub fn pty() -> Pty {
+    pty_of(WINDOW)
+}
+
+/// [`pty`], opened with a window of its own.
+pub fn pty_of(window: Window) -> Pty {
     use nix::pty::Winsize;
     use nix::sys::termios;
 
-    let window = Winsize {
-        ws_col: WINDOW.columns,
-        ws_row: WINDOW.rows,
+    let size = Winsize {
+        ws_col: window.columns,
+        ws_row: window.rows,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    let pair = nix::pty::openpty(Some(&window), None).expect("a pty pair");
+    let pair = nix::pty::openpty(Some(&size), None).expect("a pty pair");
 
     let mut attrs = termios::tcgetattr(&pair.slave).expect("the pty's termios");
     attrs.local_flags.remove(termios::LocalFlags::ECHO);

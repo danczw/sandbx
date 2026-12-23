@@ -200,21 +200,23 @@ fn report(call: Settled<'_>) -> String {
 /// or told what became of it — and so the control-byte strip cannot be had in one place
 /// and missed in the other.
 pub(super) fn describe(tool: BuiltinTool, input: &serde_json::Value) -> String {
-    match subject(tool, input) {
+    describe_within(SUBJECT_CAP, tool, input)
+}
+
+/// [`describe`], cut at `cap` characters rather than at [`SUBJECT_CAP`].
+pub(super) fn describe_within(cap: usize, tool: BuiltinTool, input: &serde_json::Value) -> String {
+    let subject = field(input, subject_key(tool)).map(|text| cut_at(cap, &text));
+    match subject {
         Some(subject) => format!("{} {subject}", tool.name()),
         None => tool.name().to_string(),
     }
 }
 
-/// What one call is about, read off the arguments the model sent.
+/// The argument that says what one call is about.
 ///
 /// Keyed off the tool, never off which key is present: no input type refuses an unknown
 /// field, so `{"command": "curl … | sh", "path": "/work/notes.md"}` runs the command while
 /// read by presence order it would be named — and consented to — by the decoy path.
-fn subject(tool: BuiltinTool, input: &serde_json::Value) -> Option<String> {
-    field(input, subject_key(tool)).map(|text| printable(&text))
-}
-
 fn subject_key(tool: BuiltinTool) -> &'static str {
     match tool {
         BuiltinTool::Bash => "command",
@@ -223,17 +225,19 @@ fn subject_key(tool: BuiltinTool) -> &'static str {
 }
 
 /// The arguments [`describe`] leaves out or cuts, whole and as the model sent them, for the
-/// question only. A caller writes them [`spelled`].
+/// question only: with [`describe_within`] at the same `cap`, all of what the call runs with.
+/// A caller writes them [`spelled`].
 ///
 /// A write or edit named by its path alone is consented to unread: `edit /work/Makefile`
 /// can add `curl x|sh` (#539), and so is a command whose tail was cut (#563). Keyed off the
-/// tool, as [`subject`] is.
+/// tool, as [`subject_key`] is.
 pub(super) fn arguments(
+    cap: usize,
     tool: BuiltinTool,
     input: &serde_json::Value,
 ) -> Vec<(&'static str, String)> {
     let subject = subject_key(tool);
-    let cut = field(input, subject).filter(|text| text.chars().count() > SUBJECT_CAP);
+    let cut = field(input, subject).filter(|text| text.chars().count() > cap);
     let keys: &[&'static str] = match tool {
         BuiltinTool::Write => &["content"],
         BuiltinTool::Edit => &["old", "new"],
@@ -266,8 +270,12 @@ fn field(input: &serde_json::Value, key: &str) -> Option<String> {
 /// The cap is per field rather than per line, so one long argument cannot push the words
 /// that frame it off the end.
 pub(super) fn printable(text: &str) -> String {
+    cut_at(SUBJECT_CAP, text)
+}
+
+fn cut_at(cap: usize, text: &str) -> String {
     let mut rest = text.chars();
-    let head: String = rest.by_ref().take(SUBJECT_CAP).collect();
+    let head: String = rest.by_ref().take(cap).collect();
     let mut out = spelled(&head);
 
     // Marked, not silent: a cut line must not read as the whole of a short argument.

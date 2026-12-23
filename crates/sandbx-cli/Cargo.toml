@@ -20,6 +20,8 @@ clap = { version = "4.5.51", features = ["derive"] }
 # `term` alone: the one call is `tcflush`, discarding a consent answer typed before the
 # question that would have claimed it.
 nix = { version = "0.31.3", default-features = false, features = ["term"] }
+# `termios` alone: the window a question is asked in, which nix reads only through `unsafe`.
+rustix = { version = "1.1.4", default-features = false, features = ["std", "termios"] }
 sandbx-anthropic = { path = "../sandbx-anthropic" }
 sandbx-approval = { path = "../sandbx-approval" }
 sandbx-auth = { path = "../sandbx-auth" }

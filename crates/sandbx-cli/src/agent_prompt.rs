@@ -46,13 +46,61 @@ pub(super) const PREFIX_OFF: &str = "\x1b[27m";
 /// Named once because the refusal that needs it is written where no clap error is.
 pub(crate) const APPROVE_CALL: &str = "--approve call";
 
-/// How many characters of a call's arguments one page of the terminal's question carries.
-///
-/// About thirteen rows of an 80-column terminal, more where a character is spelled as two,
-/// so a page and its choices are on a 24-row screen together. The terminal has no keys to
-/// scroll by, and its scrollback is as long as the operator's settings say, so a longer
-/// question is put a page at a time (#563).
-const PAGE: usize = 1024;
+/// The most of the subject the head of a question put in pages carries, the head being on
+/// every one: enough to say which call it is, the whole being in the pages.
+const NAME_CAP: usize = 64;
+
+/// A terminal window, in cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Window {
+    columns: usize,
+    rows: usize,
+}
+
+impl Window {
+    /// What `device` says it is, or 24 by 80 where it cannot say: a serial console or a pty
+    /// nobody sized reports zeros, and that is the size a terminal has by convention.
+    fn of(device: &File) -> Self {
+        let size = rustix::termios::tcgetwinsize(device)
+            .ok()
+            .filter(|size| size.ws_col > 0 && size.ws_row > 0);
+        size.map_or(
+            Self {
+                columns: 80,
+                rows: 24,
+            },
+            |size| Self {
+                columns: usize::from(size.ws_col),
+                rows: usize::from(size.ws_row),
+            },
+        )
+    }
+
+    /// The columns of a row that can be counted on: a character two wide does not straddle
+    /// the edge, and leaves the last column empty.
+    fn usable(self) -> usize {
+        self.columns.saturating_sub(1).max(1)
+    }
+
+    /// The most rows `lines` can take, the last with the answer typed behind it.
+    fn rows_of(self, lines: &[String]) -> usize {
+        let rows: usize = lines
+            .iter()
+            .map(|line| columns(line).div_ceil(self.usable()).max(1))
+            .sum();
+        let last = lines.last().map_or(0, |line| columns(line));
+        rows + (last + ANSWER).div_ceil(self.usable()) - last.div_ceil(self.usable())
+    }
+}
+
+/// The columns ` > ` and the longest answer take behind the last line of a page.
+const ANSWER: usize = 6;
+
+/// The most columns a terminal draws `text` in. Two for whatever is not ASCII: an estimate
+/// that is never short, where a width table is one the terminal need not share.
+fn columns(text: &str) -> usize {
+    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+}
 
 /// When the operator is asked whether a call may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -125,86 +173,96 @@ impl Consent {
     /// `input`.
     ///
     /// The two ends are arguments rather than fields so the exchange is drivable; opening
-    /// the real device ([`Terminal::open`]) is the uncovered part. `discard` drops what
-    /// `input` already holds, before each page but the first, which the caller clears for.
+    /// the real device ([`Terminal::open`]) is the uncovered part. `ready` is called before
+    /// each page is put: it drops what `input` already holds and says how big the window is.
     fn ask<R: BufRead>(
         &mut self,
         call: ToolCall<'_>,
         input: &mut R,
         out: &mut impl Write,
-        discard: impl Fn(&mut R) -> nix::Result<()>,
+        mut ready: impl FnMut(&mut R) -> nix::Result<Window>,
     ) -> ApprovalDecision {
         if self.covers(call.tool) {
             return ApprovalDecision::Allow;
         }
 
-        let mut pages = pages(call).into_iter().peekable();
-        while let Some(page) = pages.next() {
-            let last = pages.peek().is_none();
-            let answered = put(&page, input, out, |typed| match typed {
-                // Only the last page takes a yes: before it, part of the call is unseen.
-                _ if last => self.answer(call.tool, typed).map(Some),
-                "" => Some(None),
-                "n" | "no" => Some(Some(deny(REFUSED))),
-                _ => None,
-            });
-            if let Some(decision) = answered {
-                return decision;
-            }
-
+        let mut split: Option<(Window, Vec<Vec<String>>)> = None;
+        let mut at = 0;
+        loop {
             // Lines typed ahead would turn the pages left, and answer the last of them,
             // before any was on screen.
-            if discard(input).is_err() {
+            let Ok(window) = ready(input) else {
                 return abort(UNCLEARED);
+            };
+            // From the first page in a window of another size: these were cut to fit the old
+            // one, and the head of one too tall is off the screen when its yes is typed.
+            if split.as_ref().is_none_or(|(cut_for, _)| *cut_for != window) {
+                split = Some((window, pages(call, window)));
+                at = 0;
+            }
+            let pages = split.as_ref().map_or(&[][..], |(_, pages)| pages);
+            let Some(page) = pages.get(at) else {
+                return abort(UNDRAWN);
+            };
+
+            let typed = match put(page, input, out) {
+                Ok(Some(typed)) => typed,
+                Ok(None) => continue,
+                Err(Closed) => return abort(CLOSED),
+            };
+            let last = at + 1 == pages.len();
+            match typed.trim() {
+                // Only the last page takes a yes: before it, part of the call is unseen.
+                // Asked again where there is no answer: a typo is not consent.
+                typed if last => {
+                    if let Some(decision) = self.answer(call.tool, typed) {
+                        return decision;
+                    }
+                }
+                "" => at += 1,
+                "n" | "no" => return deny(REFUSED),
+                _ => {}
             }
         }
-
-        // Unreachable, the last page returning only with a decision; and not consent.
-        deny(REFUSED)
     }
 }
 
-/// Write one page of a question and read lines until `read` knows what one means: a
-/// decision, or `None` to go on to the next page. Each line `read` does not know puts the
-/// page again.
+/// The terminal can no longer be asked.
+struct Closed;
+
+/// Write one page of a question and read the line typed at it: `None` for one that is not
+/// text, which is to be asked for again.
 fn put(
     page: &[String],
     input: &mut impl BufRead,
     out: &mut impl Write,
-    mut read: impl FnMut(&str) -> Option<Option<ApprovalDecision>>,
-) -> Option<ApprovalDecision> {
+) -> Result<Option<String>, Closed> {
     let text = page
         .iter()
         .map(|line| marked(line))
         .collect::<Vec<_>>()
         .join("\n");
-    loop {
-        // Flushed before the read: a question still in a buffer is an operator
-        // staring at nothing, and the deadlock has no timeout to end it.
-        let asked = write!(out, "\n{text} > ").and_then(|()| out.flush());
-        if asked.is_err() {
-            return Some(abort(CLOSED));
-        }
+    // `RESET` with each page and not once a question: a piped answer still draining onto
+    // this terminal can turn autowrap off, or conceal, while an earlier one is read. Flushed
+    // before the read: a question still in a buffer is an operator staring at nothing, and
+    // the deadlock has no timeout to end it.
+    write!(out, "{RESET}\n{text} > ")
+        .and_then(|()| out.flush())
+        .map_err(|_| Closed)?;
 
-        let mut answer = String::new();
-        match input.read_line(&mut answer) {
-            // Retried because `read_line`'s UTF-8 check is the only thing that raises
-            // `InvalidData` on a `BufReader<File>` — substitute another reader and
-            // that has to be re-checked. The line is consumed through its newline, so
-            // a rejected answer cannot reach the next read.
-            Err(e) if e.kind() == ErrorKind::InvalidData => continue,
-            // Every other error is as final as an end of input: a controlling terminal
-            // revoked mid-run fails the read with a raw `EIO`, which cannot land in
-            // the arm above, where a merely closed one returns 0. One typed `VEOF`
-            // goes with them, being indistinguishable from the close.
-            Ok(0) | Err(_) => return Some(abort(CLOSED)),
-            Ok(_) => {}
-        }
-
-        // Asked again where there is none: a typo is not consent.
-        if let Some(read) = read(answer.trim()) {
-            return read;
-        }
+    let mut typed = String::new();
+    match input.read_line(&mut typed) {
+        // Not final because `read_line`'s UTF-8 check is the only thing that raises
+        // `InvalidData` on a `BufReader<File>` — substitute another reader and that has to
+        // be re-checked. The line is consumed through its newline, so a rejected answer
+        // cannot reach the next read.
+        Err(e) if e.kind() == ErrorKind::InvalidData => Ok(None),
+        // Every other error is as final as an end of input: a controlling terminal revoked
+        // mid-run fails the read with a raw `EIO`, which cannot land in the arm above, where
+        // a merely closed one returns 0. One typed `VEOF` goes with them, being
+        // indistinguishable from the close.
+        Ok(0) | Err(_) => Err(Closed),
+        Ok(_) => Ok(Some(typed)),
     }
 }
 
@@ -215,9 +273,9 @@ fn put(
 /// prompt and the screen's alike, and an operator is asked the same thing on either; each
 /// surface sees to it that no yes is taken before the end was shown.
 pub(super) fn question(call: ToolCall<'_>) -> Vec<String> {
-    let mut lines = vec![head(call)];
+    let mut lines = vec![head(gate::SUBJECT_CAP, call)];
     lines.extend(
-        gate::arguments(call.tool, call.input)
+        gate::arguments(gate::SUBJECT_CAP, call.tool, call.input)
             .iter()
             .map(|(key, text)| argument(key, text)),
     );
@@ -225,36 +283,72 @@ pub(super) fn question(call: ToolCall<'_>) -> Vec<String> {
     lines
 }
 
-/// [`question`] as the terminal puts it: whole where its arguments fit one [`PAGE`], else
-/// split over several, each naming the call and only the last offering a yes.
-fn pages(call: ToolCall<'_>) -> Vec<Vec<String>> {
-    let mut pages = vec![Vec::new()];
-    let mut room = PAGE;
+/// [`question`] as the terminal puts it: whole where `window` shows all of it at once, else
+/// split over pages that each fit, all naming the call and only the last offering a yes.
+/// None where the window has no room for a page.
+///
+/// Measured because the terminal has no keys to scroll by here: what a page pushes off the
+/// top is as good as cut, padding after `curl x|sh` being all it takes (#563).
+fn pages(call: ToolCall<'_>, window: Window) -> Vec<Vec<String>> {
+    let whole = question(call);
+    if window.rows_of(&whole) <= window.rows {
+        return vec![whole];
+    }
 
-    for (key, text) in gate::arguments(call.tool, call.input) {
+    // Half the width, so the name takes one row of a narrow window and not three of seven.
+    let cap = NAME_CAP.min(window.columns / 2);
+    let head = head(cap, call);
+    let choices = choices(call);
+    let arguments = gate::arguments(cap, call.tool, call.input);
+    // A page carries a character at least, so no page number is longer than this one.
+    let most = arguments.iter().map(|(_, text)| text.len() + 1).sum();
+    let framed = window
+        .rows_of(&[head.clone(), numbered(most, most), choices.clone()])
+        .max(window.rows_of(&[head.clone(), turned(most, most)]));
+    let Some(room) = window.rows.checked_sub(framed).filter(|rows| *rows > 0) else {
+        return Vec::new();
+    };
+
+    let mut pages = vec![Vec::new()];
+    let mut left = room;
+    for (key, text) in &arguments {
         // Split as the model sent it and spelled after, so no escape is cut in two.
         let mut rest = text.as_str();
         let mut label = key.to_string();
         loop {
-            if room == 0 {
+            let room_for = left * window.usable();
+            let label_takes = columns(&argument(&label, ""));
+            let (part, after) = split_at_columns(rest, room_for.saturating_sub(label_takes));
+            if label_takes > room_for || (part.is_empty() && !rest.is_empty()) {
+                // Not even one character beside the label on a page of its own.
+                if left == room {
+                    return Vec::new();
+                }
                 pages.push(Vec::new());
-                room = PAGE;
+                left = room;
+                continue;
             }
-            let (part, after) = split_at_char(rest, room);
-            room -= part.chars().count();
+            let line = argument(&label, part);
+            left = left.saturating_sub(columns(&line).div_ceil(window.usable()));
             if let Some(page) = pages.last_mut() {
-                page.push(argument(&label, part));
+                page.push(line);
             }
             if after.is_empty() {
                 break;
             }
             rest = after;
             label = format!("{key}, continued");
+            pages.push(Vec::new());
+            left = room;
+        }
+        if left == 0 {
+            pages.push(Vec::new());
+            left = room;
         }
     }
-
-    if pages.len() == 1 {
-        return vec![question(call)];
+    // Opened for an argument that never came.
+    if pages.last().is_some_and(Vec::is_empty) {
+        pages.pop();
     }
 
     let count = pages.len();
@@ -263,33 +357,47 @@ fn pages(call: ToolCall<'_>) -> Vec<Vec<String>> {
         .enumerate()
         .map(|(at, arguments)| {
             let page = at + 1;
-            let mut lines = vec![head(call)];
+            let mut lines = vec![head.clone()];
             lines.extend(arguments);
             if page < count {
-                lines.push(format!(
-                    "sandbx: page {page} of {count}, and nothing runs before the last. \
-                     [enter] next page / [n]o"
-                ));
+                lines.push(turned(page, count));
             } else {
-                lines.push(format!("sandbx: page {page} of {count}"));
-                lines.push(choices(call));
+                lines.push(numbered(page, count));
+                lines.push(choices.clone());
             }
             lines
         })
         .collect()
 }
 
-/// `text` split after its first `count` characters.
-fn split_at_char(text: &str, count: usize) -> (&str, &str) {
+/// The last line of a page before the last.
+fn turned(page: usize, count: usize) -> String {
+    format!("sandbx: page {page} of {count}, nothing runs yet. [enter] next / [n]o")
+}
+
+/// The line of the last page that says it is the last.
+fn numbered(page: usize, count: usize) -> String {
+    format!("sandbx: page {page} of {count}")
+}
+
+/// `text` split before the first character that, spelled, would pass `room` columns.
+fn split_at_columns(text: &str, room: usize) -> (&str, &str) {
+    let mut taken = 0;
     let at = text
         .char_indices()
-        .nth(count)
+        .find(|(at, c)| {
+            taken += columns(&gate::spelled(&text[*at..at + c.len_utf8()]));
+            taken > room
+        })
         .map_or(text.len(), |(at, _)| at);
     text.split_at(at)
 }
 
-fn head(call: ToolCall<'_>) -> String {
-    format!("sandbx: {}", gate::describe(call.tool, call.input))
+fn head(cap: usize, call: ToolCall<'_>) -> String {
+    format!(
+        "sandbx: {}",
+        gate::describe_within(cap, call.tool, call.input)
+    )
 }
 
 fn argument(label: &str, text: &str) -> String {
@@ -490,12 +598,13 @@ impl<F: Write> Operator for Terminal<F> {
             return abort(UNCLEARED);
         }
 
-        // From a known rendition, per `RESET`. A failed write is not handled here: the
-        // question's own write fails too, and aborts.
-        let _ = self.out.write_all(RESET.as_bytes());
-
+        let device = &self.out;
+        let window = |input: &mut BufReader<File>| {
+            discard_typeahead(input)?;
+            Ok(Window::of(device))
+        };
         self.consent
-            .ask(call, &mut self.input, &mut self.out, discard_typeahead)
+            .ask(call, &mut self.input, &mut &self.out, window)
     }
 
     fn report(&mut self, line: &str) {
