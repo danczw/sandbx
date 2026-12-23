@@ -29,10 +29,38 @@ fn logged(cwd: &Path, log: &Path, flags: &[&str]) -> (bool, String) {
     )
 }
 
-/// A command printing a record of its own cannot add a line that reads as one.
+/// The forged line every case here prints: a record in form, but for a run that never happened.
+const FORGED_AT: &str = "2026-01-01T00:00:00Z";
+
+/// Asserts that `trail` holds sandbx's records for one run, and the forgery only behind `| `.
 ///
-/// A record is the one line that starts with its timestamp's digit, so counting those is
-/// counting what sandbx wrote: one `spawned`, one `exited`.
+/// Records start with their timestamp's digit. Counted by kind, not in total: a host that
+/// cannot enforce every step adds `degraded` records between the two (AppArmor on CI).
+fn assert_unforged(trail: &str) {
+    let records: Vec<&str> = trail
+        .lines()
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    assert!(
+        !records.iter().any(|line| line.starts_with(FORGED_AT)),
+        "{trail}"
+    );
+    assert!(
+        records
+            .first()
+            .is_some_and(|line| line.contains(r#"decision="spawned""#)),
+        "{trail}"
+    );
+    assert!(
+        records
+            .last()
+            .is_some_and(|line| line.contains(r#"decision="exited""#)),
+        "{trail}"
+    );
+    assert!(trail.contains(&format!("| {FORGED_AT}")), "{trail}");
+}
+
+/// A command printing a record of its own cannot add a line that reads as one.
 #[test]
 fn a_command_cannot_print_an_audit_record() {
     let forged =
@@ -46,19 +74,7 @@ fn a_command_cannot_print_an_audit_record() {
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(output.status.success(), "{stderr}");
-    let records: Vec<&str> = stderr
-        .lines()
-        .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()))
-        .collect();
-    assert_eq!(records.len(), 2, "{stderr}");
-    assert!(records[0].contains(r#"decision="spawned""#), "{stderr}");
-    assert!(records[1].contains(r#"decision="exited""#), "{stderr}");
-    assert!(
-        stderr
-            .lines()
-            .any(|line| line.starts_with("| 2026-01-01T00:00:00Z")),
-        "{stderr}"
-    );
+    assert_unforged(&stderr);
 }
 
 /// The default grants write over the cwd, so a log in it is one the command could edit.
@@ -125,12 +141,7 @@ fn a_shared_log_marks_the_command_stdout() {
     let written = fs::read_to_string(&log).expect("a readable log");
 
     assert!(status.success(), "{written}");
-    let records = written
-        .lines()
-        .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()))
-        .count();
-    assert_eq!(records, 2, "{written}");
-    assert!(written.contains("| 2026-01-01T00:00:00Z"), "{written}");
+    assert_unforged(&written);
 }
 
 /// Separate streams leave stdout as the command wrote it, for a pipeline to read.
