@@ -35,7 +35,7 @@ through `SandboxedCommand`:
 | filesystem | Landlock, ABI 5 minimum, negotiated up to the newest ABI the kernel enforces *in full*, hard-required at that level | reads, writes, execution by path, granted separately |
 | entry point | SHA-256 over the descriptor the helper execs, when `--pin-sha256` names a digest | which file the one program sandbx executes is, not what it spawns: a rename or symlink swap after the hash cannot redirect the `execve`, a write to the same file can. A mismatch, a `#!` script, or a program granted execute but not read refuses the run before anything executes ([context/decision-helper-audit-channel.md](context/decision-helper-audit-channel.md)) |
 | network | an empty network namespace plus seccomp denial of every socket family but unix, IP and netlink; or, with a port allowlist, Landlock TCP port rules plus seccomp denial of UDP, raw sockets, non-TCP stream protocols, every family but unix and IP, `TCP_ULP` conversion, TCP Fast Open | IP egress, abstract unix sockets and families the netns does not isolate, such as vsock to the hypervisor, when network is withheld; IP connect and bind narrowed to the allowlisted TCP ports when granted per port |
-| name resolution | with `--allow-dns NAME`: a `hosts` resolved before the command starts, an `nsswitch.conf` with no `dns` source and a nameserver-less `resolv.conf`, bind-mounted read-only over `/etc` | which names resolve, not which hosts are reachable; an unlisted name fails at once, with no nameserver left to ask. See *[What `--allow-dns` bounds](#what---allow-dns-bounds)* |
+| name resolution | with `--allow-dns NAME`: a `hosts` resolved before the command starts, an `nsswitch.conf` with no `dns` source and a nameserver-less `resolv.conf`, bind-mounted read-only over `/etc` | which names the system resolver (the glibc or musl stub, reading `nsswitch.conf` and `resolv.conf`) returns, not which hosts are reachable; there an unlisted name fails at once, with no nameserver left to ask. A resolver of the command's own, such as DNS over HTTPS or TLS on an allowlisted port, resolves any name. See *[What `--allow-dns` bounds](#what---allow-dns-bounds)* |
 | unix sockets | seccomp-bpf on `socket(AF_UNIX)` and a connectionless `socketpair(AF_UNIX)`; Landlock `ResolveUnix` on granted paths from ABI V9 (Linux 7.1) | whether the command may open a unix socket reaching outside itself: one boolean, never a chosen path. A connected `socketpair` is allowed, both halves inside. Which socket it may dial is bounded at V9 only |
 | environment | `env_clear`, a name allowlist (`SandboxPolicy::allow_env`), then the constants `SandboxPolicy::imposed_env` sets | which variables the command inherits: everything unnamed is dropped at every spawn stage |
 | descriptors | the innermost helper stage closes every descriptor above stderr before installing seccomp and Landlock; a descriptor table it cannot list refuses the run | the command inherits stdin, stdout and stderr only, so a descriptor the harness inherited without `CLOEXEC` does not cross. One passed on purpose (a make jobserver, systemd's `LISTEN_FDS`) is closed too |
@@ -48,6 +48,9 @@ through `SandboxedCommand`:
 
 - **Resolution, not connection.** An IP literal, or an address already held,
   still reaches an allowlisted port.
+- **Only the system resolver is bounded.** DNS over HTTPS or TLS to a nameserver
+  on an allowlisted port (443, 853), or any resolver inside the command, answers
+  for every name. It reaches nothing an IP literal could not.
 - **It grants no path.** The read rules are on the bound files only.
 - **Only `hosts` and `networks` change in `nsswitch.conf`**, rewritten to
   `files`. Every other database (accounts in `systemd`, `sss`, LDAP) still looks
