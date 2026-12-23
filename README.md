@@ -296,8 +296,9 @@ to that tool for the rest of the run. Read-only calls are not asked about,
 `--allow-tool` must still have approved the tool at all, and a run with no
 terminal refuses to start rather than falling back to the per-run answer. A long
 command or file is asked about a page at a time: enter shows the next, `n`
-refuses on any, and `y` and `a` count on the last alone. The per-call lines move to the terminal with the question, so `2> ~/run.log` cannot
-leave you answering one call blind.
+refuses on any, and `y` and `a` count on the last alone. The per-call lines move
+to the terminal with the question, so `2> ~/run.log` cannot leave you answering
+one call blind.
 
 | flag | |
 |------|--|
