@@ -1,6 +1,7 @@
-use super::{SandboxRun, cannot_resolve, pin_digest, replayed, resolver_advice};
+use super::{SandboxRun, cannot_resolve, pin_digest, replayed, resolver_advice, same_stream};
 use crate::PolicyError;
 use sandbx_core::{SandboxPolicy, Sha256Digest};
+use std::os::fd::AsFd as _;
 
 fn ported() -> SandboxPolicy {
     SandboxPolicy::default().allow_network_port(443)
@@ -218,4 +219,22 @@ fn a_line_separator_is_spelled() {
     let replayed = String::from_utf8(replayed("a\u{2028}b\n".as_bytes())).expect("UTF-8");
 
     assert_eq!(replayed, "| a\\u{2028}b\n");
+}
+
+/// `&> run.log` opens the log once and hands fd 2 a copy of fd 1.
+#[test]
+fn two_descriptors_on_one_file_are_one_stream() {
+    let log = tempfile::tempfile().expect("a temporary file");
+    let copy = log.try_clone().expect("a duplicated descriptor");
+
+    assert!(same_stream(log.as_fd(), copy.as_fd()));
+}
+
+/// Stdout to one file and stderr to another keeps stdout's bytes as the command wrote them.
+#[test]
+fn two_files_are_two_streams() {
+    let out = tempfile::tempfile().expect("a temporary file");
+    let err = tempfile::tempfile().expect("a temporary file");
+
+    assert!(!same_stream(out.as_fd(), err.as_fd()));
 }

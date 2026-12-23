@@ -1,7 +1,10 @@
 //! `sandbox-run`: one command, under the boundary, and what it did.
 
+use std::fs::File;
 use std::io;
 use std::io::Write;
+use std::os::fd::{AsFd as _, BorrowedFd};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -49,6 +52,23 @@ fn replayed(stderr: &[u8]) -> Vec<u8> {
         out.push('\n');
     }
     out.into_bytes()
+}
+
+/// Whether `out` and `err` name one open object: a terminal, a file or a pipe both reach.
+///
+/// Where they do, the command's stdout lands beside the audit trail and needs the same
+/// marking as its stderr (#551); elsewhere it stays untouched for whatever reads it. A
+/// descriptor that cannot be inspected counts as shared, the side that marks.
+fn same_stream(out: BorrowedFd<'_>, err: BorrowedFd<'_>) -> bool {
+    let object = |fd: BorrowedFd<'_>| {
+        let metadata = File::from(fd.try_clone_to_owned()?).metadata()?;
+        io::Result::Ok((metadata.dev(), metadata.ino()))
+    };
+
+    match (object(out), object(err)) {
+        (Ok(out), Ok(err)) => out == err,
+        _ => true,
+    }
 }
 
 /// Whether the policy leaves a name no way to resolve.
@@ -193,7 +213,12 @@ impl SandboxRun {
         let output = command.output()?;
 
         // Interleaving is lost: `output()` runs to completion rather than streaming.
-        let _ = io::stdout().write_all(&output.stdout);
+        let stdout = if same_stream(io::stdout().as_fd(), io::stderr().as_fd()) {
+            replayed(&output.stdout)
+        } else {
+            output.stdout
+        };
+        let _ = io::stdout().write_all(&stdout);
         let _ = io::stderr().write_all(&replayed(&output.stderr));
 
         let code = sandbx_core::exit_code(&output.status);
