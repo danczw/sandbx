@@ -379,19 +379,11 @@ fn a_stop_keeps_the_rounds_it_finished_and_names_who_stopped() {
             stopped == Stopped::Pressed,
             "a hangup read as an interrupt, or a keypress did not: {line}"
         );
-        // What the operator is told about a call under way: the mechanism's whole claim.
-        for claim in [
-            "is lost if the model was still writing",
-            "is kept if it was running tools",
-            "`bash` command already running is killed",
-            "a call that only reads is left running and not waited for",
-            "a `write` or `edit` already running finishes first",
-        ] {
-            assert!(
-                line.contains(claim),
-                "{stopped:?}: {claim:?} missing from {line}"
-            );
-        }
+        // The model was writing, so there is no call to say anything of.
+        assert!(
+            line.ends_with("is lost if the model was still writing"),
+            "{stopped:?}: a call was accounted for: {line}"
+        );
     }
 }
 
