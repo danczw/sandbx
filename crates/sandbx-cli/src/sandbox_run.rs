@@ -56,9 +56,9 @@ fn replayed(stderr: &[u8]) -> Vec<u8> {
 
 /// Whether `out` and `err` name one open object: a terminal, a file or a pipe both reach.
 ///
-/// Where they do, the command's stdout lands beside the audit trail and needs the same
-/// marking as its stderr (#551); elsewhere it stays untouched for whatever reads it. A
-/// descriptor that cannot be inspected counts as shared, the side that marks.
+/// Where they do, `--raw-stdout` would put unmarked output beside the audit trail (#551),
+/// so stdout is marked anyway. A descriptor that cannot be inspected counts as shared, the
+/// side that marks.
 fn same_stream(out: BorrowedFd<'_>, err: BorrowedFd<'_>) -> bool {
     let object = |fd: BorrowedFd<'_>| {
         let metadata = File::from(fd.try_clone_to_owned()?).metadata()?;
@@ -146,6 +146,17 @@ pub struct SandboxRun {
     #[arg(long = "pin-sha256", value_name = "HEX", value_parser = pin_digest)]
     pin_sha256: Vec<Sha256Digest>,
 
+    /// Forward the command's stdout as it wrote it, for a pipeline that needs its bytes.
+    ///
+    /// By default each stdout line is marked `| ` and its control characters but tab
+    /// replaced, as stderr's always are, so that wherever the two streams meet (a shared
+    /// terminal, `ssh` or `docker` without `-t`, a CI log) the command cannot print a line
+    /// that reads as an audit record. With this flag that holds only if nothing merges stdout
+    /// into stderr after sandbx. Where stdout is already stderr's own terminal, file or
+    /// pipe, it is marked anyway.
+    #[arg(long = "raw-stdout")]
+    raw_stdout: bool,
+
     /// The command to run, and its arguments.
     // `last` keeps the separator meaningful: everything past `--` is the command's,
     // including flags sandbx defines. Not a `///`, which would reach `--help`.
@@ -213,10 +224,11 @@ impl SandboxRun {
         let output = command.output()?;
 
         // Interleaving is lost: `output()` runs to completion rather than streaming.
-        let stdout = if same_stream(io::stdout().as_fd(), io::stderr().as_fd()) {
-            replayed(&output.stdout)
-        } else {
+        let stdout = if self.raw_stdout && !same_stream(io::stdout().as_fd(), io::stderr().as_fd())
+        {
             output.stdout
+        } else {
+            replayed(&output.stdout)
         };
         let _ = io::stdout().write_all(&stdout);
         let _ = io::stderr().write_all(&replayed(&output.stderr));
