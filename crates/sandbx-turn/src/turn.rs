@@ -164,10 +164,11 @@ pub struct TurnLimits {
     /// [`TurnStop::RoundLimit`] rather than quietly.
     pub max_rounds: usize,
 
-    /// How long one round may spend streaming before the turn is abandoned.
+    /// How long one round may take, from opening the request to its last event, before the
+    /// turn is abandoned.
     ///
-    /// Bounds one round's *consumption*, which `sandbx-anthropic` leaves to a caller: its own
-    /// read timeout resets on every chunk, so a connection kept warm while producing nothing
+    /// `sandbx-anthropic` leaves this to a caller: its own read timeout resets on every
+    /// chunk, so a connection kept warm while producing nothing, during the open or after it,
     /// is not bounded by it. Not a bound on the turn itself: an outer deadline would not help an
     /// in-process tool call either, which cannot be cancelled (#26).
     pub stream_timeout: Duration,
@@ -345,15 +346,13 @@ where
             thinking: turn.thinking,
         };
 
+        // The open is inside the bound: a provider's read timeout resets on every chunk, so
+        // an error body dripped a byte at a time would otherwise hold the round (#550).
         let streamed = async {
-            let mut stream = open(prompt).await.map_err(TurnError::Provider)?;
-
-            // Only the consumption: opening the stream is bounded by the provider's own
-            // connect and read timeouts.
-            tokio::time::timeout(
-                turn.limits.stream_timeout,
-                accumulate(&mut stream, &mut observe),
-            )
+            tokio::time::timeout(turn.limits.stream_timeout, async {
+                let mut stream = open(prompt).await.map_err(TurnError::Provider)?;
+                accumulate(&mut stream, &mut observe).await
+            })
             .await
             .map_err(|_| TurnError::TimedOut {
                 after: turn.limits.stream_timeout,

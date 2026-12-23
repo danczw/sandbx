@@ -1166,6 +1166,33 @@ async fn a_round_that_never_finishes_streaming_times_out() {
     );
 }
 
+/// A response that never finishes arriving, such as an error body dripped a byte at a
+/// time, is read inside `open`, so the bound must cover the open too (#550).
+#[tokio::test(start_paused = true)]
+async fn a_round_whose_stream_never_opens_times_out() {
+    let mut stalling = turn(&[], &[]);
+    stalling.limits = TurnLimits {
+        stream_timeout: Duration::from_secs(30),
+        ..TurnLimits::default()
+    };
+
+    let error = run_turn(
+        async |_| futures_util::future::pending().await,
+        stalling,
+        &ctx(SandboxPolicy::default()),
+        |_| {},
+        AllowAll,
+    )
+    .await
+    .expect_err("an open that never returns must not hold the turn open")
+    .error;
+
+    assert!(
+        matches!(error, TurnError::TimedOut { after } if after == Duration::from_secs(30)),
+        "got {error:?}"
+    );
+}
+
 /// Pinned literally, like the round cap. It bounds one round's whole generation and does
 /// not replace the per-chunk read timeout underneath it.
 #[test]
