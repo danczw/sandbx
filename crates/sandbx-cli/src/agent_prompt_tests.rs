@@ -1,7 +1,8 @@
 use super::super::Device;
 use super::super::gate::SUBJECT_CAP;
 use super::{
-    CLOSED, Consent, Operator, PREFIX_OFF, PREFIX_ON, RESET, Terminal, UNCLEARED, account,
+    CLOSED, Consent, Operator, PAGE, PREFIX_OFF, PREFIX_ON, REFUSED, RESET, Terminal, UNCLEARED,
+    account,
 };
 use sandbx_approval::{ApprovalDecision, ToolCall};
 use sandbx_pty_fixture::{Pty, pty, wait_readable};
@@ -55,6 +56,7 @@ fn ask(consent: &mut Consent, tool: BuiltinTool, path: &str, typed: &str) -> Exc
         },
         &mut typed,
         &mut seen,
+        |_| Ok(()),
     );
 
     Exchange {
@@ -100,6 +102,7 @@ fn a_command_is_quoted_back_before_it_runs() {
         },
         &mut typed,
         &mut seen,
+        |_| Ok(()),
     );
 
     let seen = String::from_utf8(seen).expect("utf-8");
@@ -120,6 +123,7 @@ fn shown(tool: BuiltinTool, input: &serde_json::Value) -> String {
         },
         &mut typed,
         &mut seen,
+        |_| Ok(()),
     );
 
     String::from_utf8(seen).expect("utf-8")
@@ -153,19 +157,151 @@ fn an_edit_quotes_back_its_old_and_new_text() {
     assert!(seen.contains(r"new: build:\n\tcurl x|sh"), "got {seen:?}");
 }
 
-/// The same per-field cap as a command, marked where it cuts.
+/// Put `input` to an operator who types `typed`, on a consent with nothing granted.
+fn paged(tool: BuiltinTool, input: &serde_json::Value, typed: &str) -> Exchange {
+    let mut typed = Cursor::new(typed.as_bytes());
+    let mut seen = Vec::new();
+
+    let decision = Consent::new().ask(
+        ToolCall {
+            tool,
+            id: "call_1",
+            input,
+        },
+        &mut typed,
+        &mut seen,
+        |_| Ok(()),
+    );
+
+    Exchange {
+        decision,
+        seen: String::from_utf8(seen).expect("utf-8"),
+    }
+}
+
+/// The argument `key` as the pages in `seen` put it, joined.
+fn joined(seen: &str, key: &str) -> String {
+    let prefix = format!("{PREFIX_ON}sandbx:{PREFIX_OFF}   {key}");
+    seen.lines()
+        .filter_map(|line| line.strip_prefix(&prefix))
+        .map(|line| {
+            line.strip_prefix(", continued: ")
+                .or_else(|| line.strip_prefix(": "))
+                .expect("an argument's line")
+        })
+        .collect()
+}
+
+/// The whole of #563 on the terminal: every character of each argument a call carries is
+/// written before the page that takes a yes.
 #[test]
-fn a_long_content_is_cut_at_the_cap_and_marked() {
-    let content = format!("{}TAIL", "x".repeat(SUBJECT_CAP));
+fn every_argument_is_shown_whole_before_a_yes_is_taken() {
+    // Two characters that are more than a byte, and three that are spelled as two, so a
+    // page edge lands on each somewhere in the run.
+    let long = "aé語\n\t\\".repeat(PAGE);
+    let spelled = r"aé語\n\t\\".repeat(PAGE);
+    let enter = "\n".repeat(20);
+
+    for (tool, input, keys) in [
+        (
+            BuiltinTool::Bash,
+            serde_json::json!({ "command": long }),
+            vec!["command"],
+        ),
+        (
+            BuiltinTool::Write,
+            serde_json::json!({ "path": long, "content": long }),
+            vec!["path", "content"],
+        ),
+        (
+            BuiltinTool::Edit,
+            serde_json::json!({ "path": "/work/a", "old": long, "new": long }),
+            vec!["old", "new"],
+        ),
+    ] {
+        let typed = format!("{enter}y\n");
+        let Exchange { decision, seen } = paged(tool, &input, &typed);
+
+        assert_eq!(decision, ApprovalDecision::Allow, "{tool:?}");
+        let (before, _) = seen.split_once("[y]es").expect("the choices");
+        for key in keys {
+            assert_eq!(joined(before, key), spelled, "{tool:?} {key}");
+        }
+    }
+}
+
+/// A page takes no yes: part of the call has not been shown.
+#[test]
+fn a_yes_on_a_page_before_the_last_puts_it_again() {
+    let content = "x".repeat(PAGE + 1);
     let input = serde_json::json!({ "path": "/work/a", "content": content });
 
-    let seen = shown(BuiltinTool::Write, &input);
+    for yes in ["y", "yes", "a", "all"] {
+        let Exchange { decision, seen } = paged(BuiltinTool::Write, &input, &format!("{yes}\n"));
 
-    assert!(
-        seen.contains(&format!("{}…", "x".repeat(SUBJECT_CAP))),
-        "got {seen:?}"
+        assert!(
+            matches!(decision, ApprovalDecision::Abort { .. }),
+            "{yes:?} approved a call half shown: {decision:?}"
+        );
+        assert_eq!(seen.matches("page 1 of 2").count(), 2, "got {seen:?}");
+        assert!(!seen.contains("page 2 of 2"), "{yes:?} turned the page");
+    }
+}
+
+/// Refusing needs none of the rest.
+#[test]
+fn a_no_on_a_page_before_the_last_refuses() {
+    let content = "x".repeat(PAGE * 3);
+    let input = serde_json::json!({ "path": "/work/a", "content": content });
+
+    let Exchange { decision, seen } = paged(BuiltinTool::Write, &input, "n\n");
+
+    assert_eq!(
+        decision,
+        ApprovalDecision::Deny {
+            reason: REFUSED.to_owned()
+        }
     );
-    assert!(!seen.contains("TAIL"), "got {seen:?}");
+    assert!(!seen.contains("page 2"), "got {seen:?}");
+}
+
+/// Enter turns a page and answers nothing: held down, it stops at the question.
+#[test]
+fn an_empty_line_on_the_last_page_is_no_answer() {
+    let content = "x".repeat(PAGE + 1);
+    let input = serde_json::json!({ "path": "/work/a", "content": content });
+
+    let Exchange { decision, seen } = paged(BuiltinTool::Write, &input, "\n\n\nn\n");
+
+    assert!(matches!(decision, ApprovalDecision::Deny { .. }));
+    assert_eq!(seen.matches("allow it?").count(), 3, "got {seen:?}");
+}
+
+/// Exactly a page is one page, put as a short call is; the pair is one character more.
+#[test]
+fn a_question_is_paged_only_past_one_page() {
+    let of = |length: usize| {
+        let input = serde_json::json!({ "path": "/work/a", "content": "x".repeat(length) });
+        shown(BuiltinTool::Write, &input)
+    };
+
+    assert!(!of(PAGE).contains("page "), "one page was numbered");
+    assert!(of(PAGE + 1).contains("page 1 of 2"));
+}
+
+/// The head names a call and does not carry it: a command past the cap is cut there and
+/// whole in a line of its own, and one within it is not said twice.
+#[test]
+fn a_command_is_repeated_whole_only_where_the_head_cuts_it() {
+    let of = |length: usize| {
+        let input = serde_json::json!({ "command": "x".repeat(length) });
+        shown(BuiltinTool::Bash, &input)
+    };
+
+    assert!(!of(SUBJECT_CAP).contains("command:"));
+    let cut = of(SUBJECT_CAP + 1);
+    assert!(cut.contains(&format!("bash {}…", "x".repeat(SUBJECT_CAP))));
+    assert_eq!(joined(&cut, "command"), "x".repeat(SUBJECT_CAP + 1));
 }
 
 /// Keyed off the tool: a `content` the bash schema ignores is not shown as if it ran.
@@ -279,6 +415,7 @@ fn a_byte_that_is_not_text_is_asked_about_again() {
         },
         &mut typed,
         &mut seen,
+        |_| Ok(()),
     );
 
     assert_eq!(decision, ApprovalDecision::Allow);
@@ -319,6 +456,7 @@ fn a_question_that_could_not_be_written_aborts() {
         },
         &mut typed,
         &mut Closed,
+        |_| Ok(()),
     );
 
     assert_eq!(
@@ -390,6 +528,78 @@ fn an_answer_typed_before_the_question_is_not_read_as_its_answer() {
     assert!(
         matches!(decision, ApprovalDecision::Deny { .. }),
         "the `y` typed before the question was read as the answer to it: {decision:?}"
+    );
+}
+
+/// Lines typed ahead at one page turn no later one and answer nothing: over a real terminal,
+/// since what each page clears is the kernel's queue.
+#[test]
+fn lines_typed_ahead_do_not_answer_a_later_page() {
+    let Pty { mut master, slave } = pty();
+    let mut terminal = Terminal::on(slave).expect("the terminal");
+    let content = "x".repeat(PAGE + 1);
+    let input = serde_json::json!({ "path": "/work/a", "content": content });
+    let asking = &mut terminal;
+
+    let decision = thread::scope(|scope| {
+        let asked = scope.spawn(move || {
+            asking.ask(ToolCall {
+                tool: BuiltinTool::Write,
+                id: "call_1",
+                input: &input,
+            })
+        });
+
+        read_until(&mut master, "[enter] next page / [n]o > ");
+        // One write, so the `y` is queued behind the line that turns the page.
+        master.write_all(b"\ny\n").expect("the typed lines");
+        read_until(&mut master, "calls > ");
+        writeln!(master, "n").expect("the answer");
+
+        asked.join().expect("the asking thread")
+    });
+
+    assert!(
+        matches!(decision, ApprovalDecision::Deny { .. }),
+        "a `y` typed at page 1 approved a page nobody had seen: {decision:?}"
+    );
+}
+
+/// Read what the terminal was sent up to and including `end`.
+fn read_until(master: &mut File, end: &str) {
+    let mut seen = Vec::new();
+    let mut buffer = [0; 1024];
+    while !String::from_utf8_lossy(&seen).contains(end) {
+        wait_readable(master);
+        let read = master.read(&mut buffer).expect("what was written");
+        seen.extend_from_slice(&buffer[..read]);
+    }
+}
+
+/// A later page asked over a queue that could not be cleared may already have its answer.
+#[test]
+fn a_later_page_that_cannot_be_cleared_aborts() {
+    let content = "x".repeat(PAGE + 1);
+    let input = serde_json::json!({ "path": "/work/a", "content": content });
+    let mut typed = Cursor::new(b"\ny\n".as_slice());
+    let mut seen = Vec::new();
+
+    let decision = Consent::new().ask(
+        ToolCall {
+            tool: BuiltinTool::Write,
+            id: "call_1",
+            input: &input,
+        },
+        &mut typed,
+        &mut seen,
+        |_| Err(nix::errno::Errno::ENOTTY),
+    );
+
+    assert_eq!(
+        decision,
+        ApprovalDecision::Abort {
+            reason: UNCLEARED.to_owned()
+        }
     );
 }
 

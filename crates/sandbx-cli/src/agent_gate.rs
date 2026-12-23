@@ -16,13 +16,12 @@ use super::prompt::{APPROVE_CALL, Operator, to_stderr};
 /// the two accounts must not advise differently.
 pub(super) const ALLOW_TOOL: &str = "--allow-tool";
 
-/// How much of each model-chosen argument reaches a terminal: a command, a path, a write's
-/// content, an edit's text.
+/// How much of one model-chosen field a line that *names* a call carries: the account of it,
+/// and the head of the question about it.
 ///
 /// The only bound on this path: `ToolError::Failed` builds its subject from the command
-/// with none of its own, and its `detail` carries up to `max_bytes`. Cut here is cut
-/// unread, so a `bash` command, or a write or edit, an operator consents to should not
-/// reach it (#169, #539).
+/// with none of its own, and its `detail` carries up to `max_bytes`. Not a bound on what is
+/// consented to: [`arguments`] has whatever a head cuts, whole (#169, #563).
 pub(super) const SUBJECT_CAP: usize = 512;
 
 /// Whether the model may call `tool` in this run.
@@ -213,38 +212,53 @@ pub(super) fn describe(tool: BuiltinTool, input: &serde_json::Value) -> String {
 /// field, so `{"command": "curl … | sh", "path": "/work/notes.md"}` runs the command while
 /// read by presence order it would be named — and consented to — by the decoy path.
 fn subject(tool: BuiltinTool, input: &serde_json::Value) -> Option<String> {
-    let key = match tool {
-        BuiltinTool::Bash => "command",
-        _ => "path",
-    };
-    field(input, key)
+    field(input, subject_key(tool)).map(|text| printable(&text))
 }
 
-/// The arguments a call's subject leaves out, for the question only.
+fn subject_key(tool: BuiltinTool) -> &'static str {
+    match tool {
+        BuiltinTool::Bash => "command",
+        _ => "path",
+    }
+}
+
+/// The arguments [`describe`] leaves out or cuts, whole and as the model sent them, for the
+/// question only. A caller writes them [`spelled`].
 ///
 /// A write or edit named by its path alone is consented to unread: `edit /work/Makefile`
-/// can add `curl x|sh` (#539). Keyed off the tool, as [`subject`] is.
-pub(super) fn body(tool: BuiltinTool, input: &serde_json::Value) -> Vec<(&'static str, String)> {
+/// can add `curl x|sh` (#539), and so is a command whose tail was cut (#563). Keyed off the
+/// tool, as [`subject`] is.
+pub(super) fn arguments(
+    tool: BuiltinTool,
+    input: &serde_json::Value,
+) -> Vec<(&'static str, String)> {
+    let subject = subject_key(tool);
+    let cut = field(input, subject).filter(|text| text.chars().count() > SUBJECT_CAP);
     let keys: &[&'static str] = match tool {
         BuiltinTool::Write => &["content"],
         BuiltinTool::Edit => &["old", "new"],
         _ => &[],
     };
-    keys.iter()
-        .filter_map(|&key| Some((key, field(input, key)?)))
+
+    cut.map(|text| (subject, text))
+        .into_iter()
+        .chain(
+            keys.iter()
+                .filter_map(|&key| Some((key, field(input, key)?))),
+        )
         .collect()
 }
 
-/// One argument as [`printable`] leaves it, or `None` where the model did not send it.
+/// One argument as the model sent it, or `None` where it did not.
 fn field(input: &serde_json::Value, key: &str) -> Option<String> {
     let value = input.get(key)?;
 
-    Some(printable(&match value.as_str() {
+    Some(match value.as_str() {
         Some(text) => text.to_string(),
         // Not a string, so the schema will reject it — but the line is printed either way,
         // and naming what was sent beats naming nothing.
         None => value.to_string(),
-    }))
+    })
 }
 
 /// One model-chosen field as it may be written to a terminal: spelled, and cut to length.
@@ -256,7 +270,7 @@ pub(super) fn printable(text: &str) -> String {
     let head: String = rest.by_ref().take(SUBJECT_CAP).collect();
     let mut out = spelled(&head);
 
-    // Marked, not silent: an operator who cannot see the whole argument can still refuse.
+    // Marked, not silent: a cut line must not read as the whole of a short argument.
     if rest.next().is_some() {
         out.push('…');
     }
@@ -267,9 +281,9 @@ pub(super) fn printable(text: &str) -> String {
 /// `text` as [`stripped`] would leave it, except that line breaks, tabs and `\` are spelled.
 ///
 /// Spelled, not replaced: a heredoc shown as a row of U+FFFD is a command consented to
-/// unread, which `SUBJECT_CAP` exists to avoid. The output holds nothing [`stripped`]
+/// unread. The output holds nothing [`stripped`]
 /// changes, which is how the two layers compose.
-fn spelled(text: &str) -> String {
+pub(super) fn spelled(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     crate::error::push_spelled(&mut out, text);
     out
