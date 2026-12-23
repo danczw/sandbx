@@ -57,8 +57,8 @@ same-uid reader of `environ`, `mem`, `maps` or `fd/` is refused.
 - Other processes stay exposed, to the in-process tools at least, which no
   Landlock domain confines. A `/proc` grant still reaches the `environ` of every
   other same-uid process, `/proc/<harness-pid>/cmdline` stays readable, and the
-  supervisor's entry is not concealed, which is what leaves the audit channel
-  open at `/proc/<helper-pid>/fd/0`
+  supervisor's entry is not concealed, the audit channel at
+  `/proc/<helper-pid>/fd/0` included
   ([ADR-0008](adr-0008-helper-audit-over-stdin.md)). The advice not to grant
   `/proc` stands.
 
