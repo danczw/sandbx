@@ -106,9 +106,11 @@ outright; the x32 ABI is refused wholesale.
   ([context/decision-policy.md](context/decision-policy.md),
   [context/guide-ci.md](context/guide-ci.md)).
 - **What sandbx keeps for itself is out of a grant's reach.** The CLI refuses a
-  path grant reaching the session transcripts or the credential file, above or
+  path grant reaching the session transcripts, the credential file, or the
+  regular file stderr is written to, which holds the audit trail, above or
   below, on every axis, with no override: `--allow-read ~` and `--allow-read /`
-  are refused. The system paths every run grants count, so a `HOME`,
+  are refused, and so is a no-flag run with `2> run.log` in the working
+  directory. The system paths every run grants count, so a `HOME`,
   `XDG_STATE_HOME` or `XDG_CONFIG_HOME` under `/usr` refuses every run; an XDG
   override leaves the default under `HOME` refused too. Reaching is judged on
   every spelling the mount table gives an owned path and on the `(dev, ino)` of
@@ -234,8 +236,8 @@ outright; the x32 ABI is refused wholesale.
   ([context/decision-on-disk-state.md](context/decision-on-disk-state.md)).
 - **Under `tui`, the audit trail on a terminal stderr is held in memory until
   the screen closes.** A signal that kills the process first (`SIGTERM`,
-  `SIGQUIT`, `SIGKILL`, `SIGHUP`) loses all of it. Redirect stderr to a file to
-  get each record as it happens
+  `SIGQUIT`, `SIGKILL`, `SIGHUP`) loses all of it. Redirect stderr to a file
+  outside every grant to get each record as it happens
   ([#485](https://github.com/danczw/sandbx/issues/485)).
 - **Only a spawned command's wall-clock time is bounded**: `bash` at 90 seconds
   by default, `sandbox-run` by an opt-in `--timeout`. The in-process tools are
@@ -292,6 +294,13 @@ outright; the x32 ABI is refused wholesale.
   are refused ([#184](https://github.com/danczw/sandbx/issues/184)); a hard link
   to it inside a granted tree is not detected. Anything running as you outside
   sandbx can read it.
+- **The audit trail shares stderr with the command, marked, not separated.**
+  `sandbox-run` replays the command's stderr with every line behind `| ` and
+  each control or invisible character replaced, so a record is the one line
+  that starts with a digit and the command cannot move the cursor back over one
+  ([#551](https://github.com/danczw/sandbx/issues/551)). A log is protected
+  only where sandbx can see it: `2>&1 | tee run.log` hands sandbx a pipe, and a
+  hard link to the log inside a granted tree is not detected.
 - **The policy is visible to the command.** `/proc` inside the sandbox is the
   host's, not remounted for the PID namespace, so it shows host PIDs, and the
   supervisor's `cmdline` exposes the granted paths and allowlisted variable
