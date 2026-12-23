@@ -1057,6 +1057,17 @@ The operator keeps an escape that is not a flag: `sandbox-run` under a different
 form of an override — it says where the state went, instead of leaving sandbx
 holding state inside a tree it just handed away.
 
+### The file stderr is written to
+
+The audit trail is the third thing sandbx keeps, and it lives wherever the
+operator pointed stderr. A no-flag run with `2> run.log` grants write over the
+log that records it, and the command can rewrite its `exited` line (#551). So
+when `/proc/self/fd/2` resolves to a regular file, `Grants::policy` adds it to
+the owned paths, and every refusal above applies to it unchanged. A terminal, a
+pipe and `/dev/null` keep nothing to edit and add nothing. Read is refused with
+write, as for every owned path: one rule, rather than an axis-aware exception
+for the one root a read could not hurt.
+
 `XDG_STATE_HOME` and `XDG_CONFIG_HOME` are not that escape. `owned_paths`
 derives under the live environment and again with both masked, because the
 default under `$HOME` is the store the next run without the override resumes

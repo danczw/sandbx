@@ -45,7 +45,8 @@
 //!    reachability; both sides are resolved, so a merged-`/usr` host compares `/usr/bin` with
 //!    `/usr/bin`. This arm is also what keeps the derived root non-executable, the one way it
 //!    could have been executable being to sit under a granted system path.
-//! 6. **A directory reaching harness-owned state**, the session directory above all —
+//! 6. **A directory reaching harness-owned state**, the session directory above all, or the
+//!    file stderr is written to, which holds the audit trail (#551) —
 //!    `CwdReachesOwned`. The default grants write over the cwd, and inside the session
 //!    directory the cwd *is* the history (#173, with no flag).
 //!
