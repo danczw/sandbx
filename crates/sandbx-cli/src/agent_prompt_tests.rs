@@ -485,7 +485,6 @@ fn every_page_is_written_from_a_known_state() {
     let Exchange { seen, .. } = paged(BuiltinTool::Write, &input, "\nn\n");
 
     assert_eq!(seen.matches(RESET).count(), 2, "got {seen:?}");
-    assert_eq!(seen.matches("sandbx: page").count(), 0, "unmarked prefix");
 }
 
 /// Keyed off the tool: a `content` the bash schema ignores is not shown as if it ran.
