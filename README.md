@@ -378,7 +378,7 @@ published it; earlier releases have none. Check it with the
 [GitHub CLI](https://cli.github.com/), signed in (`gh auth login`):
 
 ```sh
-gh attestation verify sandbx-v0.1.0-alpha.26-x86_64-unknown-linux-musl.tar.gz \
+gh attestation verify "sandbx-v<version>-x86_64-unknown-linux-musl.tar.gz" \
   --repo danczw/sandbx \
   --signer-workflow danczw/sandbx/.github/workflows/release.yml
 ```
