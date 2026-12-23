@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
 use sandbx_event::AgentEvent;
-use sandbx_screen::{Reasoning, Screen, Transcript};
+use sandbx_screen::{Page, Reasoning, Screen, Shown, Transcript};
 use sandbx_tools::BuiltinTool;
 use sandbx_tui_input::{Answers, Keys, Stopped};
 use sandbx_turn::TurnError;
@@ -396,8 +396,19 @@ fn paint(pane: &Mutex<Pane>, change: impl FnOnce(&mut Transcript)) {
 /// The question goes on the screen, which alone says whether it was drawn; a poisoned lock
 /// reports it undrawn as well.
 impl Shows for &Mutex<Pane> {
-    fn show(&mut self, lines: &[&str]) -> bool {
-        self.lock().is_ok_and(|mut pane| pane.screen.ask(lines))
+    fn show(&mut self, lines: &[&str]) -> Shown {
+        self.lock()
+            .map_or(Shown::Undrawn, |mut pane| pane.screen.ask(lines))
+    }
+
+    fn hint(&mut self, line: &str) -> Shown {
+        self.lock()
+            .map_or(Shown::Undrawn, |mut pane| pane.screen.hint(line))
+    }
+
+    fn scroll(&mut self, page: Page) -> Shown {
+        self.lock()
+            .map_or(Shown::Undrawn, |mut pane| pane.screen.scroll(page))
     }
 
     fn clear(&mut self) {

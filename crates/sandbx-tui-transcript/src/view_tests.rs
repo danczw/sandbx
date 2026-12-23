@@ -2,7 +2,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use sandbx_event::AgentEvent;
 
-use super::{GUTTER, GUTTER_MARK, draw, plain, question_fits};
+use super::{GUTTER, GUTTER_MARK, Page, Shown, draw, plain, shown};
 use crate::transcript::{Reasoning, Transcript};
 
 /// Render `transcript` at that size and read the cells back as rows of text.
@@ -287,65 +287,6 @@ fn an_answer_cannot_forge_a_row_of_the_question() {
     assert!(rows.iter().any(|row| row.contains("— allowed")), "{rows:?}");
 }
 
-/// A cramped screen drops the transcript first, and then the middle of the question: the
-/// call is named on its first rows and the choices are on its last, and a question missing
-/// either cannot be answered knowingly. What was cut is marked, so a short pane is not read
-/// as a short command.
-#[test]
-fn a_question_taller_than_the_pane_keeps_its_head_and_its_choices() {
-    let transcript = asked(
-        "three files",
-        &[
-            "sandbx: write /work/a.rs",
-            "second row",
-            "third row",
-            "fourth row",
-            "allow it? [y]es / [n]o",
-        ],
-    );
-
-    let rows = rows(&transcript, 40, 6);
-    assert_eq!(
-        rows,
-        [
-            format!("{GUTTER}sandbx: write /work/a.rs"),
-            format!("{GUTTER}second row"),
-            format!("{GUTTER}third row"),
-            format!("{GUTTER}…"),
-            format!("{GUTTER}allow it? [y]es / [n]o"),
-            "rounds 0 · ctrl-c interrupts".to_string(),
-        ]
-    );
-}
-
-/// The same question with room for all of it has no mark, so the mark means something was
-/// cut and not that the question has one.
-#[test]
-fn a_question_that_fits_is_drawn_whole() {
-    let transcript = asked("", &["sandbx: write /work/a.rs", "allow it? [y]es / [n]o"]);
-
-    let rows = rows(&transcript, 40, 8);
-    assert!(
-        !rows.iter().any(|row| row.contains('…')),
-        "a question that fit was marked as cut: {rows:?}"
-    );
-}
-
-/// A choices row that wraps is kept whole: it is the part that says what the keys do.
-#[test]
-fn a_wrapped_choices_row_is_kept_whole() {
-    let transcript = asked(
-        "three files",
-        &["one", "two", "three", "four", "alpha bravo charlie delta"],
-    );
-
-    let rows = rows(&transcript, 14, 6);
-    assert_eq!(rows[0], format!("{GUTTER}one"), "{rows:?}");
-    let tail = rows[1..5].join("|");
-    assert!(tail.ends_with("alpha bravo|charlie delta"), "{rows:?}");
-    assert!(tail.contains('…'), "{rows:?}");
-}
-
 fn running(answer: &str, call: &str) -> Transcript {
     let mut transcript = turn(answer);
     transcript.run(call, call);
@@ -506,49 +447,184 @@ fn the_plain_transcript_never_carries_a_question() {
     assert_eq!(plain(&transcript), plain(&turn("three files")));
 }
 
-/// A pane that cannot show a question's head, a cut and its choices cannot be answered
-/// knowingly, and says so: the gate is told, rather than left waiting on keys for a call the
-/// operator was never shown.
-#[test]
-fn a_pane_too_small_for_the_question_says_so() {
-    let transcript = asked(
-        "three files",
-        &[
-            "sandbx: write /work/a.rs",
-            "second row",
-            "allow it? [y]es / [n]o",
-        ],
-    );
-
-    // Nothing asked fits anywhere.
-    assert!(question_fits(&turn("three files"), 40, 1));
-    // Whole: blank row, three rows, and the bar.
-    assert!(question_fits(&transcript, 40, 5));
-    // Cut to head, mark and choices: drawn, but the cut row could be a write's content,
-    // answered unread (#539).
-    assert!(
-        !question_fits(&transcript, 40, 4),
-        "a cut question was answerable"
-    );
-    assert!(!question_fits(&transcript, 40, 3));
-    assert!(!question_fits(&transcript, 40, 1), "no room for anything");
+/// A question of `rows` numbered rows, the last its choices.
+fn tall(rows: usize) -> Transcript {
+    let mut lines: Vec<String> = (1..rows).map(|n| format!("row {n}")).collect();
+    lines.push("allow it? [y]es / [n]o".to_string());
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    asked("three files", &lines)
 }
 
-/// Rows wrap, so what fits depends on the width.
+/// A pane too short for the question shows it from its head, with a row saying there is
+/// more, and never the choices before the rows above them.
 #[test]
-fn a_narrow_pane_needs_more_rows_for_the_same_question() {
-    let transcript = asked(
-        "three files",
-        &[
-            "sandbx: write /work/a.rs",
-            "second row",
-            "allow it? [y]es / [n]o",
-        ],
-    );
+fn a_question_taller_than_the_pane_starts_at_its_head() {
+    let transcript = tall(20);
 
-    assert!(question_fits(&transcript, 40, 5));
-    assert!(
-        !question_fits(&transcript, 12, 5),
-        "a wrapped row was counted as one"
+    let rows = rows(&transcript, 80, 6);
+
+    assert_eq!(
+        rows,
+        [
+            format!("{GUTTER}row 1"),
+            format!("{GUTTER}row 2"),
+            format!("{GUTTER}row 3"),
+            format!("{GUTTER}row 4"),
+            format!("{GUTTER}sandbx: rows 1-4 of 20. pgdn / pgup to read it, [n]o to refuse"),
+            "rounds 0 · ctrl-c interrupts".to_string(),
+        ]
     );
+    assert_eq!(shown(&transcript, 80, 6), Shown::More);
+}
+
+/// The whole of #563: paging down to `End` has put every row on screen, at any pane size, a
+/// one-row page and a wrapped position row among them.
+#[test]
+fn paging_to_the_end_draws_every_row() {
+    for (width, height) in [(80, 6), (80, 3), (80, 20), (24, 9), (12, 12)] {
+        let mut transcript = tall(40);
+        let mut seen = String::new();
+        let mut pages = 0;
+
+        loop {
+            seen.push_str(&rows(&transcript, width, height).join("\n"));
+            seen.push('\n');
+            if shown(&transcript, width, height) == Shown::End {
+                break;
+            }
+            pages += 1;
+            assert!(pages < 100, "{width}x{height}: paging never ends");
+            transcript.scroll(Page::Down, width, height);
+        }
+
+        assert!(pages > 0, "{width}x{height}: fits, so nothing was paged");
+        for n in 1..40 {
+            assert!(
+                seen.contains(&format!("{GUTTER}row {n}\n")),
+                "{width}x{height}: row {n} was never drawn"
+            );
+        }
+        assert!(seen.contains("[y]es"), "{width}x{height}: no choices drawn");
+    }
+}
+
+/// One long field and not many lines, which is what a real argument is: its rows are the
+/// wrap's, and each is counted.
+#[test]
+fn paging_to_the_end_draws_all_of_a_wrapped_field() {
+    let words: Vec<String> = (0..300).map(|n| format!("w{n:03}")).collect();
+    let mut transcript = asked("a turn", &["sandbx: bash", &words.join(" "), "allow it?"]);
+    let mut seen = String::new();
+
+    while shown(&transcript, 40, 8) == Shown::More {
+        seen.push_str(&rows(&transcript, 40, 8).join("\n"));
+        transcript.scroll(Page::Down, 40, 8);
+    }
+    seen.push_str(&rows(&transcript, 40, 8).join("\n"));
+
+    for word in &words {
+        assert!(seen.contains(word.as_str()), "{word} was never drawn");
+    }
+}
+
+/// Up goes back to the head and stops there, and down stops at the last page.
+#[test]
+fn paging_stops_at_either_end() {
+    let mut transcript = tall(20);
+    let head = rows(&transcript, 80, 6);
+
+    transcript.scroll(Page::Up, 80, 6);
+    assert_eq!(rows(&transcript, 80, 6), head);
+
+    for _ in 0..50 {
+        transcript.scroll(Page::Down, 80, 6);
+    }
+    let end = rows(&transcript, 80, 6);
+    assert_eq!(end[3], format!("{GUTTER}allow it? [y]es / [n]o"));
+    assert!(end[4].contains("rows 17-20 of 20"), "{end:?}");
+
+    for _ in 0..50 {
+        transcript.scroll(Page::Up, 80, 6);
+    }
+    assert_eq!(rows(&transcript, 80, 6), head);
+}
+
+/// How far it was read is a count of rows at one size: at another the rows wrap elsewhere,
+/// and going on from there would skip some.
+#[test]
+fn a_pane_of_another_size_starts_the_question_over() {
+    let mut transcript = tall(20);
+    transcript.scroll(Page::Down, 80, 6);
+    assert!(rows(&transcript, 80, 6)[4].contains("rows 4-7"));
+
+    assert!(rows(&transcript, 80, 7)[5].contains("rows 1-5"));
+    assert!(rows(&transcript, 79, 6)[4].contains("rows 1-4"));
+
+    // And so does a page asked for at the new size, before it was ever drawn there.
+    transcript.scroll(Page::Down, 80, 7);
+    assert!(rows(&transcript, 80, 7)[5].contains("rows 5-9"));
+}
+
+/// The three answers at the sizes either side of each: whole, a page, and no room for a row
+/// of it beside the row saying so and the bar.
+#[test]
+fn how_much_is_shown_depends_on_the_pane() {
+    let transcript = tall(3);
+
+    assert_eq!(shown(&turn("three files"), 80, 24), Shown::Undrawn);
+    // Whole: blank row, three rows, and the bar.
+    assert_eq!(shown(&transcript, 80, 5), Shown::End);
+    assert_eq!(shown(&transcript, 80, 3), Shown::More);
+    assert_eq!(shown(&transcript, 80, 2), Shown::Undrawn);
+    assert_eq!(shown(&transcript, 80, 0), Shown::Undrawn);
+    assert_eq!(shown(&transcript, 1, 24), Shown::Undrawn);
+    // Rows wrap, so what fits depends on the width.
+    assert_eq!(shown(&transcript, 14, 4), Shown::Undrawn);
+}
+
+/// A pane one row short of the question and its blank row drops the blank, not a row.
+#[test]
+fn the_blank_row_goes_before_a_question_is_paged() {
+    let transcript = tall(4);
+
+    assert_eq!(shown(&transcript, 80, 5), Shown::End);
+    assert_eq!(rows(&transcript, 80, 5)[0], format!("{GUTTER}row 1"));
+    assert_eq!(shown(&transcript, 80, 4), Shown::More);
+}
+
+/// ratatui scrolls by a `u16`, so the end of a longer question can never be drawn, and must
+/// not be said to have been.
+#[test]
+fn a_question_too_long_to_scroll_is_not_shown() {
+    let rows_of = |rows: usize| asked("", &[&"x".repeat(12 * rows)]);
+
+    // Non-vacuous: a pane this size does page one that fits the `u16`.
+    assert_eq!(shown(&rows_of(1000), 12, 40), Shown::More);
+    assert_eq!(
+        shown(&rows_of(usize::from(u16::MAX) + 10), 12, 40),
+        Shown::Undrawn
+    );
+}
+
+/// The hint takes room the question does not need, and none it does.
+#[test]
+fn a_hint_is_drawn_only_where_the_question_leaves_room() {
+    let mut whole = tall(3);
+    whole.hint("sandbx: too soon");
+    assert_eq!(rows(&whole, 80, 6)[4], format!("{GUTTER}sandbx: too soon"));
+    assert!(
+        !rows(&whole, 80, 5)
+            .iter()
+            .any(|row| row.contains("too soon")),
+        "the hint took a row of the question"
+    );
+    assert_eq!(shown(&whole, 80, 5), Shown::End);
+
+    let mut paged = tall(20);
+    paged.scroll(Page::Down, 80, 6);
+    paged.hint("sandbx: too soon");
+    let drawn = rows(&paged, 80, 6);
+    assert_eq!(drawn[0], format!("{GUTTER}row 4"), "the hint moved it");
+    assert_eq!(drawn[3], format!("{GUTTER}sandbx: too soon"));
+    assert!(drawn[4].contains("rows 4-6 of 20"), "{drawn:?}");
 }

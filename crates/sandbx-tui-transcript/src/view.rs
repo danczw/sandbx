@@ -10,7 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::transcript::{Kind, Tokens, Transcript};
+use crate::transcript::{Kind, Place, Tokens, Transcript};
 
 /// The character that says sandbx wrote a row, and that no entry's text may draw. Not
 /// ASCII: `|` or `>` is plausible in prose, and stripping either would mangle shell
@@ -20,25 +20,39 @@ pub(crate) const GUTTER_MARK: char = '│';
 /// [`GUTTER_MARK`] as it is drawn: the mark, then the space separating it from the row.
 const GUTTER: &str = "│ ";
 
+/// Which way to scroll a question, by the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// Towards its last row.
+    Down,
+    /// Towards its first.
+    Up,
+}
+
+/// How much of the question a pane shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// None of it: nothing is asked, or the pane has no room for a row of it.
+    Undrawn,
+    /// Some rows, the last not among them.
+    More,
+    /// The last row: all of it where it fits, else the end of it.
+    End,
+}
+
 /// Draw one frame: the whole transcript, tail-aligned, and the call being run under its last
 /// line, the question under that when one is being asked, and the status bar under that.
 ///
 /// The question takes its rows from the transcript and never the other way round. In a pane
-/// too short for all of it, its middle goes and a marked row stands in, so the operator sees
-/// which call and why it is not asked; [`question_fits`] says a cut question is not
-/// answerable.
+/// too short for all of it, a page of its rows is drawn with a row under them saying which,
+/// and [`Transcript::scroll`] moves it; [`shown`] says how much of it that is.
 pub fn draw(frame: &mut Frame, transcript: &Transcript) {
     let area = frame.area();
 
-    let question = question(transcript);
-    let asked = question
-        .as_ref()
-        .map_or(0, |question| question.line_count(area.width));
-    // The bar keeps its row.
-    let shown = asked.min(usize::from(area.height.saturating_sub(1)));
+    let docked = Dock::of(transcript, area.width, area.height);
     let [body, dock, bar] = Layout::vertical([
         Constraint::Min(0),
-        Constraint::Length(u16::try_from(shown).unwrap_or(u16::MAX)),
+        Constraint::Length(docked.as_ref().map_or(0, Dock::height)),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -51,61 +65,159 @@ pub fn draw(frame: &mut Frame, transcript: &Transcript) {
     let scroll = u16::try_from(rows.saturating_sub(usize::from(body.height))).unwrap_or(u16::MAX);
 
     frame.render_widget(paragraph.scroll((scroll, 0)), body);
-    if let Some(question) = question {
-        if asked <= shown {
-            frame.render_widget(question, dock);
-        } else {
-            cut_question(frame, transcript.question(), dock);
-        }
+    if let Some(docked) = docked {
+        docked.draw(frame, dock);
     }
     frame.render_widget(status(transcript), bar);
 }
 
-/// Whether a pane of `width` by `height` shows the question being asked whole. True where
-/// none is asked.
+/// How much of the question [`draw`] puts in a pane of `width` by `height`.
 ///
-/// For a caller about to wait on keys: a question the pane cannot show is one the operator
-/// would answer blind, and [`draw`] shows what it can regardless. Whole, not cut: the rows a
-/// cut drops are a write's content or an edit's text, which is the decision (#539).
-pub fn question_fits(transcript: &Transcript, width: u16, height: u16) -> bool {
-    question(transcript)
-        .is_none_or(|question| question.line_count(width) <= usize::from(height.saturating_sub(1)))
+/// For a caller about to wait on keys: an answer to a question whose last row was never
+/// drawn is consent to a command, a write or an edit partly unread (#539, #563).
+pub fn shown(transcript: &Transcript, width: u16, height: u16) -> Shown {
+    match Dock::of(transcript, width, height) {
+        None => Shown::Undrawn,
+        Some(dock) if dock.top + usize::from(dock.visible) < dock.total => Shown::More,
+        Some(_) => Shown::End,
+    }
 }
 
-/// A question that does not fit `dock`: its head, a row marking the cut, and its last row.
-///
-/// No blank row above it, that being the first thing to go. The last row is kept whole,
-/// however it wraps. Where not even one head row would fit beside it, the last rows alone
-/// are kept, as a transcript's are.
-fn cut_question(frame: &mut Frame, rows: &[String], dock: Rect) {
-    let Some((choices, head)) = rows.split_last() else {
-        return;
-    };
+/// Where `transcript`'s question stands after a `page` in a pane of `width` by `height`.
+pub(crate) fn scrolled(transcript: &Transcript, page: Page, width: u16, height: u16) -> Place {
+    let top = Dock::of(transcript, width, height).map_or(0, |dock| {
+        // One row short of a page, so the last row read is still there to go on from; and
+        // never more than a page, or a row would go by undrawn.
+        let step = usize::from(dock.visible).saturating_sub(1).max(1);
+        match page {
+            Page::Down => (dock.top + step).min(dock.last_top()),
+            Page::Up => dock.top.saturating_sub(step),
+        }
+    });
 
-    let tail = marked(choices);
-    let tail_rows = u16::try_from(tail.line_count(dock.width)).unwrap_or(u16::MAX);
-    let head_rows = dock.height.saturating_sub(tail_rows.saturating_add(1));
+    Place { top, width, height }
+}
 
-    if head_rows == 0 {
-        let all = question_paragraph(rows, true);
-        let cut = all
-            .line_count(dock.width)
-            .saturating_sub(usize::from(dock.height));
-        let cut = u16::try_from(cut).unwrap_or(u16::MAX);
-        frame.render_widget(all.scroll((cut, 0)), dock);
-        return;
+/// The rows a question takes in one pane: all of it, or a page with a row saying which.
+struct Dock {
+    question: Paragraph<'static>,
+    /// The question's rows once wrapped.
+    total: usize,
+    /// The first row drawn, and how many are.
+    top: usize,
+    visible: u16,
+    /// Drawn under the rows of the question, in order, and how many rows each takes.
+    under: Vec<(Paragraph<'static>, u16)>,
+}
+
+impl Dock {
+    /// `None` where nothing is asked, or where the pane has no room for a row of it.
+    fn of(transcript: &Transcript, width: u16, height: u16) -> Option<Self> {
+        let rows = transcript.question();
+        // ratatui drops a character wider than the pane, and a CJK one is two columns.
+        if rows.is_empty() || width < 2 {
+            return None;
+        }
+        // The bar keeps its row.
+        let room = height.checked_sub(1)?;
+        let hint = transcript.hinted().map(|hint| measured(hint, width));
+
+        // The blank row above it is the first thing to go, before any row is paged.
+        for spaced in [true, false] {
+            let question = question_paragraph(rows, spaced);
+            let total = question.line_count(width);
+            if let Ok(visible) = u16::try_from(total)
+                && visible <= room
+            {
+                return Some(Self {
+                    question,
+                    total,
+                    top: 0,
+                    visible,
+                    // Left off where it does not fit: the question alone is still all there.
+                    under: hint
+                        .into_iter()
+                        .filter(|(_, rows)| *rows <= room - visible)
+                        .collect(),
+                });
+            }
+        }
+
+        let question = question_paragraph(rows, false);
+        let total = question.line_count(width);
+        // ratatui scrolls by a `u16`: past that the end could never be drawn, and a page
+        // stuck short of it must not be taken for it.
+        u16::try_from(total).ok()?;
+
+        // Measured with every number at its longest, so a page is the same height wherever
+        // it stands.
+        let (_, which_rows) = measured(&which(total, total, total), width);
+        let mut visible = room.checked_sub(which_rows).filter(|rows| *rows > 0)?;
+        let hint = hint.filter(|(_, rows)| *rows < visible);
+        visible -= hint.as_ref().map_or(0, |(_, rows)| *rows);
+
+        let place = transcript.place();
+        let mut dock = Self {
+            question,
+            total,
+            top: 0,
+            visible: visible.min(u16::try_from(total).unwrap_or(u16::MAX)),
+            under: Vec::new(),
+        };
+        if (place.width, place.height) == (width, height) {
+            dock.top = place.top.min(dock.last_top());
+        }
+        let which = which(
+            dock.top + 1,
+            dock.top + usize::from(dock.visible),
+            dock.total,
+        );
+        dock.under = hint
+            .into_iter()
+            .chain([(marked(&which), which_rows)])
+            .collect();
+        Some(dock)
     }
 
-    let [top, mark, bottom] = Layout::vertical([
-        Constraint::Length(head_rows),
-        Constraint::Length(1),
-        Constraint::Length(tail_rows),
-    ])
-    .areas(dock);
+    /// The first row drawn when the last one is.
+    fn last_top(&self) -> usize {
+        self.total.saturating_sub(usize::from(self.visible))
+    }
 
-    frame.render_widget(question_paragraph(head, false), top);
-    frame.render_widget(marked("…"), mark);
-    frame.render_widget(tail, bottom);
+    fn height(&self) -> u16 {
+        self.visible + self.under.iter().map(|(_, rows)| rows).sum::<u16>()
+    }
+
+    fn draw(self, frame: &mut Frame, area: Rect) {
+        // In range: `of` refuses a question of more rows than a `u16` holds.
+        let top = u16::try_from(self.top).unwrap_or(u16::MAX);
+        let mut at = Rect {
+            height: self.visible.min(area.height),
+            ..area
+        };
+        frame.render_widget(self.question.scroll((top, 0)), at);
+
+        for (row, rows) in self.under {
+            at = Rect {
+                y: at.bottom(),
+                height: rows.min(area.bottom().saturating_sub(at.bottom())),
+                ..area
+            };
+            frame.render_widget(row, at);
+        }
+    }
+}
+
+/// The row under a page of a question, saying which rows of it these are.
+fn which(first: usize, last: usize, total: usize) -> String {
+    format!("sandbx: rows {first}-{last} of {total}. pgdn / pgup to read it, [n]o to refuse")
+}
+
+/// `row` as [`marked`], and the rows it wraps to.
+fn measured(row: &str, width: u16) -> (Paragraph<'static>, u16) {
+    let row = marked(row);
+    let rows = u16::try_from(row.line_count(width)).unwrap_or(u16::MAX);
+    (row, rows)
 }
 
 /// The transcript as the screen drew it, unstyled, for a terminal the screen has given
@@ -121,19 +233,9 @@ pub fn plain(transcript: &Transcript) -> String {
     out
 }
 
-/// The question being asked, on a blank row of its own and then [`GUTTER`]ed rows, or `None`
-/// where nothing is asked. The mark is the only thing here an answer cannot draw, which is
-/// why it is a mark and not a rule: an answer containing one could draw a boundary.
-fn question(transcript: &Transcript) -> Option<Paragraph<'static>> {
-    let rows = transcript.question();
-    if rows.is_empty() {
-        return None;
-    }
-
-    Some(question_paragraph(rows, true))
-}
-
-/// `rows` as marked lines, under a blank row where `spaced`.
+/// `rows` of the question as [`GUTTER`]ed lines, under a blank row where `spaced`. The mark
+/// is the only thing here an answer cannot draw, which is why it is a mark and not a rule: an
+/// answer containing one could draw a boundary.
 fn question_paragraph(rows: &[String], spaced: bool) -> Paragraph<'static> {
     let blank = spaced.then(Line::default);
     let lines: Vec<Line<'static>> = blank

@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use nix::errno::Errno;
 use sandbx_approval::{ApprovalDecision, CallGate, ToolCall};
+use sandbx_screen::{Page, Shown};
 use sandbx_tools::BuiltinTool;
 use sandbx_tui_input::Reply;
 
@@ -14,28 +15,55 @@ use super::{ANSWERS, Modal, Replies, Shows, TOO_SOON};
 /// What happened, in order, across both fakes: the order is half of what is pinned.
 type Log = Rc<RefCell<Vec<String>>>;
 
-/// How many more draws reach the screen is the second field, and how many lines fit the
-/// third.
-struct Screen(Log, usize, usize);
+/// A screen that shows a question a page at a time.
+struct Screen {
+    log: Log,
+    /// How many more draws reach the terminal.
+    draws: usize,
+    /// How many pages the question takes, and the one showing.
+    pages: usize,
+    page: usize,
+}
+
+impl Screen {
+    fn drawn(&mut self, event: String) -> Shown {
+        self.log.borrow_mut().push(event);
+        let reaches = self.draws > 0;
+        self.draws = self.draws.saturating_sub(1);
+        match reaches {
+            false => Shown::Undrawn,
+            true if self.page < self.pages => Shown::More,
+            true => Shown::End,
+        }
+    }
+}
 
 impl Shows for Screen {
-    fn show(&mut self, lines: &[&str]) -> bool {
-        self.0
-            .borrow_mut()
-            .push(format!("show {}", lines.join(" / ")));
-        let reaches = self.1 > 0 && lines.len() <= self.2;
-        self.1 = self.1.saturating_sub(1);
-        reaches
+    fn show(&mut self, lines: &[&str]) -> Shown {
+        self.page = 1;
+        self.drawn(format!("show {}", lines.join(" / ")))
+    }
+
+    fn hint(&mut self, line: &str) -> Shown {
+        self.drawn(format!("hint {line}"))
+    }
+
+    fn scroll(&mut self, page: Page) -> Shown {
+        self.page = match page {
+            Page::Down => (self.page + 1).min(self.pages),
+            Page::Up => (self.page - 1).max(1),
+        };
+        self.drawn(format!("page {}", self.page))
     }
 
     fn clear(&mut self) {
-        self.0.borrow_mut().push("clear".to_string());
+        self.log.borrow_mut().push("clear".to_string());
     }
 }
 
 impl Notes for Screen {
     fn note(&mut self, line: &str) {
-        self.0.borrow_mut().push(format!("note {line}"));
+        self.log.borrow_mut().push(format!("note {line}"));
     }
 }
 
@@ -85,7 +113,15 @@ fn modal(replies: &[Reply]) -> (Modal<Screen, Keys>, Log) {
     };
 
     (
-        Modal::new(Screen(Rc::clone(&log), usize::MAX, usize::MAX), keys),
+        Modal::new(
+            Screen {
+                log: Rc::clone(&log),
+                draws: usize::MAX,
+                pages: 1,
+                page: 1,
+            },
+            keys,
+        ),
         log,
     )
 }
@@ -182,7 +218,7 @@ fn a_resize_redraws_the_question_and_asks_again() {
 #[test]
 fn a_resize_that_leaves_no_room_for_the_question_aborts() {
     let (mut modal, log) = modal(&[Reply::Resized]);
-    modal.screen.1 = 1;
+    modal.screen.draws = 1;
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
@@ -368,7 +404,7 @@ fn the_account_of_a_call_goes_where_the_question_was_asked() {
 #[test]
 fn a_question_that_could_not_be_drawn_is_never_asked() {
     let (mut modal, log) = modal(&[]);
-    modal.screen.1 = 0;
+    modal.screen.draws = 0;
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
@@ -447,12 +483,14 @@ fn a_covered_call_aborts_once_the_terminal_is_gone() {
     assert_eq!(log.borrow().len(), asked, "a gone terminal was asked again");
 }
 
-/// The write question as drawn, and with the hint under it.
+/// The write question as drawn.
 const SHOWN: &str = "show sandbx: write /work/a.rs / sandbx: this call writes a file. allow it? \
                      [y]es / [n]o / [a]ll `write` calls";
 
+const ARMED: &str = "arm ['y', 'n', 'a']";
+
 fn hinted() -> String {
-    format!("{SHOWN} / {TOO_SOON}")
+    format!("hint {TOO_SOON}")
 }
 
 /// A key dropped as too soon is said on the screen, and the question waited on again
@@ -466,48 +504,40 @@ fn an_early_key_puts_the_hint_up_and_keeps_waiting() {
     assert_eq!(verdict, ApprovalDecision::Allow);
     assert_eq!(
         *log.borrow(),
-        [
-            SHOWN.to_string(),
-            "arm ['y', 'n', 'a']".to_string(),
-            "wait".to_string(),
-            hinted(),
-            "wait".to_string(),
-            "clear".to_string(),
-        ]
+        [SHOWN, ARMED, "wait", &hinted(), "wait", "clear"]
     );
 }
 
-/// Once up, the hint stays through a resize, and a second early key draws the same frame.
+/// Once up, the hint stays through a resize.
 #[test]
-fn the_hint_is_drawn_once_across_a_resize() {
-    let (mut modal, log) = modal(&[Reply::Early, Reply::Resized, Reply::Early, Reply::Key('n')]);
+fn the_hint_is_put_up_again_after_a_resize() {
+    let (mut modal, log) = modal(&[Reply::Early, Reply::Resized, Reply::Key('n')]);
 
     ask(&mut modal, BuiltinTool::Write, &write());
 
     assert_eq!(
         *log.borrow(),
         [
-            SHOWN.to_string(),
-            "arm ['y', 'n', 'a']".to_string(),
-            "wait".to_string(),
-            hinted(),
-            "wait".to_string(),
-            hinted(),
-            "arm ['y', 'n', 'a']".to_string(),
-            "wait".to_string(),
-            hinted(),
-            "wait".to_string(),
-            "clear".to_string(),
+            SHOWN,
+            ARMED,
+            "wait",
+            &hinted(),
+            "wait",
+            SHOWN,
+            &hinted(),
+            ARMED,
+            "wait",
+            "clear"
         ]
     );
 }
 
-/// A screen that fails the hint and then the question alone is one the operator cannot
-/// read, refused as a question that could not be drawn at all.
+/// A screen that fails under the hint is one the operator cannot read, refused as a
+/// question that could not be drawn at all.
 #[test]
 fn a_hint_that_cannot_be_drawn_aborts() {
     let (mut modal, log) = modal(&[Reply::Early]);
-    modal.screen.1 = 1;
+    modal.screen.draws = 1;
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
@@ -520,12 +550,12 @@ fn a_hint_that_cannot_be_drawn_aborts() {
     assert_eq!(log.borrow().last().map(String::as_str), Some("clear"));
 }
 
-/// A pane with room for the question but not the hint keeps the question up without it:
-/// an early key is no reason to end the turn.
+/// The whole of #563 on the screen: a yes is not listened for until the end of the question
+/// has been up, and arming again there forgets one pressed before it.
 #[test]
-fn a_hint_with_no_room_is_left_off() {
-    let (mut modal, log) = modal(&[Reply::Early, Reply::Key('y')]);
-    modal.screen.2 = 2;
+fn a_yes_is_not_taken_before_the_end_was_shown() {
+    let (mut modal, log) = modal(&[Reply::PageDown, Reply::PageDown, Reply::Key('y')]);
+    modal.screen.pages = 3;
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
@@ -533,13 +563,76 @@ fn a_hint_with_no_room_is_left_off() {
     assert_eq!(
         *log.borrow(),
         [
-            SHOWN.to_string(),
-            "arm ['y', 'n', 'a']".to_string(),
-            "wait".to_string(),
-            hinted(),
-            SHOWN.to_string(),
-            "wait".to_string(),
-            "clear".to_string(),
+            SHOWN,
+            "arm ['n']",
+            "wait",
+            "page 2",
+            "wait",
+            "page 3",
+            ARMED,
+            "wait",
+            "clear"
         ]
     );
+}
+
+/// Going back over what was read does not take the answer away.
+#[test]
+fn a_yes_is_taken_after_scrolling_back_from_the_end() {
+    let (mut modal, log) = modal(&[Reply::PageDown, Reply::PageUp, Reply::Key('y')]);
+    modal.screen.pages = 2;
+
+    let verdict = ask(&mut modal, BuiltinTool::Write, &write());
+
+    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(
+        *log.borrow(),
+        [
+            SHOWN,
+            "arm ['n']",
+            "wait",
+            "page 2",
+            ARMED,
+            "wait",
+            "page 1",
+            "wait",
+            "clear"
+        ]
+    );
+}
+
+/// The rows wrap elsewhere at the new size, so the end has to be reached there again.
+#[test]
+fn a_resize_takes_the_answer_back_until_the_end_is_shown_again() {
+    let (mut modal, log) = modal(&[Reply::PageDown, Reply::Resized, Reply::Key('n')]);
+    modal.screen.pages = 2;
+
+    ask(&mut modal, BuiltinTool::Write, &write());
+
+    assert_eq!(
+        *log.borrow(),
+        [
+            SHOWN,
+            "arm ['n']",
+            "wait",
+            "page 2",
+            ARMED,
+            "wait",
+            SHOWN,
+            "arm ['n']",
+            "wait",
+            "clear"
+        ]
+    );
+}
+
+/// The unread part is no reason to make an operator read on before they refuse.
+#[test]
+fn a_no_is_taken_before_the_end_was_shown() {
+    let (mut modal, _) = modal(&[Reply::Key('n')]);
+    modal.screen.pages = 9;
+
+    let verdict = ask(&mut modal, BuiltinTool::Write, &write());
+
+    assert!(refusal(&verdict).contains("refused"), "{verdict:?}");
 }

@@ -19,11 +19,12 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
 use ratatui::layout::{Position, Size};
-use sandbx_tui_transcript::{draw, plain, question_fits};
+use sandbx_tui_transcript::{draw, plain, shown};
 
 /// Re-exported, not left to the caller: every entry point here takes or returns a
-/// [`Transcript`], and building one takes a [`Reasoning`] (#352).
-pub use sandbx_tui_transcript::{Reasoning, Transcript};
+/// [`Transcript`], a [`Page`] or a [`Shown`], and building a transcript takes a
+/// [`Reasoning`] (#352).
+pub use sandbx_tui_transcript::{Page, Reasoning, Shown, Transcript};
 
 /// The alternate screen one turn is drawn on, and its transcript; restored when this drops.
 pub struct Screen {
@@ -61,14 +62,29 @@ impl Screen {
         self.view.paint(change);
     }
 
-    /// Put `lines` up as the question, and say whether the operator can answer it: true only
-    /// where it was drawn and the window fits it, and never once the screen is closed.
+    /// Put `lines` up as the question, from its first row, and say how much of it the
+    /// operator sees: [`Shown::Undrawn`] where the draw failed or the window has no room for
+    /// it, and always once the screen is closed.
     ///
-    /// For a caller about to wait on keys: a key pressed over a question nobody saw would
-    /// answer it blind.
+    /// For a caller about to wait on keys: a key pressed over a question nobody saw, or saw
+    /// a part of, would answer it blind.
     #[must_use]
-    pub fn ask(&mut self, lines: &[&str]) -> bool {
-        self.view.ask(lines)
+    pub fn ask(&mut self, lines: &[&str]) -> Shown {
+        self.view.ask(|transcript, _| transcript.ask(lines))
+    }
+
+    /// Put `line` under the question where there is room, and say as [`Screen::ask`] does.
+    #[must_use]
+    pub fn hint(&mut self, line: &str) -> Shown {
+        self.view.ask(|transcript, _| transcript.hint(line))
+    }
+
+    /// Scroll the question by a page of the window it was last drawn in, and say as
+    /// [`Screen::ask`] does. In a window resized since, it starts over from its first row.
+    #[must_use]
+    pub fn scroll(&mut self, page: Page) -> Shown {
+        self.view
+            .ask(|transcript, drawn| transcript.scroll(page, drawn.width, drawn.height))
     }
 
     /// Stop drawing: every later [`Screen::paint`] is kept for the reprint and not drawn.
@@ -97,6 +113,9 @@ struct View<B: Backend<Error = io::Error>> {
 
     closed: bool,
 
+    /// The window the last frame was drawn in, which is the one the operator is reading.
+    drawn: Size,
+
     transcript: Transcript,
 }
 
@@ -106,6 +125,7 @@ impl<B: Backend<Error = io::Error>> View<B> {
             terminal,
             failed: None,
             closed: false,
+            drawn: Size::default(),
             transcript,
         }
     }
@@ -116,25 +136,29 @@ impl<B: Backend<Error = io::Error>> View<B> {
             return;
         }
 
-        let drawn = self.terminal.draw(|frame| draw(frame, &self.transcript));
-        if let Err(error) = drawn {
-            self.failed = Some(error);
+        let frame = self
+            .terminal
+            .draw(|frame| draw(frame, &self.transcript))
+            .map(|frame| frame.area.as_size());
+        match frame {
+            Ok(size) => self.drawn = size,
+            Err(error) => self.failed = Some(error),
         }
     }
 
-    /// [`Screen::ask`]. No lines is never true: `question_fits` says an absent question fits.
+    /// Make `change` to the question, given the window it was last drawn in, and say how much
+    /// of it is on screen after. Read off the frame just drawn and not the window asked
+    /// again, which could have been resized in between.
     #[must_use]
-    fn ask(&mut self, lines: &[&str]) -> bool {
-        self.paint(|transcript| transcript.ask(lines));
+    fn ask(&mut self, change: impl FnOnce(&mut Transcript, Size)) -> Shown {
+        let drawn = self.drawn;
+        self.paint(|transcript| change(transcript, drawn));
         // After the paint, so a failure of the question's own draw counts.
-        !lines.is_empty() && !self.closed && self.failed.is_none() && self.fits()
-    }
+        if self.closed || self.failed.is_some() {
+            return Shown::Undrawn;
+        }
 
-    /// False where the window is too small for the question, or cannot be read.
-    fn fits(&self) -> bool {
-        self.terminal
-            .size()
-            .is_ok_and(|size| question_fits(&self.transcript, size.width, size.height))
+        shown(&self.transcript, self.drawn.width, self.drawn.height)
     }
 
     fn close(&mut self) {

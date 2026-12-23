@@ -1013,3 +1013,80 @@ fn arming_again_reports_an_early_answer_again() {
 
     assert_eq!(waited(&answers), Reply::Early);
 }
+
+/// A page key scrolls the question and leaves it open, a held one's repeats included: what
+/// is pressed next is still the answer.
+#[test]
+fn a_page_key_scrolls_and_leaves_the_question_open() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    answers.arm(&['y']).expect("armed");
+    let at = opened(&answers);
+    let mut held = key(KeyCode::PageDown, KeyModifiers::NONE);
+    held.kind = KeyEventKind::Repeat;
+
+    answers
+        .wire
+        .pressed(key(KeyCode::PageDown, KeyModifiers::NONE), at);
+    answers.wire.pressed(held, at);
+    answers
+        .wire
+        .pressed(key(KeyCode::PageUp, KeyModifiers::NONE), at);
+    answered(&answers, 'y');
+
+    let replies: Vec<Reply> = (0..4).map(|_| waited(&answers)).collect();
+    assert_eq!(
+        replies,
+        [
+            Reply::PageDown,
+            Reply::PageDown,
+            Reply::PageUp,
+            Reply::Key('y')
+        ]
+    );
+}
+
+/// A `y` right behind a scroll was pressed at the rows before it, not the ones it brought up.
+#[test]
+fn a_page_key_restarts_the_settling_window() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    answers.arm(&['y']).expect("armed");
+    let scrolled = opened(&answers) + SETTLE;
+
+    answers
+        .wire
+        .pressed(key(KeyCode::PageDown, KeyModifiers::NONE), scrolled);
+    answers
+        .wire
+        .pressed(typed('y'), scrolled + Duration::from_millis(100));
+
+    assert_eq!(waited(&answers), Reply::PageDown);
+    assert_eq!(waited(&answers), Reply::Early, "the `y` was kept");
+}
+
+/// With no question open there is nothing to scroll, and a page key kept from before one
+/// would move it unread; with shift it is the terminal's own scrollback.
+#[test]
+fn a_page_key_nobody_asked_for_is_dropped() {
+    let Pty { master: _m, slave } = pty();
+    let answers = answers(slave);
+    quiet(&answers);
+    let page = key(KeyCode::PageDown, KeyModifiers::NONE);
+
+    answers.wire.pressed(page, Instant::now());
+    assert!(answers.wire.slate().keys.is_empty(), "kept with none open");
+
+    answers.arm(&['y']).expect("armed");
+    let at = opened(&answers);
+    answers
+        .wire
+        .pressed(key(KeyCode::PageDown, KeyModifiers::SHIFT), at);
+    assert!(answers.wire.slate().keys.is_empty(), "shift scrolled it");
+
+    // Non-vacuous: the same key bare is kept.
+    answers.wire.pressed(page, at);
+    assert_eq!(answers.wire.slate().keys.len(), 1);
+}
