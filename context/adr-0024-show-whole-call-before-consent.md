@@ -36,11 +36,19 @@ nothing before it, and `n` refuses from the first row.
 - **Nothing typed ahead carries over.** `agent-run` clears the terminal's queue
   before each page, and `tui` arms the keys again when the end comes up. A line
   of enters and a `y` would otherwise approve pages nobody saw.
+- **A page fits the window.** `agent-run` measures the terminal before each page
+  and counts two columns for every character that is not ASCII. A page taller
+  than the window would have its first rows off the screen when its yes is
+  typed. A resize between pages starts them over.
+- **No character is left out.** The screen library skips a cluster wider than
+  the pane, or of no width, so `tui` spells those as escapes. A tool call whose
+  arguments are not a JSON object is refused: the tools would read a list by
+  position, and the question looks arguments up by name.
 - **No step skips a row.** `tui` moves by one row less than a page, and a resize
   starts the question over, because the rows wrap elsewhere at the new size.
-- **What still cannot be shown is not asked.** A failed draw, a pane without
-  room for one row, or a question of more rows than the screen library can
-  scroll to ends the turn, as in ADR-0019.
+- **What still cannot be shown is not asked.** A failed draw, a window without
+  room for one row of the call, or a question of more rows than the screen
+  library can scroll to ends the turn, as in ADR-0019.
 
 ## Considered options
 
@@ -67,6 +75,7 @@ nothing before it, and `n` refuses from the first row.
 
 - The terminal, in `agent_prompt_tests.rs`:
   `every_argument_is_shown_whole_before_a_yes_is_taken`,
+  `every_page_fits_the_window_and_loses_nothing`,
   `a_yes_on_a_page_before_the_last_puts_it_again` and
   `lines_typed_ahead_do_not_answer_a_later_page`.
 - The screen, in `tui_modal_tests.rs`:
@@ -74,5 +83,8 @@ nothing before it, and `n` refuses from the first row.
   `a_resize_takes_the_answer_back_until_the_end_is_shown_again` and
   `a_long_argument_reaches_the_screen_whole`.
 - The rows, in `sandbx-tui-transcript`'s `view_tests.rs`:
-  `paging_to_the_end_draws_every_row` and
+  `paging_to_the_end_draws_every_row`,
+  `a_cluster_the_pane_would_drop_is_spelled` and
   `a_question_too_long_to_scroll_is_not_shown`.
+- The arguments, in `sandbx-tools`' `registry.rs`:
+  `arguments_that_are_not_an_object_are_refused`.
