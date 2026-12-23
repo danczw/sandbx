@@ -101,7 +101,7 @@ use sandbx_core::{SandboxPolicy, VettedPath};
 
 use super::{
     Homes, OwnedPath, ResolvedPath, absolute, floor_reaches_owned, mount_table, mounts,
-    named_homes, owned_paths, reaches_owned, resolved, spellings, vetted_root,
+    named_homes, owned_paths, reaches_owned, resolved, spellings, stderr_file, vetted_root,
 };
 use crate::PolicyError;
 
@@ -931,4 +931,33 @@ fn a_mount_table_is_read_with_its_escapes_undone() {
         [PathBuf::from("/home/u"), PathBuf::from("/mnt/my home/u")],
         "a mount table with an escape or a non-UTF-8 byte was misread"
     );
+}
+
+/// `/proc/self/fd/2` is a link to the file stderr was opened on, so a link stands in for it.
+#[test]
+fn a_file_stderr_names_the_file() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let log = directory.path().join("run.log");
+    fs::write(&log, "").expect("a writable temporary directory");
+    let link = directory.path().join("fd");
+    unix_fs::symlink(&log, &link).expect("a symlink in a temporary directory");
+
+    assert_eq!(stderr_file(&link), Some(log));
+}
+
+/// A terminal, a pipe or `/dev/null` keeps nothing a grant could edit.
+#[test]
+fn a_stderr_that_is_no_file_names_nothing() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let link = directory.path().join("fd");
+    unix_fs::symlink("/dev/null", &link).expect("a symlink in a temporary directory");
+
+    assert_eq!(stderr_file(&link), None);
+}
+
+#[test]
+fn a_closed_stderr_names_nothing() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+
+    assert_eq!(stderr_file(&directory.path().join("fd")), None);
 }

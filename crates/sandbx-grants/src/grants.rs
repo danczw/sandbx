@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use sandbx_core::{Axis, NAMESERVER_PORT, SandboxPolicy, VettedPath};
 
 use super::root::{
-    MOUNTINFO, ResolvedPath, absolute, bound_by_resolver, current_root, floor_reaches_owned,
-    mount_table, owned_paths, reaches_owned, resolved,
+    MOUNTINFO, OwnedPath, ResolvedPath, STDERR, STDERR_HOLDS, absolute, bound_by_resolver,
+    current_root, floor_reaches_owned, mount_table, owned_paths, reaches_owned, resolved,
+    stderr_file,
 };
 use crate::PolicyError;
 
@@ -244,7 +245,10 @@ impl Grants {
         }
 
         let mounts = mount_table(Path::new(MOUNTINFO))?;
-        let owned = owned_paths(&|name| env::var_os(name), &mounts);
+        let mut owned = owned_paths(&|name| env::var_os(name), &mounts);
+        if let Some(log) = stderr_file(Path::new(STDERR)) {
+            owned.push(OwnedPath::new(log, STDERR_HOLDS, &mounts));
+        }
         floor_reaches_owned(policy.executable_paths(), &owned)?;
 
         if !self.paths_given() {
