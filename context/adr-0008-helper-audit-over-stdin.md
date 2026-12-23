@@ -78,22 +78,21 @@ format.
 - **Nulling stage 1's fd 0 as well**, with `nix::unistd::dup2_stdin` once its
   records are written. With both barriers in place, removing either one leaves
   `the_command_cannot_write_the_audit_channel` passing, so the one that matters
-  would no longer be the one tested. Stage 1's fd 0 is reachable only through a
-  `/proc` write grant, which hands the command worse than this.
+  would no longer be the one tested. Landlock already refuses the command stage
+  1's fd 0.
 
 ## Consequences
 
 - A command run through `SandboxedCommand` has a null stdin. Interactive stdin
   needs another carrier for the channel, most likely a Unix socketpair, which
   means `unsafe` or a dependency that encapsulates it.
-- This is not a boundary in the sense Landlock is. Stage 1 holds the write end
-  on fd 0 for its whole life, and `/proc` is the host's, so a policy granting
-  write over `/proc` exposes it as `/proc/<stage1-pid>/fd/0`. The label sets
-  still bound the mechanism; the detail is free text and could be forged.
-  `SECURITY.md` says not to grant it. On Linux 6.18 the confined command's own
-  open of that path was refused with `EACCES`, while the same open of a pipe it
-  held worked. That fits Landlock's rule against tracing a process outside the
-  domain, but no test holds it, so sandbx does not claim it.
+- Stage 1 holds the write end on fd 0 for its whole life, and `/proc` is the
+  host's, so a write grant over `/proc` names it as `/proc/<stage1-pid>/fd/0`.
+  Landlock refuses the command that open: following the link takes ptrace
+  access, and stage 1 is outside the command's domain. The in-process tools are
+  in no domain, so `SECURITY.md` still says not to grant it. For whoever does
+  reach it, the label sets bound the mechanism; the detail is free text and
+  could be forged.
 - Everything the channel carries is timestamped after the command has ended,
   though a degradation precedes it. The trail is complete but not in causal
   order. Reading earlier needs a thread or a poll loop, for a handful of records
@@ -108,6 +107,8 @@ format.
 - `the_command_cannot_write_the_audit_channel` and
   `the_command_inherits_no_other_end_of_the_channel`, in `sandbx-helper`, fail
   if stage 2 leaves the channel on fd 0 or keeps an inheritable duplicate.
+- `a_proc_write_grant_does_not_reach_the_channel` fails if Landlock stops being
+  enforced on the command.
 - `stage_1_names_its_own_refusal_on_the_channel` and
   `a_refusal_before_the_exec_names_itself_on_the_channel` hold each stage to
   reporting.

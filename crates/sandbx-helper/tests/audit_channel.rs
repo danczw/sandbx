@@ -138,6 +138,68 @@ fn the_command_cannot_write_the_audit_channel() {
     );
 }
 
+/// Stage 1 holds the write end on its own fd 0 for the whole run, and `/proc` is the host's,
+/// so a write grant over it names that descriptor. Landlock is the refusal: following a
+/// `/proc/<pid>/fd` link takes ptrace access, which it denies towards a process outside the
+/// caller's domain, and stage 1 is never in one. The command finds stage 1 as its parent's
+/// parent, procfs showing it host PIDs, and that process's own parent is this one, which is
+/// what the first assertion holds it to. Opening its own stdout the same way is the control:
+/// the grant reaches a pipe through `/proc`, so the refusal is about whose pipe it is.
+#[test]
+fn a_proc_write_grant_does_not_reach_the_channel() {
+    // No command substitution: `/proc/self` in a subshell is the subshell.
+    let script = r#"
+        parent_of() {
+            while read -r key value; do
+                if [ "$key" = PPid: ]; then parent=$value; fi
+            done < "/proc/$1/status"
+        }
+        parent_of self
+        parent_of "$parent"
+        stage_1=$parent
+        parent_of "$stage_1"
+        printf 'harness=%s\n' "$parent"
+        printf 'own pipe opened\n' > /proc/self/fd/1
+        if printf 'capability_bounding_set\tforged-through-proc\n' > "/proc/$stage_1/fd/0"; then
+            printf 'channel opened\n'
+        fi
+    "#;
+
+    let Traced {
+        result: output,
+        lines,
+    } = sandboxed(
+        script,
+        SandboxPolicy::default()
+            .allow_system_executables()
+            .allow_read(vetted("/proc"))
+            .allow_write(vetted("/proc")),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        stdout.contains(&format!("harness={}\n", std::process::id())),
+        "the probe did not find stage 1, so what it was refused says nothing: {stdout}\n{stderr}"
+    );
+    assert!(
+        stdout.contains("own pipe opened"),
+        "the grant opened no pipe at all, so the refusal below proves nothing: {stdout}\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("channel opened") && stderr.contains("Permission denied"),
+        "the command opened stage 1's end of the audit channel: {stdout}\n{stderr}"
+    );
+    // The spawn record quotes the script, as in the test above.
+    assert!(
+        !lines
+            .iter()
+            .filter(|line| !line.starts_with("decision=spawned"))
+            .any(|line| line.contains("forged-through-proc")),
+        "the command wrote onto sandbx's audit trail: {lines:?}"
+    );
+}
+
 /// The inner stage keeps the channel across `apply` as a `F_DUPFD_CLOEXEC` duplicate; a
 /// plain `dup` would leave the command holding it. Its own test because fd 0 is
 /// `/dev/null` by the time the command runs, so the test above probes the slot and this one

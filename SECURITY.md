@@ -319,8 +319,9 @@ outright; the x32 ABI is refused wholesale.
   `restrict_unprivileged_userns`, default on Ubuntu 24.04+), it stays as
   inherited, logged as `degraded` at `INFO`; with the other four sets empty and
   `no_new_privs` set, no capability can be raised. The audit channel's write end
-  is the helper's fd 0, so a policy granting write over `/proc` exposes it: do
-  not grant one
+  is the helper's fd 0. Landlock refuses the command's open of it through
+  `/proc`, even under a write grant there. The in-process tools run outside
+  Landlock, so do not grant one
   ([ADR-0008](context/adr-0008-helper-audit-over-stdin.md)).
 - **Denying `memfd_create` does not stop a descriptor being executed.** One
   obtained another way runs through `/proc/self/fd/N`. Landlock's execute rules
