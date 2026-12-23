@@ -271,6 +271,24 @@ pub(crate) fn owned_paths(
         .collect()
 }
 
+/// The file `link` says stderr was opened on, or `None` where stderr is no regular file.
+///
+/// The audit trail is written there, so a grant reaching it lets the command edit the
+/// record of its own run (#551). A terminal, pipe or `/dev/null` keeps nothing to edit.
+/// A hard link elsewhere is not followed, as for every owned path.
+pub(crate) fn stderr_file(link: &Path) -> Option<PathBuf> {
+    fs::metadata(link)
+        .ok()
+        .filter(fs::Metadata::is_file)
+        .and_then(|_| fs::read_link(link).ok())
+}
+
+/// Where the kernel links this process's stderr to what it was opened on.
+pub(crate) const STDERR: &str = "/proc/self/fd/2";
+
+/// What [`stderr_file`]'s path holds, for a refusal to name.
+pub(crate) const STDERR_HOLDS: &str = "the audit trail this run writes to stderr";
+
 /// The variables that move an owned root away from its default under `HOME`.
 const OVERRIDES: [&str; 2] = ["XDG_STATE_HOME", "XDG_CONFIG_HOME"];
 
