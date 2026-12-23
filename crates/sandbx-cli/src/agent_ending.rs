@@ -161,4 +161,4 @@ pub(super) fn counted(rounds: usize) -> String {
 
 #[cfg(test)]
 #[path = "agent_ending_tests.rs"]
-mod tests;
+pub(super) mod tests;
