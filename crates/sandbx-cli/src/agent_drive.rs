@@ -83,13 +83,18 @@ pub(super) async fn run<F: Front>(
     // session — it is what `rooted_access` names — and nothing may sit between
     // `args.policy()?`, which *vets* each granted root, and the context, which *pins* it:
     // that window is time an attacker has to swap a root and force the run onto by-path
-    // resolution for good. This call's `eprintln!` can block outright on a stderr nobody
-    // drains, so it is the one that could not stay in the middle.
+    // resolution for good. The `eprintln!` of its notices can block outright on a stderr
+    // nobody drains, so it is the one that could not stay in the middle.
     //
     // The cost, taken deliberately: a refused policy below leaves a header-only transcript
     // nothing deletes. A stray directory against a window in the sandbox's TOCTOU guarantee
     // (`guide-sandboxing.md`, *Known gaps*).
-    let conversation = Conversation::open(args.session(), prompt, &|name| env::var_os(name))?;
+    let (mut conversation, notices) =
+        Conversation::open(args.session(), &|name| env::var_os(name))?;
+    for notice in &notices {
+        eprintln!("{notice}");
+    }
+    conversation.ask(prompt);
 
     let policy = args.policy()?;
     // Read off once: a second `args.policy()?` re-reads `getcwd`, and a cwd that moved
@@ -131,7 +136,7 @@ pub(super) async fn drive<F: Front>(
     ctx: &ExecutionContext,
     system: Option<String>,
     mut front: F,
-    conversation: Conversation,
+    mut conversation: Conversation,
 ) -> Result<i32, AgentError> {
     let allowed = args.allow_tool.as_deref();
     let turn = Turn {
@@ -208,7 +213,7 @@ pub(super) async fn drive<F: Front>(
             // prompt persisted alone makes the next resume send two user turns in a row.
             if !failure.messages.is_empty()
                 && let Err(unsaved) = args.save(
-                    conversation,
+                    &mut conversation,
                     &failure.messages,
                     failure.usage,
                     failure.withheld,
@@ -224,7 +229,7 @@ pub(super) async fn drive<F: Front>(
         Ok((outcome, Ending { code, said, stored })) => {
             front.close(&said);
             args.save(
-                conversation,
+                &mut conversation,
                 &outcome.messages,
                 outcome.usage,
                 outcome.withheld,

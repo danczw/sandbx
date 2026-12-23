@@ -1,5 +1,6 @@
-//! Session persistence: the `SessionStore` that owns a transcript, and the `Session` it
-//! hands back. The shapes it stores are `sandbx-session-message`'s.
+//! Session persistence: the `SessionStore` that owns a transcript, the `Session` it hands
+//! back, and the `History` a session holds, which also stands alone for a conversation
+//! nobody stores. The shapes are `sandbx-session-message`'s.
 //!
 //! A transcript is append-only JSONL, never rewritten bar a torn last line `resume` cuts;
 //! `record` says why. `SessionStore::new` takes whatever root it is handed, so keeping that
@@ -7,13 +8,15 @@
 //! here expires or redacts a transcript, and it holds whatever a tool read into the
 //! conversation; see `SECURITY.md`.
 //!
-//! `session` is the store and an open transcript, `record` the line format, `shape` what a
-//! legal history looks like, `vet` who may read the files. Spans and not links: a crate
-//! `//!` may not link a private item.
+//! `session` is the store and an open transcript, `history` what a turn is checked against
+//! and added to, `record` the line format, `shape` what a legal history looks like, `vet`
+//! who may read the files. Spans and not links: a crate `//!` may not link a private item.
 
+mod history;
 mod record;
 mod session;
 mod shape;
 mod vet;
 
+pub use history::History;
 pub use session::{Session, SessionStore};

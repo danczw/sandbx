@@ -1,4 +1,21 @@
 pub mod sandbx_session_store
+pub struct sandbx_session_store::History
+impl sandbx_session_store::History
+pub fn sandbx_session_store::History::append(&mut self, sandbx_session_message::CompletedTurn<'_>) -> core::result::Result<(), sandbx_session_error::SessionError>
+pub fn sandbx_session_store::History::messages(&self) -> &[sandbx_session_message::Message]
+pub fn sandbx_session_store::History::observed(&self) -> core::option::Option<sandbx_session_message::Usage>
+pub fn sandbx_session_store::History::withheld(&self) -> usize
+impl core::default::Default for sandbx_session_store::History
+pub fn sandbx_session_store::History::default() -> sandbx_session_store::History
+impl core::fmt::Debug for sandbx_session_store::History
+pub fn sandbx_session_store::History::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for sandbx_session_store::History
+impl core::marker::Send for sandbx_session_store::History
+impl core::marker::Sync for sandbx_session_store::History
+impl core::marker::Unpin for sandbx_session_store::History
+impl core::marker::UnsafeUnpin for sandbx_session_store::History
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_session_store::History
+impl core::panic::unwind_safe::UnwindSafe for sandbx_session_store::History
 pub struct sandbx_session_store::Session
 impl sandbx_session_store::Session
 pub fn sandbx_session_store::Session::append(&mut self, sandbx_session_message::CompletedTurn<'_>) -> core::result::Result<(), sandbx_session_error::SessionError>

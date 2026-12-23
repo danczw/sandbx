@@ -315,14 +315,16 @@ impl AgentRun {
     /// which under `tui` must not reach the stderr the screen covers.
     pub(super) fn save(
         &self,
-        conversation: Conversation,
+        conversation: &mut Conversation,
         messages: &[RequestMessage],
         usage: Option<PromptUsage>,
         withheld: usize,
         stop: StoredStop,
         notes: &mut impl Notes,
     ) -> Result<(), AgentError> {
-        let Some(recorded) = conversation.record(messages, usage, withheld, stop) else {
+        let recorded = conversation.record(messages, usage, withheld, stop);
+        // Nothing was to be stored, so nothing is owed about it.
+        let Some(id) = conversation.id() else {
             return Ok(());
         };
 
@@ -343,8 +345,7 @@ impl AgentRun {
             // turn that produced nothing at all has nothing to add.
             Err(SessionError::IncompleteTurn) => {
                 notes.note(&format!(
-                    "sandbx: the turn produced nothing to store; session {} is unchanged",
-                    recorded.id
+                    "sandbx: the turn produced nothing to store; session {id} is unchanged"
                 ));
                 Ok(())
             }

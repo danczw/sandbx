@@ -136,7 +136,10 @@ pub(crate) fn runtime() -> tokio::runtime::Runtime {
 
 /// A conversation with no session behind it.
 pub(crate) fn off(prompt: &str) -> Conversation {
-    Conversation::open(SessionChoice::Off, prompt.to_owned(), &|_| None).expect("nothing to open")
+    let (mut conversation, _) =
+        Conversation::open(SessionChoice::Off, &|_| None).expect("nothing to open");
+    conversation.ask(prompt.to_owned());
+    conversation
 }
 
 /// A temporary directory standing in for `$XDG_STATE_HOME`, and the store under it.
@@ -157,7 +160,9 @@ impl Sessions {
     pub(crate) fn open(&self, choice: SessionChoice<'_>, prompt: &str) -> Conversation {
         let home = self.root.path().as_os_str().to_owned();
         let lookup = |name: &str| (name == "XDG_STATE_HOME").then(|| home.clone());
-        Conversation::open(choice, prompt.to_owned(), &lookup).expect("it opens")
+        let (mut conversation, _) = Conversation::open(choice, &lookup).expect("it opens");
+        conversation.ask(prompt.to_owned());
+        conversation
     }
 
     /// `prompt` in a session of its own.
