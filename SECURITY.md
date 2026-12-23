@@ -365,7 +365,9 @@ describes, and:
   absence and refusal look the same: an in-grant symlink pointing out is refused
   by the in-process tools whatever its target, and a loop likewise
   ([#187](https://github.com/danczw/sandbx/issues/187)). `bash` can `test -e`
-  any path, since Landlock does not govern path resolution.
+  or `stat` any path, size and timestamps included, since Landlock does not
+  govern path resolution or metadata: polling a known name still shows when it
+  changes, with the notify marks denied.
 - No core dump of sandbx itself, and `gdb -p` or `strace -p` against it refused.
 - Refusal on a kernel older than 6.10, with Landlock disabled, or without
   unprivileged user namespaces; failure to build for a non-Linux target.
