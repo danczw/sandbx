@@ -19,6 +19,29 @@ fn pin_digest(value: &str) -> Result<Sha256Digest, String> {
     })
 }
 
+/// The command's stderr as it may land beside the audit trail: each line behind `| `, with
+/// everything that could rewrite the terminal replaced.
+///
+/// The trail shares this stream, so a raw replay lets the command print a record of its own
+/// or move the cursor back over a real one (#551). A record starts with its timestamp's
+/// digit and sandbx's own lines with `sandbx: `, so the marker is all that tells a reader
+/// the line came from the command.
+fn replayed(stderr: &[u8]) -> Vec<u8> {
+    if stderr.is_empty() {
+        return Vec::new();
+    }
+
+    let text = String::from_utf8_lossy(stderr);
+    let mut out = String::with_capacity(text.len());
+    // Closed even when unterminated, or the next record would read as this line's tail.
+    for line in text.strip_suffix('\n').unwrap_or(&text).split('\n') {
+        out.push_str("| ");
+        crate::error::push_spelled(&mut out, line);
+        out.push('\n');
+    }
+    out.into_bytes()
+}
+
 /// Whether the policy leaves a name no way to resolve.
 ///
 /// A port list denying UDP and not naming TCP 53 — the one shape where the advice below
@@ -162,7 +185,7 @@ impl SandboxRun {
 
         // Interleaving is lost: `output()` runs to completion rather than streaming.
         let _ = io::stdout().write_all(&output.stdout);
-        let _ = io::stderr().write_all(&output.stderr);
+        let _ = io::stderr().write_all(&replayed(&output.stderr));
 
         let code = sandbx_core::exit_code(&output.status);
         // After the command's own stderr, so sandbx's line is the last thing read.
