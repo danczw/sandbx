@@ -113,6 +113,42 @@ pub struct TurnOutcome {
     /// tool calls. Orthogonal to [`stop`](Self::stop) — a turn that ran out of rounds has
     /// a last round too.
     pub round_stop: Option<StopReason>,
+
+    /// What the stop did to each call it found running, in the order the model asked. Empty
+    /// unless [`stop`](Self::stop) is [`TurnStop::Interrupted`], and then too when no call
+    /// was running. A call that had settled, or was behind the stop, has no entry.
+    pub stopped_calls: Vec<StoppedCall>,
+}
+
+/// A call that was running when the turn was stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoppedCall {
+    /// The built-in, and not the name or the arguments the model wrote: a caller may print
+    /// this on a terminal as it is.
+    pub tool: BuiltinTool,
+    /// What became of it.
+    pub fate: CallFate,
+}
+
+/// What a stop did to a call that was running.
+///
+/// The one account of it: the call's stored `tool_result` is worded from this too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallFate {
+    /// It ended on the stop, unfinished: a `bash` was killed, a `grep` stopped between
+    /// files. What it had already done stays.
+    Cut,
+
+    /// It only reads, so it was left running on its blocking thread, its result unread.
+    Abandoned,
+
+    /// It returned and succeeded, so its effect stands; its output was withheld. Every
+    /// `write` or `edit` is waited for, neither being cancellable (#26).
+    Finished,
+
+    /// It returned and did not succeed. Claims no effect either way: a failed `write`
+    /// changed nothing, a timed-out `bash` may have.
+    Failed,
 }
 
 /// How a turn came to an end.
@@ -143,10 +179,9 @@ pub enum TurnStop {
     /// every round before it, or empty. One that lands in a round's tool calls keeps the
     /// round, every call answered, so it ends on a user turn of results, as legal to send
     /// again as [`RoundLimit`](Self::RoundLimit)'s. A call that had settled when the stop
-    /// was raised says what it found; one running then is killed if it is a `bash`, left
-    /// running if it only reads, and waited for if it writes, its effect standing (#26), and
-    /// says only that its output was withheld or that it was cancelled; one behind it was
-    /// never put to the gate or run, and says so.
+    /// was raised says what it found; one running then says only its [`CallFate`], which
+    /// [`TurnOutcome::stopped_calls`] lists; one behind it was never put to the gate or run,
+    /// and says so.
     Interrupted,
 }
 
@@ -404,6 +439,7 @@ where
             results,
             aborted,
             panicked,
+            stopped_calls,
         } = answers;
 
         // No result means no call in the round, so nothing a stop could have left unsaid: it
@@ -438,7 +474,10 @@ where
         // a tool panicked in or the gate ended is the stop, its withheld output and who
         // stopped it being what a resume must say.
         if stopped {
-            return Ok(interrupted(produced, usage, streamed_cut, last_stop));
+            return Ok(TurnOutcome {
+                stopped_calls,
+                ..interrupted(produced, usage, streamed_cut, last_stop)
+            });
         }
 
         // After the push, so the round that panicked is kept with every call answered (#548).
@@ -507,6 +546,7 @@ async fn unless_cancelling<T>(
     }
 }
 
+/// A stopped turn, with no call running when the stop landed.
 fn interrupted(
     produced: Vec<RequestMessage>,
     usage: Option<PromptUsage>,
@@ -555,6 +595,7 @@ fn outcome(
         withheld,
         stop,
         round_stop,
+        stopped_calls: Vec::new(),
     }
 }
 

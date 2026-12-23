@@ -204,6 +204,7 @@ pub(super) fn merge(first: TurnOutcome, second: TurnOutcome) -> TurnOutcome {
         withheld: second.withheld,
         stop: second.stop,
         round_stop: second.round_stop,
+        stopped_calls: second.stopped_calls,
     }
 }
 
