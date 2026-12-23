@@ -7,7 +7,7 @@
 use sandbx_event::AgentEvent;
 use sandbx_text::{invisible, line_separator};
 
-use crate::view::{GUTTER_MARK, Page, scrolled};
+use crate::view::{GUTTER_MARK, Page, drawable, scrolled};
 
 /// What one block of the transcript is, which is also how the view colours it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +151,7 @@ impl Transcript {
     ///
     /// Shown from its first row, with no [`hint`](Self::hint), whatever was showing before.
     pub fn ask(&mut self, lines: &[&str]) {
-        self.question = lines.iter().map(|line| spelled(line)).collect();
+        self.question = lines.iter().map(|line| drawable(&spelled(line))).collect();
         self.hint = None;
         self.place = Place::default();
     }
