@@ -56,6 +56,9 @@ const CLAIMED: &[(&str, libc::c_long)] = &[
     ("userfaultfd", libc::SYS_userfaultfd),
     ("pidfd_open", libc::SYS_pidfd_open),
     ("pidfd_getfd", libc::SYS_pidfd_getfd),
+    // Filesystem notifications, which Landlock does not mediate.
+    ("inotify_add_watch", libc::SYS_inotify_add_watch),
+    ("fanotify_mark", libc::SYS_fanotify_mark),
     // Whole-machine effects.
     ("reboot", libc::SYS_reboot),
     ("swapon", libc::SYS_swapon),
