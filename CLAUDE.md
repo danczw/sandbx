@@ -10,17 +10,17 @@ Where to look, and where to put something new:
 | onboarding onto the repo | each crate's `//!`, then the reading order in `context/README.md` |
 | how one crate works, and why | that crate's `//!` and the `///` on the item |
 | how a subsystem spanning crates works | `context/guide-*.md` |
-| why a design spanning crates went the way it did | `context/decision-*.md` |
+| why a design spanning crates went the way it did | `context/adr-*.md` |
 | which crate owns what, and what depends on what | each crate's `//!`; `deny.toml` |
 | what runs before a push, and what runs after | `context/guide-ci.md` |
-| how the code is written, and where it departs | `context/decision-google-style.md` |
+| how the code is written, and where it departs | `context/adr-0022-google-rust-style.md` |
 | what a test must assert, where it lives, how long its name may be | `context/guide-testing.md` |
 | what is claimed, and what is not | `SECURITY.md` |
 | what was planned and is still missing | an open issue |
 | which crates a change lands in | its `crate:*` labels |
 | what shipped in which release | GitHub releases, and that release's milestone |
 
-The code follows the [Google Rust style guide](https://google.github.io/styleguide/rustguide.html), except where `context/decision-google-style.md` records otherwise.
+The code follows the [Google Rust style guide](https://google.github.io/styleguide/rustguide.html), except where `context/adr-0022-google-rust-style.md` records otherwise.
 The guide tags five rules `[chrome]`: two of them, small crates and the flat file layout, are adopted here on their merits, and the other three are skipped.
 That file says which and why — read the tag alone and phases 3 and 4 look like they build on rules the repo skips.
 
@@ -30,7 +30,8 @@ Neither is left to drift.
 
 There is no roadmap file.
 Planned-but-missing work goes on an issue, where it can be closed.
-A *why* earns a place in a crate's `//!` or a `decision-*.md` only if it backs a `SECURITY.md` claim or warns off an alternative likely to be re-proposed; otherwise it lives in its issue or PR, cited by number.
+A *why* earns a place in a crate's `//!` or an `adr-*.md` only if it backs a `SECURITY.md` claim or warns off an alternative likely to be re-proposed; otherwise it lives in its issue or PR, cited by number.
+How an ADR is laid out, and why an accepted one is superseded and not rewritten, is `context/adr-0001-record-decisions-as-adrs.md`.
 If you are about to write "planned" into a doc, file an issue instead.
 
 Issue bodies, PR bodies and comments are **never hard-wrapped**: one sentence is one line, however long.

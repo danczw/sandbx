@@ -31,7 +31,7 @@ write confers neither.
 `--pin-sha256` is deliberately not a row. It grants nothing and neither layer
 derives anything from it — it narrows which bytes one `execve` may run, checked in
 `sha256_digest.rs` against a descriptor rather than by the kernel. Why, in
-`context/decision-helper-audit-channel.md`.
+`context/adr-0011-pin-entry-point-by-digest.md`.
 
 **Which layer sees which tool:**
 
@@ -103,7 +103,7 @@ negotiated_abi_from(probe)  NEGOTIABLE_ABI = [V10, V9, V8, V7, V6, V5], newest f
    ├─ handle_access(handled_access(abi)), handle_access(handled_net_access(abi))
    │     both under HardRequirement  ◄── or the probe picks a rung apply refuses for
    │     ├─ Ok                        ──► settle on this abi
-   │     ├─ Err(HandleAccesses(_))    ──► step down one rung   ◄── the only steppable error
+   │     ├─ Err(HandleAccesses(_))    ──► step down one rung   ◄── steppable, as is Scope(_)
    │     └─ Err(other)                ──► refuse
    │
    └─ ladder exhausted  ──► refuse: "… requires (ABI 5, Linux 6.10); refusing to
@@ -138,7 +138,7 @@ the ladder walk in one process.
 ```
 set_no_new_privs()        ◄── both installs need it, and both set it themselves
 deny_dangerous_syscalls(policy)
-requested(policy)  ──► Requested { handled, rules, net }   ◄── negotiates internally
+requested(policy)  ──► Requested { handled, rules, net, scoped }   ◄── negotiates internally
   handle_access(handled)
   net == Ports  ──► handle_access(net handled)       ◄── both before create
                                    create
@@ -213,9 +213,9 @@ not a link — is refused as `GrantReplaced` even though it reads back as the na
 was granted. The two checks answer different questions: the readback asks whether
 the name still leads where it led, the pin asks whether the thing at the end of it
 is the same thing. Neither subsumes the other, and only the readback can name both
-paths in its refusal. `decision-policy.md` records why the pin travels with
-the grant rather than beside it, and why an unpinned grant is unconstructible rather
-than refused.
+paths in its refusal. `adr-0018-pin-grants-to-vetted-object.md` records why the pin
+travels with the grant rather than beside it, and why an unpinned grant is
+unconstructible rather than refused.
 
 Three facts the readback rests on: a task may always read its own `/proc/self/fd`
 (`proc_fd_permission` exempts a same-thread-group reader, which is also why #192's
@@ -322,7 +322,7 @@ are OR'd, and an `insert` in either would wipe the other silently. The
 `AF_NETLINK` on `Denied`'s list only; the type and protocol denials are gated on
 `NetworkPolicy::Ports` alone, as is the `TCP_ULP` rule on `setsockopt` — the
 family of a socket is not fixed at `socket` time — and the `MSG_FASTOPEN` rules
-on the send syscalls. `context/decision-port-allowlist.md` is why.
+on the send syscalls. `context/adr-0009-tcp-only-under-port-allowlist.md` is why.
 
 `socketpair` carries the same gate, for the types that are connectionless.
 It hands back an `AF_UNIX` descriptor having called no `socket`, so the rule
@@ -395,7 +395,7 @@ only an x32 caller reaches for those numbers.
 | Step | Hard or best-effort | Note |
 |---|---|---|
 | `unshare(CLONE_NEWUSER\|CLONE_NEWPID[\|CLONE_NEWNET][\|CLONE_NEWNS])` | **hard** — EPERM refuses | one call; the user and PID namespaces are unconditional for every policy. `CLONE_NEWNET` is dropped whenever network is granted *at all*, a bare grant and a port allowlist alike, because a port rule inside an empty netns has nothing to permit. `CLONE_NEWNS` is added only when the policy bounds resolution — `--allow-dns` — and `helper::resolver` is what fills it; a mount namespace with nothing mounted into it confines nothing |
-| the three resolver binds | **hard** — a failed mount refuses | only for a policy that bounds resolution. Where AppArmor restricts unprivileged user namespaces the `unshare` succeeds but `CAP_SYS_ADMIN` is denied inside it, so the first mount returns `EACCES` and the run is refused rather than left unbounded. `MS_REC\|MS_PRIVATE` on `/` first, then `hosts`, `nsswitch.conf` (its `hosts` and `networks` lines rewritten, the rest copied) and `resolv.conf` bound from a tmpfs and remounted `MS_RDONLY`. A symlinked `/etc/hosts` or `/etc/nsswitch.conf` refuses the run; `resolv.conf` is exempt. Each step's reason is on its function in `helper_resolver.rs`; the line-by-line rewrite is `decision-port-allowlist.md`'s. |
+| the three resolver binds | **hard** — a failed mount refuses | only for a policy that bounds resolution. Where AppArmor restricts unprivileged user namespaces the `unshare` succeeds but `CAP_SYS_ADMIN` is denied inside it, so the first mount returns `EACCES` and the run is refused rather than left unbounded. `MS_REC\|MS_PRIVATE` on `/` first, then `hosts`, `nsswitch.conf` (its `hosts` and `networks` lines rewritten, the rest copied) and `resolv.conf` bound from a tmpfs and remounted `MS_RDONLY`. A symlinked `/etc/hosts` or `/etc/nsswitch.conf` refuses the run; `resolv.conf` is exempt. Each step's reason is on its function in `helper_resolver.rs`; why files and not a responder is `adr-0015-resolve-names-through-hosts-file.md`. |
 | `no_new_privs` | **hard** | set in both stages |
 | effective/permitted/inheritable/ambient capsets | **hard** | |
 | `RLIMIT_CORE = 0` | **hard** | chosen over `PR_SET_DUMPABLE`: only the rlimit survives `execve` |
@@ -444,20 +444,21 @@ sandbx ──► helper stage 1 ──► stage 2 ──► the command
 ```
 
 `clippy.toml` bans `std::process::Command::new` workspace-wide, and
-`spawn::command` holds the only `#[allow]` for it in code that ships, so a fourth
-spawn site does not compile unless it goes through the narrowing or says in an
-`#[allow]` of its own why it is spawning the sandbox and not running under it, as
-`sandbx-helper-fixture` does. The first two keep a secret out of a helper's
-`/proc/<pid>/environ` for the seconds it lives; the last decides what the real
-command can read out of its own. Stage 1 narrowing on the way in is why a
-helper invoked **directly**, with no `sandbx` above it, is sanitised rather than
-trusted.
+`spawn::command` holds the only `#[allow]` for it in code that ships, so a
+fourth spawn site does not pass `cargo clippy` unless it goes through the
+narrowing or says in an `#[allow]` of its own why it is spawning the sandbox and
+not running under it, as `sandbx-helper-fixture` does. The first two keep a
+secret out of a helper's `/proc/<pid>/environ` for the seconds it lives; the
+last decides what the real command can read out of its own. Stage 1 narrowing on
+the way in is why a helper invoked **directly**, with no `sandbx` above it, is
+sanitised rather than trusted.
 
 Stage 2 is the one that does not trust its input: before applying anything it
-refuses outright if it finds a variable the policy neither names nor imposes in the
-environment it *inherited*, because on every supported path stage 1 has already
-cleared it. Both sides ask `permits_env`, so what the factory puts there cannot be
-what this refuses. So a *direct* stage-2 invocation is refused rather than
+refuses outright if it finds a variable the policy neither names nor imposes in
+the environment it *inherited*, because on every supported path stage 1 has
+already cleared it. It asks `permits_env`, which covers the two sets the factory
+adds, so what the factory puts there cannot be what this refuses. So a *direct*
+stage-2 invocation with anything else in its environment is refused rather than
 sanitised: the one place the two stages differ, and what makes the clear
 something a test can catch the absence of rather than merely something the code
 does.
@@ -471,7 +472,7 @@ way, and `/usr/local/bin/anything` depends on which spawned it. Partial and
 inconsistent, which is the reason to grant `PATH` rather than reason about it. The
 CLI calls `allow_standard_env()`; library callers either do the same or pass an
 absolute path, as every test in `sandbx-core/tests/` and `sandbx-helper/tests/`
-does. Rationale in `decision-policy.md`.
+does. Rationale in `adr-0005-environment-allowlist-by-name.md`.
 
 ## What this does NOT protect against
 
@@ -481,8 +482,8 @@ does. Rationale in `decision-policy.md`.
 
 | Gap | Residual |
 |---|---|
-| Per-host egress | **No kernel mechanism matches a destination.** Per-*port* does, so per-host means a terminating proxy, which `decision-port-allowlist.md` prices and declines. `--allow-dns NAME` bounds which *names* resolve (#145) and is not a destination control. |
-| Per-socket unix grants | **Needs Landlock `ResolveUnix`** (ABI V9, Linux 7.1). `handled_access` is `AccessFs::from_all(abi)`, so on a kernel whose probe settles at V9 the right lands in the handled set and `connect(2)` to a pathname socket is denied unless a rule confers it. `--allow-unix-sockets` is what confers it, on every path the policy granted: `unix_socket_rights` in `helper_ruleset_rights.rs`, masked by `from_all(abi)` so nothing moves below V9. No axis confers it: the write set's third subtraction, `& !ResolveUnix`, is there because `from_all` would otherwise hand the bit to every `--allow-write` grant with no line edited. `no_axis_confers_the_unix_socket_right` and `the_unix_socket_flag_is_what_confers_resolve_unix` pin the two halves, `the_flag_confers_nothing_below_the_abi_that_has_the_right` the mask. `negotiated_abi` hard-requiring a whole level makes V9 a step rather than a slide: below it the seccomp denials on `socket(AF_UNIX)` and a connectionless `socketpair(AF_UNIX)` are the only control, and *nothing* conditions a unix `connect` on the filesystem policy — measured on a V8 kernel by dropping the directory grants from `an_explicit_unix_grant_permits_the_connection`, which still connects. What has to be *written* is a grant narrower than a write root, if a narrower one is wanted. Same asymmetry as `context/decision-policy.md` records. |
+| Per-host egress | **No kernel mechanism matches a destination.** Per-*port* does, so per-host means a terminating proxy, which `adr-0014-no-per-host-egress.md` prices and declines. `--allow-dns NAME` bounds which *names* resolve (#145) and is not a destination control. |
+| Per-socket unix grants | **Needs Landlock `ResolveUnix`** (ABI V9, Linux 7.1). `handled_access` is `AccessFs::from_all(abi)`, so on a kernel whose probe settles at V9 the right lands in the handled set and `connect(2)` to a pathname socket is denied unless a rule confers it. `--allow-unix-sockets` is what confers it, on every path the policy granted: `unix_socket_rights` in `helper_ruleset_rights.rs`, masked by `from_all(abi)` so nothing moves below V9. No axis confers it: the write set's third subtraction, `& !ResolveUnix`, is there because `from_all` would otherwise hand the bit to every `--allow-write` grant with no line edited. `no_axis_confers_the_unix_socket_right` and `the_unix_socket_flag_is_what_confers_resolve_unix` pin the two halves, `the_flag_confers_nothing_below_the_abi_that_has_the_right` the mask. `negotiated_abi` hard-requiring a whole level makes V9 a step rather than a slide: below it the seccomp denials on `socket(AF_UNIX)` and a connectionless `socketpair(AF_UNIX)` are the only control, and *nothing* conditions a unix `connect` on the filesystem policy — measured on a V8 kernel by dropping the directory grants from `an_explicit_unix_grant_permits_the_connection`, which still connects. What has to be *written* is a grant narrower than a write root, if a narrower one is wanted. Same asymmetry as `context/adr-0003-one-axis-table.md` records. |
 | `FsGuard` TOCTOU | **Closed on Linux 5.6+ for a directory grant; open below it, and for a grant naming a file.** `FsGuard::new` opens an `O_PATH \| O_DIRECTORY \| O_NOFOLLOW` descriptor per granted directory (`open_root` says why both flags), and `open_read`, `open_write`, `read_dir` and `walk_readable` resolve the canonical path's remainder beneath it with `openat2(…, RESOLVE_BENEATH \| RESOLVE_NO_SYMLINKS)` (`BENEATH` says why both). `EXDEV` is then only a `rename(2)` that moved a component out from under the root mid-resolution, recorded as `resolution left the granted root since the check`. Three cases keep the older shape, confirm then open by path: no `openat2`, a file grant, and a granted name that no longer reaches the directory it was vetted on, which the root open refuses by measuring the descriptor against the grant's pin. Only the third is recorded, as `degraded` with `mechanism=rooted_access`; a granted directory replaced by a regular *file* is invisible to the pin, the freed inode number being commonly reused. `VettedPath::confirm` stays in every case and omits `O_NOFOLLOW` on purpose, asking a different question from the root open. `both_rootings_answer_alike` and `the_rooting_decision_reads_only_its_own_errnos` pin the two branches, the second through an injected probe since no CI runner is below 5.6. One window the pin cannot close is the one before it: a root is *vetted* while the policy is derived and *pinned* when the guard is built, and a swap between the two reaches the recorded `rooted_access` branch rather than being refused. So that span holds only a bounded number of path lookups on operator-named paths (`system_prompt` resolves each granted path a second time), with no blocking I/O or model-chosen input: `sandbx-cli` opens the session *ahead* of deriving the policy and builds the context right after, which is why a refused policy can leave a header-only transcript (#249). An `eprintln!` in the span would make it as wide as a stderr nobody drains. |
 | Capability coverage | **Pinned by `tests/capability_coverage.rs`**, which reads `/proc/sys/kernel/cap_last_cap`, so a kernel adding a capability the `caps` crate does not know about is a test failure, not a silent leftover. |
 | `Degraded` raised by nothing a test enters | **Pinned on any host.** Both best-effort steps take their fallible call as a parameter, so a refusal becoming a record is asserted anywhere; `sandbx-helper/tests/audit_channel.rs` then asserts the record is present or absent according to the LSM — see *Host environment*. |

@@ -1,7 +1,7 @@
 # Testing
 
 What a test has to assert to be worth having, where it lives, and the two house rules
-the Google style guide leaves to the project. `decision-google-style.md` is why the
+the Google style guide leaves to the project. `adr-0022-google-rust-style.md` is why the
 guide governs everything else here.
 
 ## The framework is plain `#[test]`
@@ -41,7 +41,7 @@ name says nothing about what it holds. A `lib.rs` takes the crate's own name —
 naming either after the crate would leave the other with no name to take.
 
 The sibling imports what it uses by name: no `use super::*`, and nothing in
-`decision-google-style.md` excusing one. An import block that grows with the
+`adr-0022-google-rust-style.md` excusing one. An import block that grows with the
 file is what the rule costs; a reader who can see which private items the tests
 reach is what it buys.
 
