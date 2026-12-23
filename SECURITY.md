@@ -287,8 +287,9 @@ outright; the x32 ABI is refused wholesale.
   exception: the agent subcommands refuse `--allow-env ANTHROPIC_API_KEY`, by
   that name only, against operator mistakes; `sandbox-run` passes it. An
   exported key sits in the harness's environment, whose `/proc` entry sandbx
-  conceals ([#192](https://github.com/danczw/sandbx/issues/192)); every other
-  same-uid process's `environ` stays readable through a `/proc` grant.
+  conceals ([#192](https://github.com/danczw/sandbx/issues/192)); a `/proc`
+  grant lets the in-process tools read the `environ` of other same-uid
+  processes, which a sandboxed command is refused.
 - **A stored credential is protected from other users, not from the agent.**
   `auth login` writes `$XDG_CONFIG_HOME/sandbx/credentials.toml` at `0600` in a
   `0700` directory, and sandbx refuses to read it if either has a group or other

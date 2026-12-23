@@ -3,12 +3,17 @@
 //! `read` never spawns a process, so the kernel enforcement in `sandbx-core` never
 //! sees it. `FsGuard` is the only thing keeping it inside the policy, which is why
 //! these dwell on refusal.
+// `Command::new` spawns a bystander for the tool to look at; the workspace ban exists to stop
+// code executing around the sandbox.
+#![allow(clippy::disallowed_methods)]
 
 use sandbx_core::{SandboxPolicy, VettedPath};
 use sandbx_tools::{BuiltinTool, ExecutionContext, ToolError};
 use serde_json::json;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// `path`, pinned to the object it names — the shape every grant takes (#212).
 fn vetted(path: impl AsRef<Path>) -> VettedPath {
@@ -31,6 +36,39 @@ fn reads_a_file_inside_an_allowed_root() {
         .unwrap();
 
     assert_eq!(out.content(), "hello from the workspace");
+}
+
+/// The limit `SECURITY.md` states: this runs in the harness, outside any Landlock domain, so a
+/// `/proc` grant reaches the `environ` of a same-uid process that a sandboxed command is
+/// refused. If this starts failing, narrow the claim there too.
+#[test]
+fn a_proc_grant_reaches_another_process_environment() {
+    let mut bystander = Command::new("/bin/cat")
+        .env("SANDBX_BYSTANDER", "a-stand-in-for-a-secret")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("cat should start");
+    // Held until it answers: a read just after `spawn` can find an `environ` still empty.
+    let stdin = bystander.stdin.as_mut().expect("stdin is piped");
+    stdin.write_all(b"\n").expect("cat should be reading");
+    let stdout = bystander.stdout.as_mut().expect("stdout is piped");
+    stdout.read_exact(&mut [0]).expect("cat should answer");
+
+    let ctx = context(SandboxPolicy::default().allow_read(vetted("/proc")));
+    let read = BuiltinTool::Read.execute(
+        json!({ "path": format!("/proc/{}/environ", bystander.id()) }),
+        &ctx,
+    );
+    let _ = bystander.kill();
+    let _ = bystander.wait();
+
+    let out = read.expect("the grant covers the path and nothing else stands in the way");
+    assert!(
+        out.content().contains("a-stand-in-for-a-secret"),
+        "read something other than the bystander's environment: {:?}",
+        out.content()
+    );
 }
 
 #[test]

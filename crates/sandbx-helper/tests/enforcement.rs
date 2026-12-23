@@ -14,10 +14,11 @@
 
 use std::ffi::OsStr;
 use std::fs::{File, Permissions};
+use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs as unix_fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::{env, fs, process};
 
 use sandbx_core::{HelperArgs, SandboxPolicy};
@@ -69,6 +70,74 @@ fn allowed_path_can_be_read() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "visible");
+}
+
+/// A process outside the sandbox, holding a variable another process could go looking for.
+/// Killed on drop, so a failed assertion leaves none behind.
+struct Bystander(process::Child);
+
+impl Bystander {
+    /// `cat`, held until it has echoed a line: `spawn` returns once the `exec` can no longer
+    /// fail, which is before the kernel has an `environ` to show, and a read then is empty.
+    fn holding(name: &str, value: &str) -> Self {
+        let mut child = Command::new("/bin/cat")
+            .env(name, value)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("cat should start");
+        let stdin = child.stdin.as_mut().expect("stdin is piped");
+        stdin.write_all(b"\n").expect("cat should be reading");
+        let stdout = child.stdout.as_mut().expect("stdout is piped");
+        stdout.read_exact(&mut [0]).expect("cat should answer");
+        Self(child)
+    }
+
+    fn environ(&self) -> String {
+        format!("/proc/{}/environ", self.0.id())
+    }
+}
+
+impl Drop for Bystander {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A `/proc` grant covers every process's `environ` by path, but the read also takes ptrace
+/// access, which the command has to nothing outside its sandbox. Landlock's domain and the
+/// user namespace each withhold it, so this passes with Landlock gone: it holds the claim and
+/// pins neither mechanism. The read from here shows the bystander is readable, and the
+/// command's own `environ` that the grant works. `sandbx-tools`' `read` has no such wall,
+/// which its own test holds.
+#[test]
+fn a_proc_grant_does_not_reach_another_process_environment() {
+    let bystander = Bystander::holding("SANDBX_BYSTANDER", "a-stand-in-for-a-secret");
+    let environ = bystander.environ();
+
+    let from_here = fs::read(&environ).expect("a same-uid process reads its child's environ");
+    assert!(
+        String::from_utf8_lossy(&from_here).contains("a-stand-in-for-a-secret"),
+        "the bystander does not hold the marker, so a refusal below proves nothing"
+    );
+
+    let policy = runtime_paths(SandboxPolicy::default()).allow_read(vetted("/proc"));
+
+    let own = run(&policy, "/bin/cat", &["/proc/self/environ"]);
+    assert!(
+        own.status.success(),
+        "the grant reaches no environ at all: {}",
+        String::from_utf8_lossy(&own.stderr)
+    );
+
+    let other = run(&policy, "/bin/cat", &[&environ]);
+    let stderr = String::from_utf8_lossy(&other.stderr);
+    assert!(
+        !other.status.success() && stderr.contains("Permission denied"),
+        "the command read another process's environment: {:?}\n{stderr}",
+        String::from_utf8_lossy(&other.stdout)
+    );
 }
 
 #[test]
