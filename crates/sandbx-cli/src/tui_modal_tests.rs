@@ -636,3 +636,26 @@ fn a_no_is_taken_before_the_end_was_shown() {
 
     assert!(refusal(&verdict).contains("refused"), "{verdict:?}");
 }
+
+/// What the screen is handed is the whole argument, a command as much as a write's content.
+#[test]
+fn a_long_argument_reaches_the_screen_whole() {
+    let long = format!("{}TAIL", "x".repeat(5000));
+    for (tool, input) in [
+        (BuiltinTool::Bash, serde_json::json!({ "command": long })),
+        (
+            BuiltinTool::Write,
+            serde_json::json!({ "path": "/work/a", "content": long }),
+        ),
+        (
+            BuiltinTool::Edit,
+            serde_json::json!({ "path": "/work/a", "old": "a", "new": long }),
+        ),
+    ] {
+        let (mut modal, log) = modal(&[Reply::Key('n')]);
+
+        ask(&mut modal, tool, &input);
+
+        assert!(log.borrow()[0].contains(&long), "{tool:?} was cut");
+    }
+}
