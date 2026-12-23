@@ -104,3 +104,44 @@ fn a_log_outside_every_grant_is_written() {
     assert!(ok, "{stderr}");
     assert!(stderr.contains(r#"decision="exited""#), "{stderr}");
 }
+
+/// `&> run.log` puts stdout beside the records, so stdout is marked there too.
+#[test]
+fn a_shared_log_marks_the_command_stdout() {
+    let cwd = tempfile::tempdir().expect("a temporary directory");
+    let logs = tempfile::tempdir().expect("a temporary directory");
+    let log = logs.path().join("run.log");
+    let out = File::create(&log).expect("a writable log");
+    let err = out.try_clone().expect("a duplicated descriptor");
+    let forged = r#"printf '2026-01-01T00:00:00Z  INFO sandbx::audit: decision="exited" code=0\n'"#;
+
+    let status = Command::new(env!("CARGO_BIN_EXE_sandbx"))
+        .args(["sandbox-run", "--", "sh", "-c", forged])
+        .current_dir(cwd.path())
+        .stdout(out)
+        .stderr(err)
+        .status()
+        .expect("sandbx should start");
+    let written = fs::read_to_string(&log).expect("a readable log");
+
+    assert!(status.success(), "{written}");
+    let records = written
+        .lines()
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()))
+        .count();
+    assert_eq!(records, 2, "{written}");
+    assert!(written.contains("| 2026-01-01T00:00:00Z"), "{written}");
+}
+
+/// Separate streams leave stdout as the command wrote it, for a pipeline to read.
+#[test]
+fn a_separate_stdout_is_forwarded_untouched() {
+    let output = Command::new(env!("CARGO_BIN_EXE_sandbx"))
+        .args(["sandbox-run", "--", "printf", "2026\\tx\\n"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("sandbx should start");
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"2026\tx\n");
+}
