@@ -1,8 +1,8 @@
 //! Does the kernel refuse a syscall the denylist names?
 //!
 //! The seccomp half of the enforcement suite: calls Landlock cannot express, because they
-//! touch no path — unix sockets, io_uring, memfd, pidfd, userfaultfd. `enforcement.rs` is
-//! the filesystem half, and states the kernel floor the suite runs on.
+//! touch no path — unix sockets, io_uring, memfd, pidfd, userfaultfd, notify marks.
+//! `enforcement.rs` is the filesystem half, and states the kernel floor the suite runs on.
 #![cfg(all(feature = "sandbox-integration", target_os = "linux"))]
 
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
@@ -287,6 +287,32 @@ fn pidfd_getfd_is_denied() {
         perl_syscall_errno(libc::SYS_pidfd_getfd, "0 + 1, 0 + 1, 0"),
         libc::EPERM.to_string(),
         "pidfd_getfd should have been refused with EPERM by the seccomp filter"
+    );
+}
+
+/// A watch reports names and timing in a directory no grant covers; Landlock has no notify
+/// hook. Descriptor `-1` because seccomp answers before the kernel looks at it: unfiltered,
+/// the call fails `EBADF`, so only the filter yields `EPERM`.
+#[test]
+fn inotify_add_watch_is_denied() {
+    assert_eq!(
+        perl_syscall_errno(libc::SYS_inotify_add_watch, "0 - 1, my $p = '/', 0 + 2"),
+        libc::EPERM.to_string(),
+        "inotify_add_watch should have been refused with EPERM by the seccomp filter"
+    );
+}
+
+/// The same watch through fanotify, unprivileged for inode marks since Linux 5.13, with the
+/// same `-1` descriptor and the same `EBADF` answer unfiltered.
+#[test]
+fn fanotify_mark_is_denied() {
+    assert_eq!(
+        perl_syscall_errno(
+            libc::SYS_fanotify_mark,
+            "0 - 1, 0 + 1, 0 + 2, 0 - 100, my $p = '/'"
+        ),
+        libc::EPERM.to_string(),
+        "fanotify_mark should have been refused with EPERM by the seccomp filter"
     );
 }
 
