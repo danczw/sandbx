@@ -925,16 +925,17 @@ fn only_compaction_claims_a_cut() {
         let mut said = Said(Vec::new());
         // Bound, so the directory outlives the append.
         let sessions = sessions();
-        let first = sessions.started("one");
+        let mut first = sessions.started("one");
         first
             .record(&[answered("two")], None, 0, StoredStop::Answered)
-            .expect("a session records")
             .appended
             .expect("it stores");
+        // Its transcript stays locked until then.
+        drop(first);
         let outcome = carrying_the_floor();
         agent_run(argv)
             .save(
-                sessions.resumed("three"),
+                &mut sessions.resumed("three"),
                 &outcome.messages,
                 outcome.usage,
                 outcome.withheld,

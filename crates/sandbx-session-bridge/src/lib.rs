@@ -20,7 +20,7 @@ use sandbx_session_error::SessionError;
 use sandbx_session_id::SessionId;
 use sandbx_session_message::{Content, Message, Role as StoredRole, TurnStop, Usage};
 use sandbx_session_paths::sessions_directory;
-use sandbx_session_store::{Session, SessionStore};
+use sandbx_session_store::{History, Session, SessionStore};
 
 mod conversation;
 
@@ -29,56 +29,66 @@ pub use conversation::{Conversation, Recorded};
 /// What `--session` asked for.
 #[derive(Debug, Clone, Copy)]
 pub enum SessionChoice<'a> {
-    /// The flag was absent: nothing is read and nothing is written.
+    /// The flag was absent: nothing is read or written, the turns held in memory only.
     Off,
 
-    /// The flag was bare: start one, and say on stderr what to pass to come back.
+    /// The flag was bare: start one, a notice saying what to pass to come back.
     New,
 
     /// The flag named a session to continue.
     Resume(&'a SessionId),
 }
 
-/// Open the session `choice` describes under `lookup`'s state home, reporting it on stderr.
+/// Where a conversation's turns are kept.
+enum Kept {
+    /// In a transcript, and in memory as it was read or written.
+    Stored(Session),
+
+    /// In memory only, under [`SessionChoice::Off`].
+    Memory(History),
+}
+
+/// Open what `choice` describes under `lookup`'s state home, with the lines to show for it.
 fn open(
     choice: SessionChoice<'_>,
     lookup: &impl Fn(&str) -> Option<OsString>,
-) -> Result<Option<Session>, SessionError> {
+) -> Result<(Kept, Vec<String>), SessionError> {
     let store = || sessions_directory(lookup).map(SessionStore::new);
+    let mut notices = Vec::new();
     let session = match choice {
-        SessionChoice::Off => return Ok(None),
+        SessionChoice::Off => return Ok((Kept::Memory(History::default()), notices)),
         SessionChoice::New => {
             let session = store()?.create()?;
             // The id twice, because the second half is the line somebody copies.
-            eprintln!(
+            notices.push(format!(
                 "sandbx: session {id} started; resume it with --session {id}",
                 id = session.id()
-            );
+            ));
             session
         }
         SessionChoice::Resume(id) => {
             let session = store()?.resume(id)?;
-            eprintln!(
+            notices.push(format!(
                 "sandbx: session {} resumed, {} messages",
                 session.id(),
                 session.messages().len()
-            );
+            ));
             if let Some(note) = resume_note(session.pending_call(), session.last_stop()) {
-                eprintln!("sandbx: {note}");
+                notices.push(format!("sandbx: {note}"));
             }
             session
         }
     };
 
     if session.shared_read() {
-        eprintln!(
+        notices.push(format!(
             "sandbx: session {} is readable by others; `chmod 600 {}` to narrow it",
             session.id(),
             session.path().display()
-        );
+        ));
     }
 
-    Ok(Some(session))
+    Ok((Kept::Stored(session), notices))
 }
 
 /// What resuming tells the operator about a conversation that breaks off on unanswered

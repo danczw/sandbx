@@ -17,8 +17,9 @@ use sandbx_session_error::SessionError;
 use sandbx_session_id::{SessionId, clock_millis};
 use sandbx_session_message::{CompletedTurn, Message, TurnStop, Usage};
 
-use crate::record::{Accounting, Header, Record, Replayed, VERSION, fold};
-use crate::shape::{alternating, answers_only, follows, opens, resumable};
+use crate::history::History;
+use crate::record::{Header, Record, Replayed, VERSION, fold};
+use crate::shape::{alternating, answers_only, opens, resumable};
 use crate::vet::{
     DIR_OWNER_ONLY, DIR_SHARED_BITS, READABLE_BITS, WRITABLE_BITS, open_at, open_nofollow,
     ownership,
@@ -74,8 +75,7 @@ impl SessionStore {
                         id,
                         path,
                         file,
-                        messages: Vec::new(),
-                        accounting: Accounting::default(),
+                        history: History::default(),
                         shared_read: false,
                     };
                     let header = Record::Header(Header {
@@ -168,8 +168,10 @@ impl SessionStore {
             id: id.clone(),
             path,
             file: writer,
-            messages,
-            accounting,
+            history: History {
+                messages,
+                accounting,
+            },
             shared_read,
         })
     }
@@ -297,8 +299,7 @@ pub struct Session {
     id: SessionId,
     path: PathBuf,
     file: Flock<File>,
-    messages: Vec<Message>,
-    accounting: Accounting,
+    history: History,
     shared_read: bool,
 }
 
@@ -318,19 +319,19 @@ impl Session {
     /// The conversation so far, oldest first.
     #[must_use]
     pub fn messages(&self) -> &[Message] {
-        &self.messages
+        self.history.messages()
     }
 
     /// What the provider last counted the prompt at, if any turn said.
     #[must_use]
     pub fn observed(&self) -> Option<Usage> {
-        self.accounting.observed
+        self.history.observed()
     }
 
     /// How many leading messages the last turn left out to make the request fit.
     #[must_use]
     pub fn withheld(&self) -> usize {
-        self.accounting.withheld
+        self.history.withheld()
     }
 
     /// True when the conversation breaks off on tool calls the model never answered (#188).
@@ -338,7 +339,7 @@ impl Session {
     /// Shape alone, so it does not say why: [`Session::last_stop`] does, when recorded.
     #[must_use]
     pub fn pending_call(&self) -> bool {
-        self.messages.last().is_some_and(answers_only)
+        self.history.messages.last().is_some_and(answers_only)
     }
 
     /// How the last turn ended, or `None` when no `turn` line after the last message says:
@@ -346,7 +347,7 @@ impl Session {
     /// field existed or names a stop this build does not.
     #[must_use]
     pub fn last_stop(&self) -> Option<TurnStop> {
-        self.accounting.stop
+        self.history.accounting.stop
     }
 
     /// True when somebody else can read the transcript, which resumed anyway: by the
@@ -365,14 +366,7 @@ impl Session {
     /// what is already stored — since the file is append-only: a disordered write can't be
     /// undone, and every later resume would refuse it.
     pub fn append(&mut self, turn: CompletedTurn<'_>) -> Result<(), SessionError> {
-        if !turn.messages.is_empty() {
-            if !resumable(turn.messages) {
-                return Err(SessionError::IncompleteTurn);
-            }
-            if !alternating(turn.messages) || !follows(&self.messages, turn.messages) {
-                return Err(SessionError::DisorderedTurn);
-            }
-        }
+        let accounting = self.history.admit(&turn)?;
 
         let mut records: Vec<Record> = turn
             .messages
@@ -381,19 +375,10 @@ impl Session {
             .collect();
         // Its own record, never folded onto a message line: a round that produced no
         // content still reports what the prompt cost and has no message to hang it on.
-        let accounting = Accounting {
-            observed: turn.observed,
-            withheld: turn.withheld,
-            // Not an empty turn's: it would replace the stop of the turn whose messages
-            // the conversation still ends on.
-            stop: (!turn.messages.is_empty()).then_some(turn.stop),
-        };
         records.push(Record::Turn(accounting));
 
         self.write(&records)?;
-
-        self.messages.extend(turn.messages.iter().cloned());
-        self.accounting.absorb(accounting);
+        self.history.absorb(turn.messages, accounting);
 
         Ok(())
     }
