@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 
 use sandbx_session_error::SessionError;
 use sandbx_session_message::{CompletedTurn, Content, Message, Role, TurnStop, Usage};
@@ -105,5 +105,53 @@ fn a_turn_the_file_refused_is_not_counted() {
         (resumed.observed(), resumed.withheld(), resumed.messages()),
         (session.observed(), session.withheld(), session.messages()),
         "the live session and the file disagree"
+    );
+}
+
+/// Part of a line can land before a write fails. The file is swapped for `/dev/full` to
+/// fail one, then back with such a part at its end, as a disk that filled mid-write and
+/// was since cleared leaves it.
+#[test]
+fn a_session_with_a_failed_write_takes_no_more() {
+    let root = tempfile::tempdir().expect("a temp dir");
+    let store = SessionStore::new(root.path().join("sessions"));
+    let mut session = store.create().expect("a session");
+    let (first, second) = (exchange("a", "1"), exchange("b", "2"));
+    let turn = |messages| CompletedTurn {
+        messages,
+        observed: None,
+        withheld: 0,
+        stop: TurnStop::Answered,
+    };
+    session
+        .append(turn(&first))
+        .expect("the first turn is stored");
+
+    *session.file = File::options()
+        .append(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    session
+        .append(turn(&second))
+        .expect_err("a full device took a write");
+    let mut file = File::options()
+        .append(true)
+        .open(session.path())
+        .expect("the transcript");
+    file.write_all(b"{\"type\":\"message\",\"ro")
+        .expect("part of a line");
+    *session.file = file;
+
+    let refused = session.append(turn(&second));
+
+    assert!(
+        matches!(&refused, Err(SessionError::Io { .. })),
+        "a turn went behind a torn line: {refused:?}"
+    );
+    let resumed = store.resume(session.id()).expect("the tear is cut");
+    assert_eq!(
+        resumed.messages(),
+        first,
+        "the turn stored before the failure is what comes back"
     );
 }

@@ -77,6 +77,7 @@ impl SessionStore {
                         file,
                         history: History::default(),
                         shared_read: false,
+                        torn: false,
                     };
                     let header = Record::Header(Header {
                         version: VERSION,
@@ -173,6 +174,7 @@ impl SessionStore {
                 accounting,
             },
             shared_read,
+            torn: false,
         })
     }
 
@@ -301,6 +303,8 @@ pub struct Session {
     file: Flock<File>,
     history: History,
     shared_read: bool,
+    /// A write failed, and may have left part of a line behind it.
+    torn: bool,
 }
 
 impl Session {
@@ -365,7 +369,18 @@ impl Session {
     /// Checks both of [`SessionStore::resume`]'s conditions — within the batch and against
     /// what is already stored — since the file is append-only: a disordered write can't be
     /// undone, and every later resume would refuse it.
+    ///
+    /// Once a write has failed, every later turn is refused as well: a line written behind a
+    /// torn one makes it interior, which no resume can read past. Resuming cuts the tear.
     pub fn append(&mut self, turn: CompletedTurn<'_>) -> Result<(), SessionError> {
+        if self.torn {
+            return Err(SessionError::Io {
+                path: self.path.clone(),
+                source: io::Error::other(
+                    "an earlier write to it failed; resume the session to go on",
+                ),
+            });
+        }
         let accounting = self.history.admit(&turn)?;
 
         let mut records: Vec<Record> = turn
@@ -397,12 +412,13 @@ impl Session {
             lines.push(b'\n');
         }
 
-        self.file
-            .write_all(&lines)
-            .map_err(|source| SessionError::Io {
+        self.file.write_all(&lines).map_err(|source| {
+            self.torn = true;
+            SessionError::Io {
                 path: self.path.clone(),
                 source,
-            })
+            }
+        })
     }
 }
 

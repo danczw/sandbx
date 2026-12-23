@@ -125,7 +125,8 @@ impl Conversation {
     ///
     /// A turn that is refused leaves the conversation as it was before
     /// [`Conversation::ask`]. One recorded with no prompt asked is refused as
-    /// [`SessionError::IncompleteTurn`], so no turn is stored twice.
+    /// [`SessionError::IncompleteTurn`], so no turn is stored twice. After a write to the
+    /// session failed every turn is refused, until the session is resumed.
     pub fn record(
         &mut self,
         messages: &[RequestMessage],
