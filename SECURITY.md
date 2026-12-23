@@ -81,6 +81,8 @@ Beyond the network calls a port allowlist must shut, seccomp-bpf denies:
   `umount2`, `pivot_root`, `chroot`;
 - loading kernel code (the module calls, `bpf`, `kexec_load`), the keyring,
   `userfaultfd`, `memfd_create`, `io_uring`;
+- filesystem notification marks, `inotify_add_watch` and `fanotify_mark`,
+  which Landlock does not mediate;
 - `reboot`, `swapon`, `swapoff`.
 
 A foreign architecture (i386 on `x86_64`, AArch32 on `aarch64`) is killed
