@@ -68,7 +68,7 @@ pub enum TurnError {
     /// *first* round, where nothing is unanswered, so that comes back as an empty turn.
     EndedMidToolUse,
 
-    /// One round outran its time bound and the turn was abandoned.
+    /// One round's model request outran its time bound and the turn was abandoned.
     ///
     /// Distinct from [`Provider`](Self::Provider): nothing reported an error, so a retry may
     /// well succeed.
@@ -100,7 +100,7 @@ impl fmt::Display for TurnError {
                 f.write_str("the turn ended with a tool result the model never answered")
             }
             Self::TimedOut { after } => {
-                write!(f, "a round did not finish within {after:?}")
+                write!(f, "a model request did not finish within {after:?}")
             }
             Self::ToolPanicked { name } => write!(f, "the {name} tool panicked"),
         }
