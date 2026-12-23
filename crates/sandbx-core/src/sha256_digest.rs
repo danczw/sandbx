@@ -69,7 +69,7 @@ impl Sha256Digest {
 /// handle and not the path is what gets exec'd, so nothing resolves a second time for a
 /// swap to land in. Keep it alive until after the `exec` — closing it un-names [`fd_path`].
 /// Follows symlinks, unlike `fs_guard`'s `open`, since `execve` follows them too
-/// (`context/decision-helper-audit-channel.md`).
+/// (`context/adr-0011-pin-entry-point-by-digest.md`).
 pub(crate) fn open_verified(
     program: &str,
     expected: Sha256Digest,
@@ -126,7 +126,8 @@ fn starts_with_shebang(file: &mut File) -> io::Result<bool> {
 
 /// The path that execs `file` itself rather than whatever its name now points at.
 /// Landlock dereferences this magic link, so the exec is still checked against the real
-/// path and a pinned run needs no grant on `/proc`.
+/// path and a pinned run needs no grant on `/proc`. The handle's `O_CLOEXEC` costs an ELF
+/// image nothing: the kernel opens it (`do_open_execat`) before it closes any descriptor.
 pub(crate) fn fd_path(file: &File) -> PathBuf {
     use std::os::fd::{AsFd, AsRawFd};
 

@@ -53,7 +53,9 @@ pub(crate) fn stored(path: &Path) -> Result<Option<SecretString>, AuthError> {
 /// Refuses a file, or the directory holding it, with any group or other bit set, unless
 /// `shared` tolerates it: a writable directory is one another user can rename their own
 /// `0600` file into. Both modes come from a descriptor rather than a path — a mode checked
-/// before the open vets one file and reads another.
+/// before the open vets one file and reads another. Refused, never narrowed: that would hide
+/// that the key needs rotating. The owner is not checked: whoever can point this at a file
+/// they own controls `$HOME` or `$XDG_CONFIG_HOME`, and so chooses the file anyway.
 fn read(path: &Path, shared: Shared) -> Result<Option<toml::Table>, AuthError> {
     let io = |source| AuthError::Io {
         path: path.to_path_buf(),

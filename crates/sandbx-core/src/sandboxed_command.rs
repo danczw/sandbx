@@ -138,7 +138,7 @@ impl SandboxedCommand {
     /// Refuse to run `program` unless its bytes hash to `digest`; unpinned by default. Covers
     /// the one `execve` sandbx performs and nothing the command then spawns itself, and
     /// requires an absolute `program`: the helper opens the file to hash it, so it resolves
-    /// the name instead of libc (`context/decision-helper-audit-channel.md`).
+    /// the name instead of libc (`context/adr-0011-pin-entry-point-by-digest.md`).
     #[must_use]
     pub fn pin_sha256(mut self, digest: Sha256Digest) -> Self {
         self.pin = Some(digest);
@@ -264,7 +264,9 @@ impl SandboxedCommand {
         .emit();
 
         // A record replaces a status, never an error: an `Err` is sandbx's own account of a
-        // kill it performed, which is why the channel does not admit `timeout`.
+        // kill it performed, which is why the channel does not admit `timeout`. A refusal
+        // written just before the deadline is the cause on the trail, and the caller still gets
+        // `TimedOut`, the one that says retrying with longer might work.
         match (result, refused) {
             (Ok(output), Some(refusal)) => Err(refusal.relayed(&output.stderr)),
             (result, _) => result,
@@ -318,7 +320,7 @@ fn run_to_completion(
 /// A pipe for the helper to report degraded hardening on. The write end becomes the
 /// helper's stdin — the one descriptor std can hand a child without `unsafe`, which this
 /// crate forbids. Stage 2 takes it off fd 0 before starting the command, so the command
-/// never holds it (`context/decision-helper-audit-channel.md`).
+/// never holds it (`context/adr-0008-helper-audit-over-stdin.md`).
 fn audit_channel() -> Result<(PipeReader, PipeWriter), SandboxError> {
     io::pipe().map_err(|source| SandboxError::SpawnFailed {
         detail: "could not open a channel for the sandbox helper's audit records",

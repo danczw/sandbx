@@ -54,7 +54,7 @@ where
     let mut results = Vec::new();
     let mut stopped_calls = Vec::new();
     // Set by the first `Abort`: the gate can no longer decide, so a later call isn't a
-    // later decision to ask for.
+    // later decision to ask for, nor one an earlier blanket approval still covers.
     let mut aborted: Option<String> = None;
     let mut panicked: Option<String> = None;
     let mut batch: Vec<Decided<'_>> = Vec::new();

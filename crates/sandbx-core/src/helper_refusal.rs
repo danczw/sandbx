@@ -2,7 +2,7 @@
 //! the one match giving each error its [`Decider`] and label. The set is a subset of the labels:
 //! a record outranks the exit status, so admitting one the parent or [`FsGuard`](crate::FsGuard)
 //! decides itself would let a forged line claim an outcome that never happened
-//! (`context/decision-helper-audit-channel.md`).
+//! (`context/adr-0008-helper-audit-over-stdin.md`).
 
 use crate::SandboxError;
 use Decider::{Helper, Parent};
@@ -139,6 +139,8 @@ pub(super) enum Decider {
 
 impl SandboxError {
     /// This error's [`Decider`]: exhaustive, so a new variant picks its side and label in one arm.
+    /// The test is whether a helper stage is the label's only decider, not what failed:
+    /// `spawn_failed` has two, and `timeout` is the parent's own act.
     pub(super) fn decided_by(&self) -> Decider {
         match self {
             Self::BadHelperArgs { .. } => Helper(HelperRefusal::BadHelperArgs),

@@ -59,6 +59,9 @@ pub fn allow_probe(policy: SandboxPolicy, probe: &str) -> SandboxPolicy {
 
 /// Run `program` under `policy` through the helper at `helper`, and hand back what it wrote.
 ///
+/// Clears no environment first, so a test reading the command's own sees what the sandbox
+/// narrowed and not what this did.
+///
 /// `helper` is `&Path` rather than `&str` so a policy string cannot be passed by accident.
 pub fn run(helper: &Path, policy: &SandboxPolicy, program: &str, args: &[&str]) -> Output {
     run_pinned(helper, policy, program, args, None)

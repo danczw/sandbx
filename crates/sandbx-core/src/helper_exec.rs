@@ -6,6 +6,19 @@
 //! and [`hardening`](super::hardening) in the order they have to happen in — one ordered
 //! syscall sequence, so one module however long it grows: splitting it would put the ordering
 //! requirement across a module boundary.
+//!
+//! What crosses the audit channel, and in what order; `report` marks a write to it:
+//!
+//! ```text
+//! sandbx             stage 1, channel on fd 0        stage 2, PID 1
+//! io::pipe() ──────► decode, harden
+//!                    report degradations
+//!                    spawn ────────────────────────► fd 0 ──► CLOEXEC duplicate
+//!                      or report one refusal         /dev/null ──► fd 0
+//!                    wait, no longer reporting       restrict, spawn the command
+//!                                                      or report one refusal
+//! read to EOF ◄───── relay the exit status ◄──────── drop the duplicate, reap
+//! ```
 
 use super::hardening::{
     bind_lifetime_to_parent, confirm_parent, prepare_supervisor, set_no_new_privs,
@@ -44,7 +57,7 @@ pub(crate) const AUDIT_STDIN_FLAG: &str = "--sandbx-audit-stdin";
 /// The stdin slot because it is the only descriptor std can hand a child without `unsafe`,
 /// which this crate forbids; `try_clone_to_owned` makes the inherited fd writable, `Stdin`
 /// being a reader over a descriptor opened for writing. See
-/// `context/decision-helper-audit-channel.md`.
+/// `context/adr-0008-helper-audit-over-stdin.md`.
 fn report(records: &str) {
     use std::io::Write;
     use std::os::fd::AsFd;
@@ -392,7 +405,11 @@ fn reap_until(command: nix::unistd::Pid) -> ! {
 /// inherits `/dev/null`. Both halves matter: a command holding the write end could forge
 /// records, or hold the channel open and leave the parent waiting on an EOF that never
 /// comes. One half each: `the_command_cannot_write_the_audit_channel` pins the slot,
-/// `the_command_inherits_no_other_end_of_the_channel` the duplicate.
+/// `the_command_inherits_no_other_end_of_the_channel` the duplicate. With the slot left
+/// alone, the first finds the command's `printf` on the trail as a `degraded` record.
+///
+/// Stage 1's own fd 0 stays the channel on purpose: nulling it too would leave that test
+/// passing with this barrier gone (`context/adr-0008-helper-audit-over-stdin.md`).
 ///
 /// Fails closed — starting the command with the channel still on fd 0 is the worse outcome.
 fn claim_audit_channel() -> Result<File, SandboxError> {

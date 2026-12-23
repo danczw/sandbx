@@ -238,7 +238,7 @@ fn hardening_failed(source: impl fmt::Display) -> SandboxError {
 /// not strictly weaker but differently shaped — it reaches the named port on every host, the
 /// host's own loopback included, `allows_network` being true for it and `CLONE_NEWNET`
 /// dropped. What its seccomp half has to deny is in
-/// `context/decision-port-allowlist.md`.
+/// `context/adr-0009-tcp-only-under-port-allowlist.md`.
 ///
 /// `CLONE_NEWUSER` is requested alongside because creating any other namespace otherwise
 /// needs `CAP_SYS_ADMIN`; a user namespace grants that capability *within the new namespaces

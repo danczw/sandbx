@@ -8,7 +8,7 @@
 //! and hyper to match on an enum (#365).
 //!
 //! A second adapter maps its own frames onto these types rather than extending them, which
-//! is the seam `context/decision-provider-seam.md` records. Nothing here derives
+//! is the seam `context/adr-0006-event-stream-provider-seam.md` records. Nothing here derives
 //! `Serialize` or `Deserialize`, and nothing here parses: `StopReason::Other` carries a
 //! vendor string as opaque data, and the string table that produces one is a private free
 //! function in the adapter, so no `StopReason` is built from a wire string outside it
@@ -46,7 +46,7 @@ pub enum AgentEvent {
         /// The accumulated reasoning text, empty when the summary was not asked for.
         text: String,
         /// Opaque. Never log, render or store it; see
-        /// `context/decision-thinking-replay.md`.
+        /// `context/adr-0020-replay-reasoning-within-turn.md`.
         signature: String,
     },
     /// Reasoning the provider withheld, carrying an opaque blob in place of text.

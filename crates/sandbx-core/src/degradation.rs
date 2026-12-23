@@ -2,7 +2,7 @@
 //! helper installs no `tracing` subscriber and must not — its stderr is a pipe the parent
 //! replays verbatim — so it names what degraded and what it could not `exec`, and the
 //! parent decodes and emits. What a record means is decided here, never by whatever wrote
-//! the line (`context/decision-helper-audit-channel.md`).
+//! the line (`context/adr-0008-helper-audit-over-stdin.md`).
 
 use std::fmt::Write as _;
 

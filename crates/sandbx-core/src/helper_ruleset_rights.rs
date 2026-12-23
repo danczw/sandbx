@@ -241,7 +241,8 @@ fn opens_as_itself(path: &Path) -> bool {
 /// [`AccessNet`] with zero [`NetPort`] rules denies *every* TCP port, while leaving it
 /// unhandled leaves TCP unrestricted. So [`Denied`] and [`AnyPort`] both map to `Unhandled` —
 /// the first confined by `CLONE_NEWNET` instead, the second having asked for unrestricted
-/// egress; `context/decision-port-allowlist.md` for why neither gets a port list.
+/// egress; `context/adr-0009-tcp-only-under-port-allowlist.md` for why neither gets a port
+/// list.
 ///
 /// [`Denied`]: crate::NetworkPolicy::Denied
 /// [`AnyPort`]: crate::NetworkPolicy::AnyPort

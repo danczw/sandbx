@@ -4,6 +4,40 @@
 //! process and `set_current_dir` is process-global — under parallel tests one case would
 //! decide another's verdict. The credential refusal joins them because `set_var` is
 //! `unsafe fn`: a case keyed on an exported variable can only be a child's environment.
+//!
+//! The mutation check for the owned-path refusal. The unit tests ask `reaches_owned` and its
+//! siblings directly, so they stay green when the call that acts on the answer goes. `cargo
+//! test` stops at the first failing binary, so run this one with `--test cwd_policy`. Not every
+//! failure is listed, spawned cases added since going through the same calls:
+//!
+//! ```text
+//! the check in Grants::policy's per-flag loop deleted
+//!    ──► a_grant_reaching_an_owned_path_is_refused_on_both   fails
+//!        naming_the_credential_file_itself_is_refused        fails
+//!        a_grant_above_an_owned_root_is_refused              passes  ◄── asks the predicate
+//!        a_grant_inside_an_owned_root_is_refused             passes  ◄── asks the predicate
+//!        a_root_inside_an_owned_path_is_refused              passes  ◄── the other arm
+//!        the_policy_matches_what_sandbox_run_derives         passes  ◄── both sides mutate
+//!
+//! the arm in vetted_root deleted
+//!    ──► a_root_inside_an_owned_path_is_refused              fails
+//!
+//! the floor_reaches_owned call deleted
+//!    ──► a_home_under_the_system_floor_refuses_every_run     fails
+//!        a_home_under_the_system_floor_is_refused            passes  ◄── asks the predicate
+//!
+//! spellings dropped from reaches_owned
+//!    ──► a_bind_mounted_home_is_refused_in_both_directions   fails
+//!        a_bind_source_is_a_spelling_of_what_it_holds        passes  ◄── asks spellings
+//!
+//! the object comparison dropped from reaches_owned
+//!    ──► a_hard_link_to_the_credential_file_is_refused       fails
+//!        a_bound_parent_of_a_mounted_home_is_refused         fails
+//! ```
+//!
+//! Both bind cases skip where a host withholds the mount, CI's runners among them. There the
+//! `spellings` unit tests over a written table guard the spellings, and the hard-link test
+//! alone guards the object comparison.
 // `Command::new` here spawns sandbx itself, never a command that bypasses it; the
 // workspace ban exists to stop code executing around the sandbox.
 #![allow(clippy::disallowed_methods)]

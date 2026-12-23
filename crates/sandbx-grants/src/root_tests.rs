@@ -1,6 +1,7 @@
-//! The mutation check, the same one `context/decision-policy.md` does for a table change.
-//! Each mutation below was run rather than reasoned about, and the `passes` column is the
-//! load-bearing one:
+//! The mutation check, the same one done for a change to the table of
+//! `context/adr-0003-one-axis-table.md`. Each mutation below was run rather than reasoned
+//! about, and the `passes` column is the load-bearing one. The owned-path mutations are in
+//! `sandbx-cli`'s `tests/cwd_policy.rs`, whose spawned cases are what catches them:
 //!
 //! ```text
 //! default becomes unconditional (drop the paths_given guard)
@@ -86,7 +87,8 @@
 //!
 //! `the_default_matches_what_sandbox_run_derives` passes the first mutation because both
 //! sides of its comparison mutate together — the derived-expectation trap
-//! `context/decision-policy.md` names — so it checks consistency, not what the default *is*.
+//! `context/adr-0003-one-axis-table.md` names — so it checks consistency, not what the
+//! default *is*.
 //!
 //! The gap: [`named_homes`] is unit-tested over every shape of `$HOME`, leaving only
 //! [`current_root`]'s `getcwd` and `var_os("HOME")` reading the live process;

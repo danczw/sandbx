@@ -31,7 +31,8 @@ const GONE: PollFlags = PollFlags::POLLHUP
 /// How long the reader blocks on the terminal before looking at crossterm's own signal source,
 /// in milliseconds. crossterm reports a `SIGWINCH` as `Event::Resize` only from inside
 /// `event::poll`, and a `poll` on the terminal alone is not woken by it: with no key typed
-/// the resize would wait for one. This is the longest an operator waits for the redraw.
+/// the resize would wait for one. This is the longest an operator waits for the redraw, and
+/// a key pressed inside it still answers the old frame.
 const RESIZE_LOOK: u16 = 100;
 
 /// How long the question must have been open, and the keys still, before it takes a key as
@@ -285,8 +286,8 @@ impl Answers {
 
     /// Block until the operator answers, interrupts, or can no longer be asked.
     ///
-    /// No timeout, as a prompt on a terminal has none. An interrupt outranks an answer
-    /// already pressed, and a hangup outranks both: both leave the call refused, which is
+    /// No timeout, as a prompt on a terminal has none. An interrupt outranks a hangup, and
+    /// either outranks an answer already pressed: both leave the call refused, which is
     /// the direction a doubtful reading must lean. A resize outranks an answer too, the
     /// key having been pressed against a frame that is gone, and yields to both.
     #[must_use]

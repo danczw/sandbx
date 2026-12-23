@@ -2,7 +2,7 @@
 //!
 //! Plain data: no `Serialize` anywhere below, because the body shape, its field
 //! names and its required-together rules belong to one API. An adapter owns those;
-//! see `context/decision-provider-seam.md`.
+//! see `context/adr-0006-event-stream-provider-seam.md`.
 //!
 //! Being a crate enforces that rather than asking for it: the orphan rule leaves
 //! this the only place an `impl Serialize for Prompt` could be written, and no
@@ -91,7 +91,7 @@ pub enum ContentBlock {
     ///
     /// Both fields go back exactly as they arrived, the signature being checked
     /// against every message ahead of the block; see
-    /// `context/decision-thinking-replay.md`.
+    /// `context/adr-0020-replay-reasoning-within-turn.md`.
     Thinking {
         /// The reasoning text, which is empty unless [`Thinking::Visible`] was set.
         text: String,

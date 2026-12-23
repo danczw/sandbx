@@ -1,8 +1,9 @@
 //! The question an operator answers before one tool call runs, and where it is asked.
 //!
 //! Its own module because the consent channel is neither argv nor the policy: it is a
-//! terminal, which `agent-run`'s stdout is not. `context/decision-approval-gate.md` has
-//! why once per run is still the default.
+//! terminal, which `agent-run`'s stdout is not.
+//! `context/adr-0019-per-call-consent-on-terminal.md` has why it is that channel, and what
+//! sharing it with the model's own text leaves open.
 
 use std::fs::File;
 use std::io;
@@ -331,7 +332,9 @@ impl<F> Terminal<F> {
     /// earlier — at a counterfeit question in the model's own prose, which reaches this
     /// device too — is returned by the next read as the answer to *this* call. Both layers
     /// go: `tcflush` clears the kernel queue, and one read can deliver several lines, so
-    /// [`BufReader`] may already hold a later one. Either alone leaves the path open.
+    /// [`BufReader`] may already hold a later one. Either alone leaves the path open. A round
+    /// can hold the operator at the counterfeit: a read-only call runs unasked, for as long
+    /// as the tree it walks takes.
     ///
     /// # Errors
     ///

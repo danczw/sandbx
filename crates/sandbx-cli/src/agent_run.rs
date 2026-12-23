@@ -291,7 +291,7 @@ impl AgentRun {
     ///
     /// [`AgentError::NoTerminal`] when `--approve call` was passed and there is no
     /// controlling terminal. Refused rather than served the argv answer, which would be
-    /// fail-open against the request; `context/decision-approval-gate.md` has why.
+    /// fail-open against the request (`context/adr-0019-per-call-consent-on-terminal.md`).
     fn terminal(&self) -> Result<Option<Terminal>, AgentError> {
         match self.approve {
             Approve::Run => Ok(None),

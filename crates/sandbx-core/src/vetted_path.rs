@@ -18,11 +18,18 @@ use crate::SandboxError;
 const SEPARATOR: char = ':';
 
 /// Which filesystem object a path named: the device, and the inode on it. Compared and
-/// never interpreted. Neither half is stable across a remount, which is the property that
-/// makes the pair worth carrying: an object that moved is not the one that was vetted,
-/// whatever it is now called. An inode number is reused after its object is unlinked, so a
-/// directory deleted and re-created at a granted name can compare equal — the floor on what
-/// either pin can claim.
+/// never interpreted: an object that moved is not the one that was vetted, whatever it is now
+/// called.
+///
+/// `dev` survives a remount only on a block device. A filesystem without one (network, autofs)
+/// takes an anonymous `st_dev`, allocated per mount, so remounting it reads as a substitution.
+///
+/// An inode number is reused after its object is unlinked, so a directory deleted and
+/// re-created at a granted name can compare equal, the floor on what either pin can claim.
+/// Measured on Linux 6.18 (WSL2) by `rm -rf` and `mkdir` at one path, three times each: ext4
+/// returned the released number every time, a tmpfs without `inode64` never. Neither is
+/// specified, and that tmpfs counter is 32-bit and wraps. A `rename(2)` over the grant is not
+/// this case: the directory it moves in already exists, and so cannot hold the vetted number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObjectId {
     dev: u64,
@@ -71,7 +78,7 @@ impl fmt::Display for ObjectId {
 /// [`SandboxPolicy::grant`] accepts, so no construction path reaches a policy holding a
 /// grant with no pin and the helper has no unpinned case to have a policy about. An
 /// embedder meets that as a signature change rather than as a refused run
-/// (`context/decision-policy.md`).
+/// (`context/adr-0018-pin-grants-to-vetted-object.md`).
 ///
 /// [`SandboxPolicy::grant`]: crate::SandboxPolicy::grant
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +115,8 @@ impl VettedPath {
     /// The pin as it crossed the helper argv, with no I/O at all. Not a weaker source than
     /// [`vet`](Self::vet): argv is the harness's own, passed from stage 1 to stage 2 verbatim,
     /// and the path token is trusted on the same basis. Crate-private, so the helper's
-    /// producer is not an embedder's.
+    /// producer is not an embedder's. The one producer that can name nothing, which is what
+    /// lets a test build the grant unlinked after its vet without racing for it.
     pub(crate) fn from_wire(path: impl Into<PathBuf>, object: ObjectId) -> Self {
         Self {
             path: path.into(),
@@ -129,7 +137,8 @@ impl VettedPath {
     /// Whether the path still names the object it was vetted on, measured now. `O_PATH`, so
     /// the open is a lookup and not an access, and `fstat` on that descriptor rather than a
     /// second walk, so the two steps cannot resolve to different objects. No `O_NOFOLLOW`: a
-    /// spelling that became a symlink names another object *through* it.
+    /// spelling that became a symlink names another object *through* it. Never cached: a stale
+    /// answer is the window this measurement exists to shrink.
     pub(crate) fn confirm(&self) -> Confirmation {
         let Ok(opened) = OpenOptions::new()
             .read(true)

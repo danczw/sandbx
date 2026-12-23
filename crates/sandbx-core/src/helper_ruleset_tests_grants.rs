@@ -1,5 +1,14 @@
 //! What one axis confers, over `Axis::ALL` and over both target kinds. No filesystem and
 //! no policy involved — [`rights_for`](super::rights_for) is pure.
+//!
+//! Both kinds of expectation are here on purpose. One read off [`Axis::grants`] moves with
+//! the table, so with `Axis::Write` flipped to confer execute `rights_follow_the_axis_table`
+//! and `rights_for_narrows_a_regular_file` still pass. The spelled-out ones fail:
+//! `each_axis_confers_exactly_the_documented_set`,
+//! `a_write_grant_carries_neither_read_nor_execute` and
+//! `rules::no_combination_of_grants_confers_execute`.
+//!
+//! [`Axis::grants`]: crate::Axis::grants
 
 use super::{AccessFs, BASELINE_ABI, Inode, LATEST_ABI, rights_for};
 
@@ -87,11 +96,7 @@ fn rights_for_narrows_a_regular_file() {
 /// `Execute` with `ReadFile`/`ReadDir`, so this is a subtraction that has to happen rather
 /// than a default.
 ///
-/// Not an instance of `rights_follow_the_axis_table`, which reads its expectation out of
-/// [`Axis::grants`] and so still passes with `Axis::Write` flipped to confer execute. This,
-/// the two below and `rules::no_combination_of_grants_confers_execute` are that coverage.
-///
-/// [`Axis::grants`]: crate::Axis::grants
+/// Not an instance of `rights_follow_the_axis_table`, whose expectation moves with the table.
 #[test]
 fn a_read_grant_never_carries_execute() {
     for target in [Inode::Dir, Inode::NonDir] {

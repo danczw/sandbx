@@ -300,7 +300,9 @@ fn allow_env_adds_only_that_name() {
 }
 
 /// Compared whole and in order: the CLI's `--help` names these seven, so a name
-/// added to the constant has to be added here and there too.
+/// added to the constant has to be added here and there too. `sandbx-cli`'s
+/// `the_startup_environment_is_granted_anyway` derives its expectation from
+/// `allow_standard_env`, so it still passes with `PATH` dropped from the constant.
 #[test]
 fn standard_env_is_the_documented_startup_set() {
     let policy = SandboxPolicy::default().allow_standard_env();

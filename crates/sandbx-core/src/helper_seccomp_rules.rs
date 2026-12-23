@@ -259,7 +259,8 @@ pub(super) fn blocked_syscalls(
     // relies on. Withheld, that control is the empty netns, which vsock's guest transports
     // never enter: an offline command reached a host listener at CID 2. Under a port list it
     // is Landlock's connect hook, which a family tunnelling IP skips by dialling its inner
-    // socket with `kernel_connect`; `smc_connect` (`net/smc/af_smc.c`) is the reachable one,
+    // socket with `kernel_connect`: that calls `sock->ops->connect` with no
+    // `security_socket_connect`. `smc_connect` (`net/smc/af_smc.c`) is the reachable one,
     // `socket(AF_SMC, …)` autoloading `net-pf-43` unprivileged, and `AF_TIPC` and `AF_IB` have
     // the same shape. An allowlist rather than a denylist of the families known to escape, so
     // one a future kernel adds is refused without an edit here.
@@ -284,7 +285,7 @@ pub(super) fn blocked_syscalls(
     // the claim false. Unconditional at V10 too, because this filter is installed before the
     // ABI is negotiated and cannot tell the two apart. Not under `Denied`: the empty netns
     // confines datagrams, and `getaddrinfo` needs `AF_NETLINK` as `SOCK_RAW` (glibc's
-    // `__check_pf`). `context/decision-port-allowlist.md` for what this costs.
+    // `__check_pf`). `context/adr-0009-tcp-only-under-port-allowlist.md` for what this costs.
     if confine_to_tcp {
         // Unix sockets are the separate axis above: without this condition a denial aimed at
         // IP egress would also refuse `socket(AF_UNIX, SOCK_DGRAM)`, silently narrowing a
@@ -293,10 +294,10 @@ pub(super) fn blocked_syscalls(
 
         // Every value of the 4-bit type field but `SOCK_STREAM`: fifteen rules also close
         // `SOCK_SEQPACKET` (SCTP, which `ConnectTcp` does not police), `SOCK_RDM`,
-        // `SOCK_PACKET` and whatever a future kernel assigns, where a denylist of `SOCK_DGRAM`
-        // and `SOCK_RAW` is a guess about what exists. `SOCK_RAW` stays in despite needing a
-        // `CAP_NET_RAW` the supervisor drops: this allowlist's integrity must not rest on
-        // another subsystem having succeeded.
+        // `SOCK_DCCP`, `SOCK_PACKET` and whatever a future kernel assigns, where a denylist of
+        // `SOCK_DGRAM` and `SOCK_RAW` is a guess about what exists. `SOCK_RAW` stays in despite
+        // needing a `CAP_NET_RAW` the supervisor drops: this allowlist's integrity must not
+        // rest on another subsystem having succeeded.
         for socket_type in 0..=SOCK_TYPE_MASK {
             if socket_type == libc::SOCK_STREAM as u64 {
                 continue;
@@ -315,11 +316,19 @@ pub(super) fn blocked_syscalls(
         // `file->private_data = smcsock`, so `sock_from_file` sends a later `connect` to
         // `smc_connect` and `sk_is_tcp` is false for the result. Nothing privileged is
         // involved — `__tcp_ulp_find_autoload`'s `CAP_NET_ADMIN` gates the module autoload,
-        // not the lookup of a resident ULP.
+        // not the lookup of a resident ULP, and `do_tcp_setsockopt`'s `TCP_ULP` case has no
+        // check of its own.
+        //
+        // Live from v6.14. Before it, `current_check_access_socket` gated on
+        // `sock->type != SOCK_STREAM` and not `sk_is_tcp`, so a converted socket reached the
+        // `sa_family != skc_family` check and its connect failed with `-EINVAL`. `BASELINE_ABI`
+        // admits kernels on both sides, and the rule is unconditional because a policy may not
+        // depend on which one the host is.
         //
         // 31 is `TCP_ULP` (`include/uapi/linux/tcp.h`), which `libc` does not name; level 6 is
         // the only route into `do_tcp_setsockopt`. The option and not the ULP name, `optval`
-        // being behind a pointer — so this costs kTLS too.
+        // being behind a pointer — so this costs kTLS and `espintcp` too, and refuses a ULP a
+        // future kernel adds.
         deny_when(
             &mut rules,
             libc::SYS_setsockopt,
@@ -329,7 +338,9 @@ pub(super) fn blocked_syscalls(
         // `SOCK_STREAM` is not TCP: `hook_socket_connect` asks for `CONNECT_TCP` only where
         // `sk_is_tcp` holds — `sk_type == SOCK_STREAM && sk_protocol == IPPROTO_TCP`
         // (`include/net/sock.h`) — and returns 0, unrestricted, for anything else. So
-        // `socket(AF_INET, SOCK_STREAM, IPPROTO_MPTCP)` is a stream socket no port rule sees.
+        // `socket(AF_INET, SOCK_STREAM, IPPROTO_MPTCP)` is a stream socket no port rule sees,
+        // and distribution kernels build MPTCP in. The two families are exactly `sk_is_inet`:
+        // in any other, a protocol number means something else.
         for family in [libc::AF_INET, libc::AF_INET6] {
             deny_when(
                 &mut rules,
@@ -349,7 +360,9 @@ pub(super) fn blocked_syscalls(
         // directly (`net/ipv4/tcp.c`). `security_socket_connect` is reached only from
         // `__sys_connect_file`, so the port in `msg_name` is one Landlock never sees, and
         // `net.ipv4.tcp_fastopen` has client mode on by default. The flag is a register value,
-        // so seccomp can refuse it, and an ordinary send never sets it.
+        // so seccomp can refuse it, and an ordinary send never sets it. `TCP_FASTOPEN_CONNECT`
+        // needs no rule: it defers the handshake but still goes through the `connect` syscall,
+        // so `security_socket_connect` sees the address.
         for (syscall, flags_arg) in [
             (libc::SYS_sendto, 3),
             (libc::SYS_sendmsg, 2),

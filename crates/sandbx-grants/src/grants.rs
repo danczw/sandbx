@@ -223,6 +223,9 @@ impl Grants {
     /// write only when no path flag was given; a path flag *replaces* that default rather
     /// than adding to it.
     ///
+    /// A path refused here reaches the operator before `UnboundedResolution` does: core decides
+    /// that one on a `SandboxedCommand`, which needs a finished policy.
+    ///
     /// The derived root gets no execute, which `the_default_root_is_not_executable` pins. That
     /// assertion cannot see a cwd under a system path; the crate `//!`'s arm 5 refuses one.
     pub fn policy(&self) -> Result<SandboxPolicy, PolicyError> {
@@ -315,7 +318,8 @@ impl Grants {
         }
 
         // Each arm is a shape in which a nameserver stays reachable, and a reachable
-        // nameserver answers for every name — `context/decision-port-allowlist.md`.
+        // nameserver answers for every name:
+        // `context/adr-0015-resolve-names-through-hosts-file.md`.
         if !self.allow_dns.is_empty() {
             if self.dns_over_tcp {
                 return Err(PolicyError::DnsWithResolverHint);

@@ -2,8 +2,9 @@
 //! once the call is done with.
 //!
 //! Two methods, both required: the loop knows what became of every call and a caller is the
-//! only thing that can tell an operator. `context/decision-approval-gate.md` has what the
-//! gate claims across the crates that ask it and implement it.
+//! only thing that can tell an operator. `context/adr-0010-approval-gate-before-spawn.md` has
+//! why the gate sits where it does, and `context/adr-0021-lost-operator-ends-turn.md` why it
+//! has a third verdict.
 //!
 //! A crate of its own under #328's small-crate rule (#355). `sandbx-turn` asks and
 //! `sandbx-cli` implements, and `sandbx-cli` cannot be the home: nothing may depend on it,
@@ -69,7 +70,8 @@ pub enum Outcome<'a> {
     Unknown,
     /// A tool, but not one `Turn::tools` offered.
     NotOffered,
-    /// The gate's own verdict, handed back so one line per call comes from one place.
+    /// The gate's own verdict, handed back so one line per call comes from one place. An
+    /// abort's too, its reason saying what a variant of its own would.
     Denied {
         /// The `reason` the gate gave.
         reason: &'a str,
@@ -87,8 +89,8 @@ pub enum Outcome<'a> {
 /// caller acquires by omitting an argument is one nobody chose. Both methods run on the async
 /// task with no `spawn_blocking` of their own, so neither may wait on anything *the runtime
 /// drives* — a tokio primitive, a channel or lock a task holds, which deadlocks a
-/// current-thread runtime; a descriptor no task feeds is outside that, as `sandbx-cli` asks
-/// per call.
+/// current-thread runtime. `Handle::block_on` and `blocking_recv` are no way out, both
+/// panicking there. A descriptor no task feeds is outside that, as `sandbx-cli` asks per call.
 ///
 /// A trait and not a closure because a verdict is half of what a gate has to know, the other
 /// being what became of the call (#169): two methods on one type, not a second parameter a
@@ -106,7 +108,9 @@ pub trait CallGate {
     /// still reported to [`settled`](Self::settled).
     fn approve(&mut self, call: ToolCall<'_>) -> ApprovalDecision;
 
-    /// What became of one call, reported exactly once per `tool_use` block in the round.
+    /// What became of one call, reported exactly once per `tool_use` block that was
+    /// decided on, one refused behind an abort included. One behind a cancelled turn or a panic
+    /// is answered as not run and not reported.
     ///
     /// Called for a call that ends the turn too: a panicking tool settles as errored, its
     /// round kept, before the turn ends as `TurnError::ToolPanicked` (#548).

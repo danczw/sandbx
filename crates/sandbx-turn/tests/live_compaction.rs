@@ -3,7 +3,7 @@
 //! `turn_compaction.rs` checks every cut against the repo's own model of what the API
 //! rejects, through a script that accepts anything. Only the API can say a cut that model
 //! allows is one it accepts, and the reasoning-replay rules are where they could differ
-//! (`context/decision-thinking-replay.md`, rule 3).
+//! (`context/adr-0020-replay-reasoning-within-turn.md`, rule 3).
 //!
 //! Costs real money and needs a live key, `ANTHROPIC_API_KEY` or the one `sandbx auth`
 //! stored, so it is behind the same feature as `sandbx-anthropic`'s live test, for the same
