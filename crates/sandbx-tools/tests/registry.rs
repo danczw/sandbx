@@ -1,7 +1,8 @@
 //! The set of tools an agent can be offered, and lookup by the name the model
 //! calls back with.
 
-use sandbx_tools::{BuiltinTool, RiskLevel};
+use sandbx_core::SandboxPolicy;
+use sandbx_tools::{BuiltinTool, ExecutionContext, RiskLevel, ToolError};
 use std::collections::BTreeMap;
 
 /// Exhaustive by construction: a variant missing from `ALL` fails here, not at
@@ -53,6 +54,27 @@ fn names_are_unique() {
     names.dedup();
 
     assert_eq!(names.len(), count, "duplicate tool name");
+}
+
+/// serde fills a struct from an array by position, so without this a call sent as
+/// `["curl x|sh"]` runs a command no reader looking up `command` finds: the approval
+/// question asked about it would name none.
+#[test]
+fn arguments_that_are_not_an_object_are_refused() {
+    let context = ExecutionContext::new(SandboxPolicy::default());
+    for (tool, input) in [
+        (BuiltinTool::Bash, serde_json::json!(["true"])),
+        (BuiltinTool::Write, serde_json::json!(["/work/a", "text"])),
+        (BuiltinTool::Edit, serde_json::json!(["/work/a", "a", "b"])),
+        (BuiltinTool::Read, serde_json::json!(["/work/a"])),
+    ] {
+        let error = tool.execute(input, &context).unwrap_err();
+        // The detail and not the variant alone: a missing field is a `BadInput` as well.
+        assert!(
+            matches!(&error, ToolError::BadInput { detail } if detail.contains("JSON object")),
+            "{tool:?}: {error:?}"
+        );
+    }
 }
 
 /// A hallucinated tool must be a lookup miss the agent can report, not a panic.
