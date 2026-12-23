@@ -182,9 +182,9 @@ pub enum TurnStop {
     /// every round before it, or empty. One that lands in a round's tool calls keeps the
     /// round, every call answered, so it ends on a user turn of results, as legal to send
     /// again as [`RoundLimit`](Self::RoundLimit)'s. A call that had settled when the stop
-    /// was raised says what it found; one started and not settled says only its [`CallFate`], which
-    /// [`TurnOutcome::stopped_calls`] lists; one behind it was never put to the gate or run,
-    /// and says so.
+    /// was raised says what it found; one started and not settled says only its [`CallFate`],
+    /// which [`TurnOutcome::stopped_calls`] lists; one behind it was never put to the gate or
+    /// run, and says so.
     Interrupted,
 }
 
