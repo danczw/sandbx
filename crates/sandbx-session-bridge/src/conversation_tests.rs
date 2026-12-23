@@ -51,14 +51,12 @@ fn stopped_on_a_call() -> Vec<RequestMessage> {
     ]
 }
 
-/// Open `choice` under `root`, its notices dropped.
 fn opened(choice: SessionChoice<'_>, root: &Path) -> Conversation {
     let (conversation, _) = Conversation::open(choice, &under(root)).expect("it opens");
     conversation
 }
 
-/// A new session under `root`, and a conversation held in memory only: what each test that
-/// takes both claims of one, it claims of the other.
+/// A conversation of each kind, for a test whose claim holds with and without a session.
 fn both(root: &Path) -> [(&'static str, Conversation); 2] {
     [
         ("stored", opened(SessionChoice::New, root)),

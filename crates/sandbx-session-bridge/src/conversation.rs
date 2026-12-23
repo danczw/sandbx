@@ -125,8 +125,8 @@ impl Conversation {
     ///
     /// A turn that is refused leaves the conversation as it was before
     /// [`Conversation::ask`]. One recorded with no prompt asked is refused as
-    /// [`SessionError::IncompleteTurn`], so no turn is stored twice. After a write to the
-    /// session failed every turn is refused, until the session is resumed.
+    /// [`SessionError::IncompleteTurn`], so no turn is stored twice. Once a write to the
+    /// session has failed, every turn is refused until it is resumed.
     pub fn record(
         &mut self,
         messages: &[RequestMessage],
@@ -201,7 +201,6 @@ fn merge(kept: &Kept, prompt: Option<&str>) -> Merged {
     merge_user_runs(history, kept.withheld())
 }
 
-/// `prompt` as the message a request carries.
 fn user(prompt: &str) -> RequestMessage {
     RequestMessage {
         role: Role::User,
