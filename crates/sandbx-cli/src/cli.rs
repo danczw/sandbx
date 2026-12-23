@@ -74,10 +74,11 @@ pub enum Command {
     /// the directory you ran this from. Pass the flags for a narrower tree when
     /// that is more than the question needs.
     ///
-    /// Single-shot: one question, one answer, then the process ends. Nothing
-    /// asks you before a tool call runs, so which tools may run is settled
-    /// before the question goes out — see `--allow-tool`, which denies a
-    /// `write`, an `edit` and a `bash` until you name one.
+    /// Single-shot: one question, one answer, then the process ends. Which
+    /// tools may run is settled before the question goes out: see
+    /// `--allow-tool`, which denies a `write`, an `edit` and a `bash` until you
+    /// name one. Nothing asks you before an approved call runs unless you pass
+    /// `--approve call`.
     ///
     /// Put the prompt after `--`:
     ///
