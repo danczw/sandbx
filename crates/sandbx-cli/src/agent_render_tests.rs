@@ -10,7 +10,7 @@ use std::io::Write;
 
 /// What a turn whose gate was lost says, its last round having stopped `round_stop`.
 fn gate_lost(round_stop: Option<StopReason>) -> Vec<String> {
-    ending::of(&outcome(TurnStop::GateAborted, round_stop), None).said
+    ending::of(&outcome(TurnStop::GateAborted, round_stop), None, None).said
 }
 
 pub(crate) fn text(delta: &str) -> AgentEvent {

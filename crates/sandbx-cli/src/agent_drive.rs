@@ -16,9 +16,9 @@ use sandbx_session_bridge::Conversation;
 use sandbx_session_message::TurnStop as StoredStop;
 use sandbx_tools::{BuiltinTool, ExecutionContext};
 use sandbx_tui_input::Stopped;
-use sandbx_turn::{Turn, TurnError, TurnOutcome, TurnStop, run_turn_until};
+use sandbx_turn::{Turn, TurnError, TurnStop, run_turn_until};
 
-use super::ending::{self, Ending, INCOMPLETE, NO_CONSENT, Unfinished};
+use super::ending::{self, Ending, Unfinished};
 use super::prompt::Notes;
 use super::{AgentRun, orientation, wrapup};
 use crate::AgentError;
@@ -162,10 +162,6 @@ pub(super) async fn drive<F: Front>(
     let ended = match first {
         Err(error) => Err(error),
         Ok(first) => Ok(match first.stop {
-            TurnStop::Interrupted => {
-                let stopped = seen.expect("only the stop resolves the turn it interrupts");
-                (first, stop(stopped, false))
-            }
             TurnStop::RoundLimit { rounds } if !args.no_wrap_up => {
                 // A stop of its own and not the first round's: the turn before it has
                 // finished, so a stop here costs the wrap-up's prose and nothing else.
@@ -181,23 +177,24 @@ pub(super) async fn drive<F: Front>(
                 match wrapped {
                     Ok(wrapped) => {
                         let (outcome, unfinished) = wrapped.finish(first, rounds, &mut front);
-                        let ending = ending::of(&outcome, Some(unfinished));
+                        let ending = ending::of(&outcome, None, Some(unfinished));
                         (outcome, ending)
                     }
                     Err(stopped) => {
-                        let ending = stopped_wrapping(stopped, &first, rounds);
+                        let cap = Some(Unfinished::CutShort(rounds));
+                        let ending = ending::of(&first, Some(stopped), cap);
                         (first, ending)
                     }
                 }
             }
             TurnStop::RoundLimit { rounds } => {
-                let ending = ending::of(&first, Some(Unfinished::CutShort(rounds)));
+                let ending = ending::of(&first, None, Some(Unfinished::CutShort(rounds)));
                 (first, ending)
             }
             // A lost gate skips the wrap-up with no flag to ask: that round is exactly the
             // request there is no longer anyone to have asked for (#218).
-            TurnStop::Answered | TurnStop::GateAborted => {
-                let ending = ending::of(&first, None);
+            TurnStop::Answered | TurnStop::GateAborted | TurnStop::Interrupted => {
+                let ending = ending::of(&first, seen, None);
                 (first, ending)
             }
         }),
@@ -241,69 +238,6 @@ pub(super) async fn drive<F: Front>(
     // Whatever the save did: a store that refused the turn must still leave `tui`'s
     // transcript and trail, the answer being on the screen and nowhere else.
     front.give_back(code)
-}
-
-/// How a stop is stored, a hangup apart from a keypress for [`stop`]'s reason.
-fn stored(stopped: Stopped) -> StoredStop {
-    match stopped {
-        Stopped::Pressed => StoredStop::Interrupted,
-        Stopped::Gone => StoredStop::HungUp,
-    }
-}
-
-/// The code a stop exits with, and its line. `wrapping` is whether it found the turn in
-/// its wrap-up round, which keeps every round before it, where any other stop loses the
-/// round it lands in if the model was still writing it.
-///
-/// A hangup has its own line and not the interrupt's: the operator did not stop this turn,
-/// and telling them they did is the one reading of a hangup that is certainly wrong (#264).
-/// It exits 3 and not 2, the code a lost gate already takes: a turn nobody could see is one
-/// nobody watched, and that is not the recoverable stop an interrupt is.
-fn stop(stopped: Stopped, wrapping: bool) -> Ending {
-    let (code, how) = match stopped {
-        Stopped::Pressed => (INCOMPLETE, "sandbx: interrupted"),
-        Stopped::Gone => (
-            NO_CONSENT,
-            "sandbx: the terminal went away, so the turn stopped where it stood",
-        ),
-    };
-    // Not "stored": nothing is without `--session`, and `save` has not run yet. No tool
-    // call to name in the wrap-up round, its gate letting none run.
-    let what = if wrapping {
-        format!(
-            "{how} in the wrap-up round. What it wrote is lost; under `--session`, the turn \
-             before it is kept as the cap left it"
-        )
-    } else {
-        format!(
-            "{how}. Under `--session` the rounds it finished are kept, and the one it stopped \
-             in is kept if it was running tools and is lost if the model was still writing. A \
-             `bash` command already running is killed, and a call that only reads is left \
-             running and not waited for; a `write` or `edit` already running finishes first, \
-             and what it did stays (#26)"
-        )
-    };
-
-    Ending {
-        code,
-        said: vec![what],
-        stored: stored(stopped),
-    }
-}
-
-/// A turn that ran out after `rounds` and was stopped in its wrap-up round, as the cap left
-/// it: the stop's line, then the cap's own, as the same turn stored under `--no-wrap-up` has
-/// them. The stop's code stands: the cap's is 2, and a hangup's 3 must not be lowered by it.
-fn stopped_wrapping(stopped: Stopped, first: &TurnOutcome, rounds: usize) -> Ending {
-    let Ending { code, mut said, .. } = stop(stopped, true);
-    let capped = ending::of(first, Some(Unfinished::CutShort(rounds)));
-    said.extend(capped.said);
-
-    Ending {
-        code,
-        said,
-        stored: capped.stored,
-    }
 }
 
 #[cfg(test)]

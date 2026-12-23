@@ -1,11 +1,12 @@
 //! What a finished turn exits with, the lines that say why, and how it is stored.
 //!
 //! One function for both front ends, so `agent-run` and `tui` cannot give one turn two
-//! codes. A turn stopped by a key is `drive`'s to account for, and layered on top there.
+//! codes, a stop by key or hangup included.
 
 use sandbx_event::StopReason;
 use sandbx_session_message::TurnStop as StoredStop;
-use sandbx_turn::{TurnOutcome, TurnStop};
+use sandbx_tui_input::Stopped;
+use sandbx_turn::{CallFate, StoppedCall, TurnOutcome, TurnStop};
 
 use super::prompt::APPROVE_CALL;
 
@@ -52,6 +53,7 @@ pub(super) struct Ending {
 /// The code a finished turn exits with, every line accounting for it, and how it is
 /// stored.
 ///
+/// `stopped` is who stopped the turn, or its wrap-up round where `outcome` is out of rounds;
 /// `unfinished` is what became of a turn out of rounds, `None` for any other. A list and
 /// not a line, because two bounds can cut one turn: `--max-rounds` ends the turn and
 /// `--max-tokens` ends a round inside it. Every cap exits [`INCOMPLETE`], the tool work
@@ -59,8 +61,29 @@ pub(super) struct Ending {
 ///
 /// Exhaustive on the stop with no `_` arm, so a new way to end fails to compile here rather
 /// than exiting 0.
-pub(super) fn of(outcome: &TurnOutcome, unfinished: Option<Unfinished>) -> Ending {
+pub(super) fn of(
+    outcome: &TurnOutcome,
+    stopped: Option<Stopped>,
+    unfinished: Option<Unfinished>,
+) -> Ending {
     let mut said = Vec::new();
+
+    // Ahead of the cap's own line, which follows as the same turn has it under
+    // `--no-wrap-up`: the turn is stored as the cap left it.
+    let wrapping = match (outcome.stop, stopped) {
+        (TurnStop::RoundLimit { .. }, Some(by)) => {
+            let (code, how) = who(by);
+            // Not "stored": nothing is without `--session`, and `save` has not run yet. No
+            // call to name, that round's gate letting none run.
+            said.push(format!(
+                "{how} in the wrap-up round. What it wrote is lost; under `--session`, the \
+                 turn before it is kept as the cap left it"
+            ));
+            Some(code)
+        }
+        (TurnStop::RoundLimit { .. }, None)
+        | (TurnStop::Answered | TurnStop::GateAborted | TurnStop::Interrupted, _) => None,
+    };
 
     let code = match (outcome.stop, unfinished) {
         // Ahead of the bounds: one turn can hit `--max-rounds` and lose its operator, and
@@ -74,11 +97,19 @@ pub(super) fn of(outcome: &TurnOutcome, unfinished: Option<Unfinished>) -> Endin
             ));
             NO_CONSENT
         }
-        // Never asked about: `drive` accounts for a stop itself, knowing who gave it. Not 0
-        // should that change.
         (TurnStop::Interrupted, _) => {
-            said.push("sandbx: interrupted".to_string());
-            INCOMPLETE
+            let (code, how) = who(stopped.unwrap_or(UNNAMED));
+            let mut line = format!(
+                "{how}. Under `--session` the rounds it finished are kept, and the one it \
+                 stopped in is kept if it was running tools and is lost if the model was \
+                 still writing"
+            );
+            for became in fates(&outcome.stopped_calls) {
+                line.push_str(". ");
+                line.push_str(&became);
+            }
+            said.push(line);
+            code
         }
         (TurnStop::Answered | TurnStop::RoundLimit { .. }, Some(Unfinished::Summarised(n))) => {
             said.push(format!(
@@ -110,11 +141,16 @@ pub(super) fn of(outcome: &TurnOutcome, unfinished: Option<Unfinished>) -> Endin
         }
         (TurnStop::Answered, None) => 0,
     };
+    // The stop's code stands: the cap's 2 must not lower a hangup's 3.
+    let code = wrapping.unwrap_or(code);
 
     // Off the outcome's round, not the stream's: on `Discarded` that is the first turn's,
     // the wrap-up round's text not being an answer. Whatever the stop was: the round
-    // carrying the reply can be cut on its own, which must not exit 0.
-    let code = if outcome.round_stop == Some(StopReason::MaxTokens) {
+    // carrying the reply can be cut on its own, which must not exit 0. But not of a turn
+    // stopped mid-way: there it can be an earlier round's, and no answer was cut.
+    let code = if outcome.round_stop == Some(StopReason::MaxTokens)
+        && outcome.stop != TurnStop::Interrupted
+    {
         said.push(
             "sandbx: the answer stops at `--max-tokens`, mid-sentence and not at the \
              model's own end of turn"
@@ -129,17 +165,78 @@ pub(super) fn of(outcome: &TurnOutcome, unfinished: Option<Unfinished>) -> Endin
     Ending {
         code,
         said,
-        stored: stored(outcome.stop, unfinished),
+        stored: stored(outcome.stop, stopped, unfinished),
     }
 }
 
-/// How the transcript records a turn's end: `stop`, unless `unfinished` says the answer is
-/// the wrap-up round's, which `stop` cannot.
+/// Who stopped an interrupted turn nobody is named for. Never reached by `drive`, whose stop
+/// is the only thing that interrupts one.
+const UNNAMED: Stopped = Stopped::Pressed;
+
+/// The code a stop exits with, and how its line opens.
 ///
-/// Exhaustive on both, so a new kind of answer after the cap has to be given a stop here
-/// rather than falling through to a whole turn. `Interrupted` cannot say who stopped the
-/// turn, so `drive`, which can, does not ask here.
-fn stored(stop: TurnStop, unfinished: Option<Unfinished>) -> StoredStop {
+/// A hangup has its own line and not the interrupt's: the operator did not stop this turn,
+/// and telling them they did is the one reading of a hangup that is certainly wrong (#264).
+/// It exits 3 and not 2, the code a lost gate already takes: a turn nobody could see is one
+/// nobody watched, and that is not the recoverable stop an interrupt is.
+fn who(stopped: Stopped) -> (i32, &'static str) {
+    match stopped {
+        Stopped::Pressed => (INCOMPLETE, "sandbx: interrupted"),
+        Stopped::Gone => (
+            NO_CONSENT,
+            "sandbx: the terminal went away, so the turn stopped where it stood",
+        ),
+    }
+}
+
+/// What became of `calls`, a sentence per fate any of them met. Which call meets which fate
+/// is `sandbx-turn`'s to decide, so no sentence says it of a tool the turn did not.
+fn fates(calls: &[StoppedCall]) -> Vec<String> {
+    let mut met: Vec<(CallFate, Vec<(&str, usize)>)> = Vec::new();
+    for call in calls {
+        let at = met
+            .iter()
+            .position(|(fate, _)| *fate == call.fate)
+            .unwrap_or_else(|| {
+                met.push((call.fate, Vec::new()));
+                met.len() - 1
+            });
+        let tools = &mut met[at].1;
+        match tools.iter_mut().find(|(name, _)| *name == call.tool.name()) {
+            Some((_, times)) => *times += 1,
+            None => tools.push((call.tool.name(), 1)),
+        }
+    }
+
+    met.into_iter()
+        .map(|(fate, tools)| {
+            let became = match fate {
+                CallFate::Cut => "Cut off before finishing, and what it had done stays (#26)",
+                CallFate::Abandoned => "Left running and not waited for",
+                CallFate::Finished => {
+                    "Finished, and what it did stays, with its output withheld (#26)"
+                }
+                CallFate::Failed => "Did not succeed, with its error withheld",
+            };
+            let tools: Vec<String> = tools
+                .into_iter()
+                .map(|(name, times)| match times {
+                    1 => format!("`{name}`"),
+                    n => format!("`{name}` ({n} calls)"),
+                })
+                .collect();
+            format!("{became}: {}", tools.join(", "))
+        })
+        .collect()
+}
+
+/// How the transcript records a turn's end: `stop`, unless `unfinished` says the answer is
+/// the wrap-up round's or `stopped` says the terminal went away, which `stop` cannot.
+///
+/// Exhaustive on all three, so a new kind of answer after the cap has to be given a stop
+/// here rather than falling through to a whole turn. A stopped wrap-up round is stored as
+/// the cap, the turn kept being the one before it.
+fn stored(stop: TurnStop, stopped: Option<Stopped>, unfinished: Option<Unfinished>) -> StoredStop {
     match (stop, unfinished) {
         (TurnStop::Answered, Some(Unfinished::Summarised(_))) => StoredStop::Summarised,
         (TurnStop::Answered, None | Some(Unfinished::CutShort(_) | Unfinished::Discarded(_))) => {
@@ -147,7 +244,10 @@ fn stored(stop: TurnStop, unfinished: Option<Unfinished>) -> StoredStop {
         }
         (TurnStop::RoundLimit { .. }, _) => StoredStop::RoundLimit,
         (TurnStop::GateAborted, _) => StoredStop::GateAborted,
-        (TurnStop::Interrupted, _) => StoredStop::Interrupted,
+        (TurnStop::Interrupted, _) => match stopped.unwrap_or(UNNAMED) {
+            Stopped::Pressed => StoredStop::Interrupted,
+            Stopped::Gone => StoredStop::HungUp,
+        },
     }
 }
 
