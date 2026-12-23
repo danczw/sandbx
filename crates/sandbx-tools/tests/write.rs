@@ -102,29 +102,58 @@ fn read_grant_does_not_permit_writing() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "original");
 }
 
-/// The agent can plant symlinks in any writable root, so following one would land a
-/// write outside the policy.
+/// A symlink leaf is not refused for being one: the policy is asked about its target.
 #[cfg(unix)]
 #[test]
-fn refuses_to_write_through_a_symlink_leaf() {
+fn writes_through_a_symlink_to_a_target_in_the_root() {
     let root = tempfile::tempdir().unwrap();
-    let elsewhere = tempfile::tempdir().unwrap();
-    let outside = elsewhere.path().join("authorized_keys");
+    let target = root.path().join("target.txt");
+    fs::write(&target, "original").unwrap();
 
-    let link = root.path().join("innocent.txt");
-    unix_fs::symlink(&outside, &link).unwrap();
+    let link = root.path().join("link.txt");
+    unix_fs::symlink(&target, &link).unwrap();
 
     let ctx = context(SandboxPolicy::default().allow_write(vetted(root.path())));
-    let err = BuiltinTool::Write
+    BuiltinTool::Write
         .execute(
-            json!({ "path": link.to_str().unwrap(), "content": "pwned" }),
+            json!({ "path": link.to_str().unwrap(), "content": "overwritten" }),
             &ctx,
         )
-        .unwrap_err();
+        .unwrap();
 
-    assert!(matches!(err, ToolError::Denied { .. }), "got {err:?}");
-    assert!(
-        !outside.exists(),
-        "write followed a symlink out of the root"
-    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "overwritten");
+    assert!(link.is_symlink(), "write replaced the link itself");
+}
+
+/// The agent can plant symlinks in any writable root, so following one out of it would
+/// land a write outside the policy. Both links: a dangling one does not resolve, so it is
+/// refused on another path than one whose target is there.
+#[cfg(unix)]
+#[test]
+fn refuses_a_symlink_leaf_out_of_the_root() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let absent = elsewhere.path().join("authorized_keys");
+    let present = elsewhere.path().join("present.txt");
+    fs::write(&present, "original").unwrap();
+
+    let ctx = context(SandboxPolicy::default().allow_write(vetted(root.path())));
+    for (name, target) in [("dangling", &absent), ("resolving", &present)] {
+        let link = root.path().join(name);
+        unix_fs::symlink(target, &link).unwrap();
+
+        let err = BuiltinTool::Write
+            .execute(
+                json!({ "path": link.to_str().unwrap(), "content": "pwned" }),
+                &ctx,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, ToolError::Denied { .. }),
+            "{name}: got {err:?}"
+        );
+    }
+
+    assert!(!absent.exists(), "write followed a symlink out of the root");
+    assert_eq!(fs::read_to_string(&present).unwrap(), "original");
 }

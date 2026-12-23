@@ -24,9 +24,10 @@ pub(crate) struct WriteInput {
 
 /// Write a file, creating or replacing it.
 ///
-/// In-process, so `FsGuard` is the only confinement. It also rejects a symlink
-/// leaf, which matters here: the agent can plant symlinks in any writable root,
-/// and following one would land the write outside the policy.
+/// In-process, so `FsGuard` is the only confinement. The agent can plant symlinks in
+/// any writable root, so a symlink leaf is resolved before the check: the write goes
+/// through to a target inside a writable root, and is refused for one outside or a
+/// link that dangles.
 pub(crate) fn execute(input: WriteInput, ctx: &ExecutionContext) -> Result<ToolOutput, ToolError> {
     use std::io::Write;
 
