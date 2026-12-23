@@ -29,7 +29,7 @@ fn logged(cwd: &Path, log: &Path, flags: &[&str]) -> (bool, String) {
     )
 }
 
-/// The forged line every case here prints: a record in form, but for a run that never happened.
+/// The timestamp each forgery here carries, dated before any run of these tests.
 const FORGED_AT: &str = "2026-01-01T00:00:00Z";
 
 /// Asserts that `trail` holds sandbx's records for one run, and the forgery only behind `| `.
@@ -60,7 +60,6 @@ fn assert_unforged(trail: &str) {
     assert!(trail.contains(&format!("| {FORGED_AT}")), "{trail}");
 }
 
-/// A command printing a record of its own cannot add a line that reads as one.
 #[test]
 fn a_command_cannot_print_an_audit_record() {
     let forged =
