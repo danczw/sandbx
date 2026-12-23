@@ -22,10 +22,10 @@ fn pin_digest(value: &str) -> Result<Sha256Digest, String> {
     })
 }
 
-/// The command's stderr as it may land beside the audit trail: each line behind `| `, with
+/// The command's output as it may land beside the audit trail: each line behind `| `, with
 /// everything that could rewrite the terminal replaced.
 ///
-/// The trail shares this stream, so a raw replay lets the command print a record of its own
+/// The trail shares stderr, so a raw replay lets the command print a record of its own
 /// or move the cursor back over a real one (#551). A record starts with its timestamp's
 /// digit and sandbx's own lines with `sandbx: `, so the marker is all that tells a reader
 /// the line came from the command.

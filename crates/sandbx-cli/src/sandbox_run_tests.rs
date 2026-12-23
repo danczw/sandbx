@@ -176,7 +176,6 @@ fn a_forged_record_is_replayed_behind_the_marker() {
     );
 }
 
-/// Each line is marked, not only the first.
 #[test]
 fn every_replayed_line_carries_the_marker() {
     assert_eq!(replayed(b"one\ntwo\n"), b"| one\n| two\n");
