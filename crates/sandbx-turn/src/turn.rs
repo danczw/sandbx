@@ -164,8 +164,8 @@ pub struct TurnLimits {
     /// [`TurnStop::RoundLimit`] rather than quietly.
     pub max_rounds: usize,
 
-    /// How long one round may take, from opening the request to its last event, before the
-    /// turn is abandoned.
+    /// How long one round's model request may take, from opening it to its last event,
+    /// before the turn is abandoned. The round's tool calls are outside it.
     ///
     /// `sandbx-anthropic` leaves this to a caller: its own read timeout resets on every
     /// chunk, so a connection kept warm while producing nothing, during the open or after it,
