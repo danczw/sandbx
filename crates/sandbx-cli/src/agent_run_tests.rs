@@ -3,6 +3,7 @@ use super::super::drive::tests::{
     Driven, Round, asking_for_ls, driven, off, only_session, sessions,
 };
 use super::super::ending::INCOMPLETE;
+use super::super::ending::tests::outcome;
 use super::super::prompt::{APPROVE_CALL, Approve, Notes, PREFIX_OFF, PREFIX_ON, RESET, Terminal};
 use super::super::render::Render;
 use super::super::render::tests::{stop, text};
@@ -916,10 +917,8 @@ impl Notes for Said {
 fn only_compaction_claims_a_cut() {
     let carrying_the_floor = || sandbx_turn::TurnOutcome {
         messages: vec![answered("four")],
-        usage: None,
         withheld: 2,
-        stop: sandbx_turn::TurnStop::Answered,
-        round_stop: Some(StopReason::EndTurn),
+        ..outcome(sandbx_turn::TurnStop::Answered, Some(StopReason::EndTurn))
     };
 
     let lines = |argv: &[&str]| {

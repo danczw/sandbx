@@ -1,18 +1,9 @@
 use super::super::ending::Unfinished;
+use super::super::ending::tests::outcome;
 use super::super::prompt::Notes;
 use super::{WrapUp, merge, streamed};
 use sandbx_event::{AgentEvent, StopReason};
-use sandbx_turn::{TurnOutcome, TurnStop};
-
-fn outcome(stop: TurnStop, round_stop: Option<StopReason>) -> TurnOutcome {
-    TurnOutcome {
-        messages: Vec::new(),
-        usage: None,
-        withheld: 0,
-        stop,
-        round_stop,
-    }
-}
+use sandbx_turn::TurnStop;
 
 /// Three cases, three wrong `merge`s: `first.round_stop` fails the first, a constant
 /// the second, and `.or(first.round_stop)` — `usage`'s own shape — only the third.

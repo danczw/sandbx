@@ -1,22 +1,16 @@
+use super::super::ending::tests::outcome;
 use super::super::{Device, ending};
 use super::Render;
 use crate::AgentError;
 use sandbx_event::{AgentEvent, StopReason};
 use sandbx_screen::Reasoning;
-use sandbx_turn::{TurnOutcome, TurnStop};
+use sandbx_turn::TurnStop;
 use std::io;
 use std::io::Write;
 
 /// What a turn whose gate was lost says, its last round having stopped `round_stop`.
 fn gate_lost(round_stop: Option<StopReason>) -> Vec<String> {
-    let outcome = TurnOutcome {
-        messages: Vec::new(),
-        usage: None,
-        withheld: 0,
-        stop: TurnStop::GateAborted,
-        round_stop,
-    };
-    ending::of(&outcome, None).said
+    ending::of(&outcome(TurnStop::GateAborted, round_stop), None).said
 }
 
 pub(crate) fn text(delta: &str) -> AgentEvent {

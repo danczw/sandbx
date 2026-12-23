@@ -4,7 +4,7 @@ use sandbx_session_message::TurnStop as StoredStop;
 use sandbx_turn::{TurnOutcome, TurnStop};
 
 /// A turn that stopped `stop`, whose last round stopped `round_stop`.
-fn outcome(stop: TurnStop, round_stop: Option<StopReason>) -> TurnOutcome {
+pub(crate) fn outcome(stop: TurnStop, round_stop: Option<StopReason>) -> TurnOutcome {
     TurnOutcome {
         messages: Vec::new(),
         usage: None,
