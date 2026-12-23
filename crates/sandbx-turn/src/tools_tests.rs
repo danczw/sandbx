@@ -299,6 +299,48 @@ async fn a_stopped_call_is_reported_by_how_it_ended() {
     }
 }
 
+/// Calls settle in the order asked, so a read that returned behind one still running is
+/// reported too: its output is withheld, though the stop did not cut it short.
+#[tokio::test]
+async fn a_read_done_behind_a_running_one_is_reported_as_finished() {
+    let release = Release::default();
+    let park = parked(&release, &Arc::default());
+    let execute = move |tool: &BuiltinTool, input: serde_json::Value, ctx: &ExecutionContext| {
+        if *tool == BuiltinTool::Read {
+            return Ok(ToolOutput::new("small".to_string()));
+        }
+        park(tool, input, ctx)
+    };
+
+    let answers = answer_calls(
+        &[
+            call("slow", "grep", json!({})),
+            call("fast", "read", json!({})),
+        ],
+        &stopped_soon(),
+        &[BuiltinTool::Grep, BuiltinTool::Read],
+        &mut Logged::default(),
+        execute,
+    )
+    .await;
+
+    assert_eq!(
+        answers.stopped_calls,
+        [
+            StoppedCall {
+                tool: BuiltinTool::Grep,
+                fate: CallFate::Abandoned,
+            },
+            StoppedCall {
+                tool: BuiltinTool::Read,
+                fate: CallFate::Finished,
+            },
+        ]
+    );
+    let results = contents(&answers);
+    assert!(results[1].1.contains("withheld"), "got {results:?}");
+}
+
 /// A panic is answered as a failure and flagged, so its round is kept with every call
 /// answered and the turn still ends on it (#548).
 #[tokio::test]

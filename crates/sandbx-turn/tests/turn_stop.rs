@@ -255,7 +255,7 @@ fn a_stop_mid_call_starts_no_call_behind_it() {
             tool: BuiltinTool::Write,
             fate: CallFate::Finished,
         }],
-        "only the call the stop found running is reported"
+        "only the call the stop found unsettled is reported"
     );
     assert_eq!(fs::read_to_string(&landed).unwrap(), "landed");
     assert!(!behind.exists(), "a call behind the stop ran");
