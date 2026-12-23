@@ -106,6 +106,22 @@ fn the_nsswitch_body_leaves_no_dns_source() {
     }
 }
 
+/// glibc ends a database name at whitespace as well as `:`, and the last line for a database
+/// wins, so any of these kept after `BOUNDED_SOURCES` would bring `dns` back. Checked without
+/// `database`, so the assertion cannot share its parse.
+#[test]
+fn a_hosts_line_glibc_reads_without_a_colon_is_dropped() {
+    let host = "hosts files dns\nhosts\tdns\n  hosts : dns\nhosts dns # a: b\nhosts\x0bdns\n\
+                networks dns\n";
+    let rendered = nsswitch_body(host);
+    let kept = rendered.strip_prefix(super::BOUNDED_SOURCES).unwrap();
+
+    assert!(
+        !kept.contains("dns"),
+        "a hosts or networks line survived, so glibc reads its dns source: {kept:?}"
+    );
+}
+
 /// Only resolution is bounded, or a command on a host looking its users up through
 /// `systemd`, `sss` or LDAP cannot resolve its own uid to a name.
 #[test]
