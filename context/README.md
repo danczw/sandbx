@@ -53,26 +53,28 @@ decision changes.
     tool, and how much it claims
 18. `adr-0019-per-call-consent-on-terminal.md`: where an operator is asked, call
     by call
-19. `adr-0021-lost-operator-ends-turn.md`: what a turn does when nobody is left
+19. `adr-0024-show-whole-call-before-consent.md`: why a yes waits for the end of
+    a long call
+20. `adr-0021-lost-operator-ends-turn.md`: what a turn does when nobody is left
     to ask
 
 ### Credentials and state on disk
 
-20. `adr-0007-harness-key-without-keyring.md`: where the provider key comes from
-21. `adr-0013-no-tool-credential-broker.md`: why a sandboxed tool is handed no
+21. `adr-0007-harness-key-without-keyring.md`: where the provider key comes from
+22. `adr-0013-no-tool-credential-broker.md`: why a sandboxed tool is handed no
     credential, and the one name that is refused
-22. `adr-0012-on-disk-state-modes.md`: what sandbx writes outside the working
+23. `adr-0012-on-disk-state-modes.md`: what sandbx writes outside the working
     directory, and who may read it
 
 ### Working on the repo
 
-23. `adr-0001-record-decisions-as-adrs.md`: how decisions are recorded
-24. `adr-0022-google-rust-style.md`: which style guide the code follows, and
+24. `adr-0001-record-decisions-as-adrs.md`: how decisions are recorded
+25. `adr-0022-google-rust-style.md`: which style guide the code follows, and
     where it departs from it
-25. `guide-testing.md`: what a test has to assert, where it lives, and how long
+26. `guide-testing.md`: what a test has to assert, where it lives, and how long
     its name may be
-26. `guide-ci.md`: what runs before a push, and what runs after
-27. `guide-release-notes.md`: which half of a release body is written by hand,
+27. `guide-ci.md`: what runs before a push, and what runs after
+28. `guide-release-notes.md`: which half of a release body is written by hand,
     and which GitHub generates
 28. `glossary.md`: the words for a conversation with a model, and which ones to
     avoid

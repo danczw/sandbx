@@ -149,7 +149,8 @@ pub struct AgentRun {
     /// you on your terminal before each call that does more than read, within
     /// what `--allow-tool` already approved — it can only narrow that set, never
     /// widen it. Answer `y` for the one call, `n` to refuse it, or `a` to approve
-    /// every later call to that tool.
+    /// every later call to that tool. A call too long to show at once is shown in
+    /// parts, and `y` and `a` count only once you have reached its end.
     ///
     /// `call` needs a terminal to ask on, and refuses the run without one rather
     /// than falling back to the argv answer. A terminal that goes away mid-run

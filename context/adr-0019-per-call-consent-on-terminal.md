@@ -33,7 +33,9 @@ narrow what `--allow-tool` approved and never widen it.
 
 **Where it is asked depends on the front end, and what is asked does not.** One
 function, `question`, builds the text for both, so the arguments, the
-512-character cap and the strip read the same.
+512-character cap and the strip read the same. The cap on what is asked, and the
+abort on a short pane below, were replaced by
+[ADR-0024](adr-0024-show-whole-call-before-consent.md).
 
 | | `agent-run` | `tui` |
 |---|---|---|

@@ -294,8 +294,9 @@ To decide each call yourself, `--approve call` asks on your terminal before ever
 write and every command — `y` for this call, `n` to refuse it, `a` for every call
 to that tool for the rest of the run. Read-only calls are not asked about,
 `--allow-tool` must still have approved the tool at all, and a run with no
-terminal refuses to start rather than falling back to the per-run answer. The
-per-call lines move to the terminal with the question, so `2> ~/run.log` cannot
+terminal refuses to start rather than falling back to the per-run answer. A long
+command or file is asked about a page at a time: enter shows the next, `n`
+refuses on any, and `y` and `a` count on the last alone. The per-call lines move to the terminal with the question, so `2> ~/run.log` cannot
 leave you answering one call blind.
 
 | flag | |
@@ -322,7 +323,9 @@ the screen goes and the transcript is printed in its place, so the answer
 stays in your scrollback. It needs a terminal on stdout, so it refuses a
 piped run. `--approve call` asks on the screen, in rows under the transcript,
 and one key answers: `y`, `n` or `a`, escape or ctrl-c refusing the call
-and ending the turn ([#225](https://github.com/danczw/sandbx/issues/225)):
+and ending the turn ([#225](https://github.com/danczw/sandbx/issues/225)).
+Page down and page up scroll a question taller than the screen, and `y` and
+`a` count once its last row has been shown:
 
 ```sh
 sandbx tui --allow-tool bash -- "what is in this directory?"
