@@ -196,10 +196,11 @@ outright; the x32 ABI is refused wholesale.
   tools run; `write`, `edit` and `bash` are refused until `--allow-tool` names
   them. Under the default `--approve run`, every later call to an approved tool
   runs, one a prompt injection induced included. `--approve call` asks per write
-  or command and shows each argument cut at 512 characters, with no way to see
-  the rest ([#169](https://github.com/danczw/sandbx/issues/169),
-  [#539](https://github.com/danczw/sandbx/issues/539)); `agent-run` refuses to
-  start without a terminal. Each question line opens with `sandbx:` in inverse
+  or command and shows the command, path, content or text whole, taking a yes
+  only once its end has been on screen
+  ([#563](https://github.com/danczw/sandbx/issues/563)): shown is not read, and
+  an `a` covers later calls to that tool that are never shown. `agent-run`
+  refuses to start without a terminal. Each question line opens with `sandbx:` in inverse
   video, which the stripped arguments cannot produce, and under `tui` keys typed
   before the question is drawn, or within 700 ms of it or of the last key, are
   discarded. The model's text can still print a line that looks like sandbx's
