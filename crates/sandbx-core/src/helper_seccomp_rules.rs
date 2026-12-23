@@ -88,6 +88,15 @@ pub const BLOCKED_SYSCALLS: &[libc::c_long] = &[
     // systemd and snapd — and a container runtime cannot run in here anyway, `unshare` being
     // denied above.
     libc::SYS_memfd_create,
+    // A notify mark needs only DAC read on its target, since Landlock has no notify hook, so
+    // a watch reports entry names and access timing in a directory no grant covers (#555).
+    // The mark and not the init call, because a group with no marks observes nothing.
+    // `fcntl(F_NOTIFY)` needs no entry: it acts on a descriptor whose open Landlock checked.
+    //
+    // The cost is file watchers (`cargo watch`, dev servers): they fail here or fall back to
+    // polling, and polling reads the directory through Landlock.
+    libc::SYS_inotify_add_watch,
+    libc::SYS_fanotify_mark,
     // Whole-machine effects.
     libc::SYS_reboot,
     libc::SYS_swapon,
