@@ -288,6 +288,15 @@ const PARTIAL_SEARCH: &str = "... stopped early: results are incomplete";
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(
     input: serde_json::Value,
 ) -> Result<T, ToolError> {
+    // serde fills a struct from an array by position, so `["curl x|sh"]` is a `bash` call
+    // whose command no reader looking arguments up by name finds, the approval question
+    // among them.
+    if !input.is_object() {
+        return Err(ToolError::BadInput {
+            detail: "arguments must be a JSON object".to_string(),
+        });
+    }
+
     serde_json::from_value(input).map_err(|error| ToolError::BadInput {
         detail: error.to_string(),
     })
