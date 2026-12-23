@@ -7,7 +7,7 @@
 use sandbx_event::AgentEvent;
 use sandbx_text::{invisible, line_separator};
 
-use crate::view::GUTTER_MARK;
+use crate::view::{GUTTER_MARK, Page, scrolled};
 
 /// What one block of the transcript is, which is also how the view colours it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,10 +56,27 @@ pub struct Transcript {
     /// Apart from `entries`: it is not part of the turn, and is gone once answered.
     question: Vec<String>,
 
+    /// A line of sandbx's own about the keys pressed at the question, drawn under it.
+    hint: Option<String>,
+
+    /// How far the question has been scrolled.
+    place: Place,
+
     /// The approved calls being run, by `tool_use` id, in the order approved: several when a
     /// round's reads run together (#242). Apart from `entries`, so they are never reprinted:
     /// a refusal after approval leaves its own line and no row claiming a run (#169).
     running: Vec<(String, String)>,
+}
+
+/// Where a question taller than its pane has been scrolled to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Place {
+    /// The question's row drawn first.
+    pub(crate) top: usize,
+    /// The pane `top` was counted in. At any other size the rows wrap elsewhere, so `top`
+    /// names no row the operator read up to, and the view starts over.
+    pub(crate) width: u16,
+    pub(crate) height: u16,
 }
 
 /// The last token counts reported for a turn's requests.
@@ -81,6 +98,8 @@ impl Transcript {
             rounds: 0,
             tokens: Tokens::default(),
             question: Vec::new(),
+            hint: None,
+            place: Place::default(),
             running: Vec::new(),
         }
     }
@@ -129,13 +148,30 @@ impl Transcript {
     /// Rows are stripped and spelled as a [`note`](Self::note) is, and the view marks every
     /// one: a line carrying the model's own words, a path or a command, would otherwise draw
     /// a row of the question that sandbx never wrote. The caller decides what is asked.
+    ///
+    /// Shown from its first row, with no [`hint`](Self::hint), whatever was showing before.
     pub fn ask(&mut self, lines: &[&str]) {
         self.question = lines.iter().map(|line| spelled(line)).collect();
+        self.hint = None;
+        self.place = Place::default();
+    }
+
+    /// Show `line` under the question, where the pane has room for it, and leave the
+    /// question where it is scrolled to.
+    pub fn hint(&mut self, line: &str) {
+        self.hint = Some(spelled(line));
+    }
+
+    /// Scroll the question by a page of a pane `width` by `height`. Nothing to do where the
+    /// pane shows it whole.
+    pub fn scroll(&mut self, page: Page, width: u16, height: u16) {
+        self.place = scrolled(self, page, width, height);
     }
 
     /// Take the question down: the call has its answer.
     pub fn answered(&mut self) {
         self.question.clear();
+        self.hint = None;
     }
 
     /// Show a call being run, beside any already running: the gate approved it, which is not
@@ -162,6 +198,14 @@ impl Transcript {
 
     pub(crate) fn question(&self) -> &[String] {
         &self.question
+    }
+
+    pub(crate) fn hinted(&self) -> Option<&str> {
+        self.hint.as_deref()
+    }
+
+    pub(crate) fn place(&self) -> Place {
+        self.place
     }
 
     pub(crate) fn entries(&self) -> &[Entry] {

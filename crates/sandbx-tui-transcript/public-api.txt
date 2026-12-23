@@ -1,4 +1,23 @@
 pub mod sandbx_tui_transcript
+pub enum sandbx_tui_transcript::Page
+pub sandbx_tui_transcript::Page::Down
+pub sandbx_tui_transcript::Page::Up
+impl core::clone::Clone for sandbx_tui_transcript::Page
+pub fn sandbx_tui_transcript::Page::clone(&self) -> sandbx_tui_transcript::Page
+impl core::cmp::Eq for sandbx_tui_transcript::Page
+impl core::cmp::PartialEq for sandbx_tui_transcript::Page
+pub fn sandbx_tui_transcript::Page::eq(&self, &sandbx_tui_transcript::Page) -> bool
+impl core::fmt::Debug for sandbx_tui_transcript::Page
+pub fn sandbx_tui_transcript::Page::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sandbx_tui_transcript::Page
+impl core::marker::StructuralPartialEq for sandbx_tui_transcript::Page
+impl core::marker::Freeze for sandbx_tui_transcript::Page
+impl core::marker::Send for sandbx_tui_transcript::Page
+impl core::marker::Sync for sandbx_tui_transcript::Page
+impl core::marker::Unpin for sandbx_tui_transcript::Page
+impl core::marker::UnsafeUnpin for sandbx_tui_transcript::Page
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_tui_transcript::Page
+impl core::panic::unwind_safe::UnwindSafe for sandbx_tui_transcript::Page
 pub enum sandbx_tui_transcript::Reasoning
 pub sandbx_tui_transcript::Reasoning::Hidden
 pub sandbx_tui_transcript::Reasoning::Shown
@@ -18,14 +37,36 @@ impl core::marker::Unpin for sandbx_tui_transcript::Reasoning
 impl core::marker::UnsafeUnpin for sandbx_tui_transcript::Reasoning
 impl core::panic::unwind_safe::RefUnwindSafe for sandbx_tui_transcript::Reasoning
 impl core::panic::unwind_safe::UnwindSafe for sandbx_tui_transcript::Reasoning
+pub enum sandbx_tui_transcript::Shown
+pub sandbx_tui_transcript::Shown::End
+pub sandbx_tui_transcript::Shown::More
+pub sandbx_tui_transcript::Shown::Undrawn
+impl core::clone::Clone for sandbx_tui_transcript::Shown
+pub fn sandbx_tui_transcript::Shown::clone(&self) -> sandbx_tui_transcript::Shown
+impl core::cmp::Eq for sandbx_tui_transcript::Shown
+impl core::cmp::PartialEq for sandbx_tui_transcript::Shown
+pub fn sandbx_tui_transcript::Shown::eq(&self, &sandbx_tui_transcript::Shown) -> bool
+impl core::fmt::Debug for sandbx_tui_transcript::Shown
+pub fn sandbx_tui_transcript::Shown::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sandbx_tui_transcript::Shown
+impl core::marker::StructuralPartialEq for sandbx_tui_transcript::Shown
+impl core::marker::Freeze for sandbx_tui_transcript::Shown
+impl core::marker::Send for sandbx_tui_transcript::Shown
+impl core::marker::Sync for sandbx_tui_transcript::Shown
+impl core::marker::Unpin for sandbx_tui_transcript::Shown
+impl core::marker::UnsafeUnpin for sandbx_tui_transcript::Shown
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_tui_transcript::Shown
+impl core::panic::unwind_safe::UnwindSafe for sandbx_tui_transcript::Shown
 pub struct sandbx_tui_transcript::Transcript
 impl sandbx_tui_transcript::Transcript
 pub fn sandbx_tui_transcript::Transcript::answered(&mut self)
 pub fn sandbx_tui_transcript::Transcript::ask(&mut self, &[&str])
 pub fn sandbx_tui_transcript::Transcript::event(&mut self, &sandbx_event::AgentEvent)
+pub fn sandbx_tui_transcript::Transcript::hint(&mut self, &str)
 pub fn sandbx_tui_transcript::Transcript::new(&str, sandbx_tui_transcript::Reasoning) -> Self
 pub fn sandbx_tui_transcript::Transcript::note(&mut self, &str)
 pub fn sandbx_tui_transcript::Transcript::run(&mut self, &str, &str)
+pub fn sandbx_tui_transcript::Transcript::scroll(&mut self, sandbx_tui_transcript::Page, u16, u16)
 pub fn sandbx_tui_transcript::Transcript::settle(&mut self, &str, &str)
 impl core::marker::Freeze for sandbx_tui_transcript::Transcript
 impl core::marker::Send for sandbx_tui_transcript::Transcript
@@ -36,4 +77,4 @@ impl core::panic::unwind_safe::RefUnwindSafe for sandbx_tui_transcript::Transcri
 impl core::panic::unwind_safe::UnwindSafe for sandbx_tui_transcript::Transcript
 pub fn sandbx_tui_transcript::draw(&mut ratatui_core::terminal::frame::Frame<'_>, &sandbx_tui_transcript::Transcript)
 pub fn sandbx_tui_transcript::plain(&sandbx_tui_transcript::Transcript) -> alloc::string::String
-pub fn sandbx_tui_transcript::question_fits(&sandbx_tui_transcript::Transcript, u16, u16) -> bool
+pub fn sandbx_tui_transcript::shown(&sandbx_tui_transcript::Transcript, u16, u16) -> sandbx_tui_transcript::Shown

@@ -93,7 +93,9 @@ struct Slate {
     /// reads from here on arrived after this was set.
     idle: bool,
     accepts: &'static [char],
-    keys: VecDeque<char>,
+    /// What was pressed at the open question and not yet waited for, in the order pressed:
+    /// answers, and the keys that scroll it.
+    keys: VecDeque<Reply>,
     /// The terminal changed size since a wait last returned. Kept whether or not a question
     /// is armed: one resized between its draw and its arm would otherwise leave the frame
     /// it made stale on screen, and a spare redraw costs nothing.
@@ -150,6 +152,12 @@ impl Wire {
             )
         {
             slate.still = Some(at.max(still));
+            // Not held to `SETTLE`, nor to a press: a scroll answers nothing, and one held
+            // through a long question is a way to read it. It restarts the window like any
+            // key, so an answer right behind it is dropped.
+            if let Some(scroll) = scroll(key) {
+                slate.keys.push_back(scroll);
+            }
             // Kept only once the keys have been still for `SETTLE`: the second tap of the
             // key that answered the call before, or that key held and repeating, is not an
             // answer to a question nobody had time to read.
@@ -157,7 +165,7 @@ impl Wire {
                 && let Some(answer) = answer(key, slate.accepts)
             {
                 if at.saturating_duration_since(still) >= SETTLE {
-                    slate.keys.push_back(answer);
+                    slate.keys.push_back(Reply::Key(answer));
                 } else if !slate.told {
                     slate.early = true;
                 }
@@ -207,6 +215,11 @@ pub enum Reply {
     /// answer, and dropped. Said once per [`Answers::arm`], so the caller can tell the
     /// operator to press it again; the question stays open, and the caller is to wait again.
     Early,
+    /// Page down was pressed, or repeated, at the open question: the caller is to scroll it
+    /// and wait again. The question stays open, as for [`Reply::Early`].
+    PageDown,
+    /// Page up, as [`Reply::PageDown`].
+    PageUp,
     /// ctrl-c or escape, already latched for [`Keys::stop`].
     Interrupted,
     /// Nobody can answer: the terminal hung up, or the reader stopped.
@@ -304,8 +317,11 @@ impl Answers {
             if slate.resized {
                 break Reply::Resized;
             }
-            if let Some(answer) = slate.keys.pop_front() {
-                break Reply::Key(answer);
+            match slate.keys.pop_front() {
+                // Returned without closing the question, a scroll being no answer to it.
+                Some(scroll @ (Reply::PageDown | Reply::PageUp)) => return scroll,
+                Some(answer) => break answer,
+                None => {}
             }
             // Returned without closing the question: what the operator presses next is
             // still its answer.
@@ -596,6 +612,16 @@ fn answer(key: KeyEvent, accepts: &[char]) -> Option<char> {
         {
             Some(c)
         }
+        _ => None,
+    }
+}
+
+/// The scroll `key` asks for, if it is a page key pressed on its own: with shift it is the
+/// terminal's own scrollback on most emulators.
+fn scroll(key: KeyEvent) -> Option<Reply> {
+    match key.code {
+        KeyCode::PageDown if key.modifiers == KeyModifiers::NONE => Some(Reply::PageDown),
+        KeyCode::PageUp if key.modifiers == KeyModifiers::NONE => Some(Reply::PageUp),
         _ => None,
     }
 }

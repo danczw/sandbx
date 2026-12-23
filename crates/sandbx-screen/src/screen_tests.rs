@@ -11,7 +11,7 @@ use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
 use sandbx_pty_fixture::{Pty, WINDOW, Window, pty};
-use sandbx_tui_transcript::{Reasoning, Transcript, draw};
+use sandbx_tui_transcript::{Page, Reasoning, Shown, Transcript, draw};
 
 use super::{Measured, View, enhance, unenhance};
 
@@ -241,34 +241,52 @@ fn view(rows: u16) -> (View<Failing>, Rc<Shared<bool>>, Rc<Shared<usize>>) {
     (view, fail, draws)
 }
 
-/// Three rows: whole at 40 by 5, and cut at 40 by 4.
+/// Three rows: whole at 40 by 5, and no room for a page of it at 40 by 3.
 const QUESTION: &[&str] = &[
     "sandbx: write /work/a.rs",
     "second row",
     "allow it? [y]es / [n]o",
 ];
 
+/// Put [`QUESTION`] up on `view`.
+fn put(view: &mut View<Failing>) -> Shown {
+    view.ask(|transcript, _| transcript.ask(QUESTION))
+}
+
 /// Drawn but too small: the operator would answer a question they cannot read.
 #[test]
-fn a_question_too_big_for_the_window_is_not_shown() {
-    let (mut view, _fail, draws) = view(4);
+fn a_question_with_no_room_is_not_shown() {
+    let (mut view, _fail, draws) = view(3);
 
-    assert!(
-        !view.ask(QUESTION),
-        "a 40x4 window, which cuts a row, was said to fit three"
-    );
+    assert_eq!(put(&mut view), Shown::Undrawn);
     assert_eq!(draws.get(), 1, "drawn {} times, not once", draws.get());
 }
 
-/// The pair: the same question, one row taller, so the one above is the window.
+/// The pair: the same question, two rows taller, so the one above is the window.
 #[test]
 fn a_question_that_fits_is_shown() {
     let (mut view, _fail, _draws) = view(5);
 
-    assert!(
-        view.ask(QUESTION),
-        "a 40x5 window was said not to fit three rows"
+    assert_eq!(put(&mut view), Shown::End);
+}
+
+/// Scrolled by the window it was drawn in, to its last row.
+#[test]
+fn a_question_too_tall_is_scrolled_to_its_end() {
+    let (mut view, _fail, _draws) = view(5);
+    let lines = [QUESTION, QUESTION].concat();
+
+    assert_eq!(
+        view.ask(|transcript, _| transcript.ask(&lines)),
+        Shown::More
     );
+    let mut pages = 0;
+    while view.ask(|transcript, drawn| transcript.scroll(Page::Down, drawn.width, drawn.height))
+        == Shown::More
+    {
+        pages += 1;
+        assert!(pages < 10, "the end was never reached");
+    }
 }
 
 /// No lines is no question, and nothing on screen for a key to answer.
@@ -276,7 +294,10 @@ fn a_question_that_fits_is_shown() {
 fn an_empty_question_is_not_shown() {
     let (mut view, _fail, _draws) = view(10);
 
-    assert!(!view.ask(&[]), "an empty question was shown");
+    assert_eq!(
+        view.ask(|transcript, _| transcript.ask(&[])),
+        Shown::Undrawn
+    );
 }
 
 /// The question's own draw failing, not only an earlier one, leaves it unshown.
@@ -285,10 +306,7 @@ fn a_question_whose_draw_fails_is_not_shown() {
     let (mut view, fail, _draws) = view(10);
     fail.set(true);
 
-    assert!(
-        !view.ask(QUESTION),
-        "a question whose draw failed was shown"
-    );
+    assert_eq!(put(&mut view), Shown::Undrawn);
 }
 
 /// The first failure stops every later draw, even once the terminal would take one, and is
@@ -302,9 +320,9 @@ fn a_failed_draw_latches() {
     let tried = draws.get();
 
     view.paint(|transcript| transcript.note("after"));
-    let shown = view.ask(QUESTION);
+    let shown = put(&mut view);
 
-    assert!(!shown, "a question was shown on a screen that failed");
+    assert_eq!(shown, Shown::Undrawn, "shown on a screen that failed");
     assert_eq!(draws.get(), tried, "a draw was tried after the failure");
     let (printed, failed) = view.given();
     assert!(printed.contains("after"), "{printed}");
@@ -326,9 +344,9 @@ fn nothing_is_drawn_after_close() {
 
     view.close();
     view.paint(|transcript| transcript.note("after"));
-    let shown = view.ask(QUESTION);
+    let shown = put(&mut view);
 
-    assert!(!shown, "a question was shown on a closed screen");
+    assert_eq!(shown, Shown::Undrawn, "shown on a closed screen");
     assert_eq!(draws.get(), drawn, "a draw was tried after the close");
     let (printed, failed) = view.given();
     assert!(printed.contains("after"), "{printed}");

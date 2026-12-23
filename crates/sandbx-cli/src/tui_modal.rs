@@ -6,6 +6,7 @@
 //! `context/adr-0010-approval-gate-before-spawn.md` allows a gate to block on.
 
 use sandbx_approval::{ApprovalDecision, ToolCall};
+use sandbx_screen::{Page, Shown};
 use sandbx_tui_input::{Answers, Reply};
 
 use super::prompt::{
@@ -17,6 +18,10 @@ use super::prompt::{
 /// is a shortcut and a capital is a held shift, and neither is a deliberate yes.
 const ANSWERS: &[char] = &['y', 'n', 'a'];
 
+/// The keys that answer while part of the question has yet to be shown: a no needs none of
+/// it, and a yes would be to text nobody read (#563).
+const UNREAD: &[char] = &['n'];
+
 /// Put under the question once an answer key is dropped for coming before it could be read
 /// (#556): without it the operator is pressing at a question that seems not to hear them.
 const TOO_SOON: &str = "sandbx: that key came too soon to count; pause, then press it again";
@@ -24,9 +29,16 @@ const TOO_SOON: &str = "sandbx: that key came too soon to count; pause, then pre
 /// Where the question is put on the screen, and so where the account of each call goes:
 /// asked and told on one channel, or an operator answers call N+1 blind to call N.
 pub(super) trait Shows: Notes {
-    /// Draw `lines` as the question, replacing any showing, and say whether they reached
-    /// the screen. False is a screen that has failed, or one that cannot be reached.
-    fn show(&mut self, lines: &[&str]) -> bool;
+    /// Draw `lines` as the question from its first row, replacing any showing, and say how
+    /// much of it is on screen: [`Shown::Undrawn`] for a screen that has failed, or cannot
+    /// be reached, or has no room.
+    fn show(&mut self, lines: &[&str]) -> Shown;
+
+    /// Draw `line` under the question where there is room, and say as [`Shows::show`] does.
+    fn hint(&mut self, line: &str) -> Shown;
+
+    /// Scroll the question by a page, and say as [`Shows::show`] does.
+    fn scroll(&mut self, page: Page) -> Shown;
 
     fn clear(&mut self);
 }
@@ -74,21 +86,6 @@ impl<S, R> Modal<S, R> {
     }
 }
 
-impl<S: Shows, R> Modal<S, R> {
-    /// Draw the question, with [`TOO_SOON`] under it if `hint` and there is room for it,
-    /// and say whether the question is on screen. Left off rather than refused: a pane with
-    /// room for the question alone still shows all of it.
-    fn put_up(&mut self, lines: &[&str], hint: bool) -> bool {
-        if hint {
-            let hinted: Vec<&str> = lines.iter().copied().chain([TOO_SOON]).collect();
-            if self.screen.show(&hinted) {
-                return true;
-            }
-        }
-        self.screen.show(lines)
-    }
-}
-
 impl<S: Shows, R: Replies> Operator for Modal<S, R> {
     fn ask(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
         // Before the `a` that covers a tool: that was the operator's word about the tool,
@@ -97,7 +94,10 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
         match self.replies.stopped() {
             Some(Reply::Interrupted) => return deny(INTERRUPTED),
             Some(Reply::Closed) => return abort(CLOSED),
-            Some(Reply::Key(_) | Reply::Resized | Reply::Early) | None => {}
+            Some(
+                Reply::Key(_) | Reply::Resized | Reply::Early | Reply::PageDown | Reply::PageUp,
+            )
+            | None => {}
         }
         if self.consent.covers(call.tool) {
             return ApprovalDecision::Allow;
@@ -105,31 +105,61 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
 
         let owned = question(call);
         let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let mut hint = false;
-        let mut arm = true;
-        // Again after a resize, which leaves the first draw clipped or garbled at the new
-        // size: the thread that would repaint it is the one parked in `wait`.
+        let mut shown = self.screen.show(&lines);
+        let mut hinted = false;
+        // Whether the end of the question has been on screen. Kept through a scroll back up:
+        // it was read, and going back over it is no reason to take the answer away.
+        let mut read = false;
+        let mut armed = None;
         let reply = loop {
-            // Not asked over a question nobody saw: a key pressed meanwhile would answer it.
-            if !self.put_up(&lines, hint) {
-                self.screen.clear();
-                return abort(UNDRAWN);
+            match shown {
+                // Not asked over a question nobody saw: a key pressed meanwhile would
+                // answer it.
+                Shown::Undrawn => {
+                    self.screen.clear();
+                    return abort(UNDRAWN);
+                }
+                Shown::More => {}
+                Shown::End => read = true,
             }
 
             // After the draw and never before: a key pressed while nothing was on screen to
             // answer must not be taken for an answer to it, and `arm` is what forgets those.
-            if arm && self.replies.arm(ANSWERS).is_err() {
-                self.screen.clear();
-                // Refused rather than asked anyway: the queue may already hold its answer.
-                return abort(UNCLEARED);
+            // Again once the end is up, for the same reason; not for each page, which would
+            // drop the scroll keys behind the one it answers.
+            let accepts = if read { ANSWERS } else { UNREAD };
+            if armed != Some(accepts) {
+                if self.replies.arm(accepts).is_err() {
+                    self.screen.clear();
+                    // Refused rather than asked anyway: the queue may already hold its answer.
+                    return abort(UNCLEARED);
+                }
+                armed = Some(accepts);
             }
-            match self.replies.wait() {
-                Reply::Resized => arm = true,
+
+            shown = match self.replies.wait() {
+                // From the top, and unread: the rows wrap elsewhere at the new size, so how
+                // far the operator got is no longer a row of it. Drawn from here because the
+                // thread that would repaint is the one parked in `wait`.
+                Reply::Resized => {
+                    (read, armed) = (false, None);
+                    let shown = self.screen.show(&lines);
+                    if hinted {
+                        self.screen.hint(TOO_SOON)
+                    } else {
+                        shown
+                    }
+                }
                 // Not armed again: the hint changes nothing a key means, and what the
                 // operator presses next is still the answer.
-                Reply::Early => (hint, arm) = (true, false),
+                Reply::Early => {
+                    hinted = true;
+                    self.screen.hint(TOO_SOON)
+                }
+                Reply::PageDown => self.screen.scroll(Page::Down),
+                Reply::PageUp => self.screen.scroll(Page::Up),
                 reply => break reply,
-            }
+            };
         };
         self.screen.clear();
 
@@ -143,8 +173,8 @@ impl<S: Shows, R: Replies> Operator for Modal<S, R> {
                     .unwrap_or_else(|| deny(REFUSED))
             }
             Reply::Interrupted => deny(INTERRUPTED),
-            // Unreachable, the loop above drawing again for both; and not consent if reached.
-            Reply::Resized | Reply::Early => deny(REFUSED),
+            // Unreachable, the loop above drawing again for each; and not consent if reached.
+            Reply::Resized | Reply::Early | Reply::PageDown | Reply::PageUp => deny(REFUSED),
             Reply::Closed => abort(CLOSED),
         }
     }
