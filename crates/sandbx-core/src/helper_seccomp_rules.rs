@@ -83,10 +83,9 @@ pub const BLOCKED_SYSCALLS: &[libc::c_long] = &[
     // An anonymous in-memory file has no path, and Landlock binds its rules to inodes and
     // paths, so a payload staged in a memfd sits outside the filesystem layer entirely.
     //
-    // The one entry with a real compatibility cost, and a narrow one: the heavy users are
-    // container runtimes (runc re-execs a sealed memfd copy of itself against CVE-2019-5736),
-    // systemd and snapd — and a container runtime cannot run in here anyway, `unshare` being
-    // denied above.
+    // A real compatibility cost, and a narrow one: the heavy users are container runtimes
+    // (runc re-execs a sealed memfd copy of itself against CVE-2019-5736), systemd and snapd
+    // — and a container runtime cannot run in here anyway, `unshare` being denied above.
     libc::SYS_memfd_create,
     // A notify mark needs only DAC read on its target, since Landlock has no notify hook, so
     // a watch reports entry names and access timing in a directory no grant covers (#555).
@@ -94,7 +93,8 @@ pub const BLOCKED_SYSCALLS: &[libc::c_long] = &[
     // `fcntl(F_NOTIFY)` needs no entry: it acts on a descriptor whose open Landlock checked.
     //
     // The cost is file watchers (`cargo watch`, dev servers): they fail here or fall back to
-    // polling, and polling reads the directory through Landlock.
+    // polling. `readdir` goes through Landlock; `stat` on a known name does not, so its
+    // timestamps still leak, which `SECURITY.md` says.
     libc::SYS_inotify_add_watch,
     libc::SYS_fanotify_mark,
     // Whole-machine effects.
