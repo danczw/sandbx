@@ -104,8 +104,8 @@ The claim a placeholder would leave sandbx making:
 - The refusal closes the `--allow-env` route only. ADR-0016 closes a grant over
   the credential file (#184), and
   [ADR-0017](adr-0017-conceal-harness-process.md) the harness's own entry under
-  `/proc` (#192). Every other same-uid process's `environ` stays readable
-  through a `/proc` grant.
+  `/proc` (#192). A `/proc` grant still lets the in-process tools read the
+  `environ` of other same-uid processes, which a sandboxed command is refused.
 - Reopening #186 takes a proposal that brings all of these: a `RiskLevel` that
   `--approve call` always asks about, none of the three describing an
   authenticated request; a stop that reaches it, or a wait like `write`'s, since

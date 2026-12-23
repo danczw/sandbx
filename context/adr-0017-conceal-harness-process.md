@@ -54,12 +54,12 @@ same-uid reader of `environ`, `mem`, `maps` or `fd/` is refused.
   running sandbx is refused.
 - The sandboxed command is unaffected, since its own `execve` resets the flag.
   That is correct: its `environ` holds only what the policy passes.
-- Other processes stay exposed, to the in-process tools at least, which no
-  Landlock domain confines. A `/proc` grant still reaches the `environ` of every
-  other same-uid process, `/proc/<harness-pid>/cmdline` stays readable, and the
-  supervisor's entry is not concealed, the audit channel at
-  `/proc/<helper-pid>/fd/0` included
-  ([ADR-0008](adr-0008-helper-audit-over-stdin.md)). The advice not to grant
+- Other processes stay exposed to the in-process tools, which run outside the
+  sandbox: a `/proc` grant lets them read the `environ` of other same-uid
+  processes. A sandboxed command is refused that, by Landlock and by its user
+  namespace, and is refused the supervisor's audit channel at
+  `/proc/<helper-pid>/fd/0` ([ADR-0008](adr-0008-helper-audit-over-stdin.md)).
+  `/proc/<harness-pid>/cmdline` stays readable to both. The advice not to grant
   `/proc` stands.
 
 ## Confirmation
@@ -68,3 +68,7 @@ same-uid reader of `environ`, `mem`, `maps` or `fd/` is refused.
 reads a probe's `environ` before and after the call. It fails if
 `conceal_process_state` stops clearing the flag, and skips on a host that
 already hides a child's procfs entry. Nothing fails if `main` stops calling it.
+
+`a_proc_grant_does_not_reach_another_process_environment`, in `sandbx-helper`,
+and `a_proc_grant_reaches_another_process_environment`, in `sandbx-tools`, hold
+the two halves of what stays exposed.
