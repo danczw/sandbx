@@ -24,11 +24,14 @@
 pub fn invisible(c: char) -> bool {
     matches!(c,
         '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{06dd}' | '\u{070f}' | '\u{08e2}'
-        | '\u{180e}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{110bd}' | '\u{110cd}'
+        | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{110bd}' | '\u{110cd}'
         | '\u{0600}'..='\u{0605}'
         | '\u{0890}'..='\u{0891}'
         // The Hangul fillers: not `Cf`, and they render as blank width.
         | '\u{115f}'..='\u{1160}'
+        // Khmer inherent vowels and Mongolian variation selectors: `Mn`, but for U+180E.
+        | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}'
         | '\u{200b}'..='\u{200f}'
         | '\u{202a}'..='\u{202e}'
         | '\u{2060}'..='\u{2064}'
