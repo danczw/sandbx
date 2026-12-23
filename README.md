@@ -177,7 +177,7 @@ directory of a no-flag run included, refuses the run.
 | `--allow-dns NAME`   | let `NAME` resolve and nothing else. Grants no path and no port. Repeatable |
 | `--dns-over-tcp`     | ask glibc's stub resolver to use TCP, via `RES_OPTIONS=use-vc`. Allowlists no port. Not with `--allow-dns` |
 | `--timeout SECONDS`  | kill the command, and every process it spawned, past that. Unset: no limit |
-| `--raw-stdout`       | forward the command's stdout as written, not marked `| ` per line. Grants nothing; where stdout is stderr's own stream it is marked anyway |
+| `--raw-stdout`       | forward the command's stdout as written, not marked `\| ` per line. Needed for binary or CRLF output, which is otherwise corrupted with exit 0. Grants nothing; where stdout is stderr's own stream it is marked anyway |
 
 ### Resolving a name
 
