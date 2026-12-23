@@ -1687,6 +1687,7 @@ dependencies = [
  "clap",
  "futures-util",
  "nix",
+ "rustix",
  "sandbx-anthropic",
  "sandbx-approval",
  "sandbx-auth",

@@ -998,7 +998,11 @@ fn on_one_terminal(out: Device) -> String {
         vec![text("refused"), stop(StopReason::EndTurn)],
     ];
 
-    let Pty { mut master, slave } = pty();
+    // Wide and tall enough to put the question whole: how it is paged is not the subject.
+    let Pty { mut master, slave } = sandbx_pty_fixture::pty_of(sandbx_pty_fixture::Window {
+        columns: 80,
+        rows: 24,
+    });
     let answer = slave.try_clone().expect("a second handle on the slave");
     let terminal = Terminal::on(slave).expect("the terminal");
 
