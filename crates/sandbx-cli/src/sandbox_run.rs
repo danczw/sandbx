@@ -36,7 +36,16 @@ fn replayed(stderr: &[u8]) -> Vec<u8> {
     // Closed even when unterminated, or the next record would read as this line's tail.
     for line in text.strip_suffix('\n').unwrap_or(&text).split('\n') {
         out.push_str("| ");
-        crate::error::push_spelled(&mut out, line);
+        for c in line.chars() {
+            match c {
+                // Spelled, not replaced: a viewer may break on one, starting a row unmarked.
+                c if sandbx_text::line_separator(c) => out.extend(c.escape_unicode()),
+                // Tab only moves the cursor forward; replacing it would corrupt diagnostics.
+                '\t' => out.push(c),
+                c if c.is_control() || sandbx_text::invisible(c) => out.push('\u{fffd}'),
+                c => out.push(c),
+            }
+        }
         out.push('\n');
     }
     out.into_bytes()

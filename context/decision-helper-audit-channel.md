@@ -172,8 +172,8 @@ relayed error is a `Display` that a caller prefixes again, and
 **The command's stderr is the other way onto the trail.** `sandbox-run`
 replays it onto the stream the records are written on, so a raw replay would
 let the command print a record of its own, or move the cursor back over a real
-one on a terminal (#551). Each line goes out behind `| ` with every control and
-invisible character replaced (`replayed`), and a record always starts with its
+one on a terminal (#551). Each line goes out behind `| ` with every control but
+tab and every invisible character replaced (`replayed`); a record starts with its
 timestamp's digit, so no replayed line reads as one. Marked rather than moved to
 a stream of its own: a second descriptor for the trail is an interface every
 caller would have to learn, and the marker closes the forgery without one.

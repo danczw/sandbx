@@ -152,9 +152,9 @@ hardening step included, is documented on `AuditEvent` in
 
 Metadata only, never a command's output, and never on stdout, which is forwarded
 untouched. The command's own stderr follows the run, each line behind `| ` with
-control characters replaced, so a record is the one line starting with a digit.
-For the record alone, `2>&1 >/dev/null | grep '^[0-9].* sandbx::audit: '`; a
-plain `2>/dev/null` discards the command's own stderr too, permission denials
+control characters but tab replaced, so a record is the one line starting with a
+digit. For the record alone, `2>&1 >/dev/null | grep '^[0-9].*sandbx::audit:'`;
+a plain `2>/dev/null` discards the command's own stderr too, permission denials
 included. To keep it, `2>` a file outside every grant: one a grant reaches,
 `run.log` in the working directory of a no-flag run included, refuses the run.
 
