@@ -148,6 +148,9 @@ pub struct SandboxRun {
 
     /// Forward the command's stdout as it wrote it, for a pipeline that needs its bytes.
     ///
+    /// Needed for binary or CRLF output: without it `sandbx sandbox-run -- tar c . > x.tar`
+    /// exits 0 and writes a corrupted archive.
+    ///
     /// By default each stdout line is marked `| ` and its control characters but tab
     /// replaced, as stderr's always are, so that wherever the two streams meet (a shared
     /// terminal, `ssh` or `docker` without `-t`, a CI log) the command cannot print a line
