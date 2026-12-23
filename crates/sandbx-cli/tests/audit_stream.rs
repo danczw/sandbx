@@ -144,9 +144,10 @@ fn a_shared_log_marks_the_command_stdout() {
     assert_unforged(&written);
 }
 
-/// Separate streams leave stdout as the command wrote it, for a pipeline to read.
+/// sandbx cannot see ssh, docker or a CI runner merging two streams after it, so even a
+/// stdout of its own is marked unless the operator opts out.
 #[test]
-fn a_separate_stdout_is_forwarded_untouched() {
+fn a_separate_stdout_is_marked_by_default() {
     let output = Command::new(env!("CARGO_BIN_EXE_sandbx"))
         .args(["sandbox-run", "--", "printf", "2026\\tx\\n"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -154,5 +155,46 @@ fn a_separate_stdout_is_forwarded_untouched() {
         .expect("sandbx should start");
 
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"2026\tx\n");
+    assert_eq!(output.stdout, b"| 2026\tx\n");
+}
+
+#[test]
+fn raw_stdout_forwards_a_separate_stdout_untouched() {
+    let output = Command::new(env!("CARGO_BIN_EXE_sandbx"))
+        .args([
+            "sandbox-run",
+            "--raw-stdout",
+            "--",
+            "printf",
+            "2026\\tx\\033\\n",
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("sandbx should start");
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"2026\tx\x1b\n");
+}
+
+/// The opt-out cannot reach the stream the records are on: there stdout is marked anyway.
+#[test]
+fn raw_stdout_is_still_marked_beside_the_trail() {
+    let cwd = tempfile::tempdir().expect("a temporary directory");
+    let logs = tempfile::tempdir().expect("a temporary directory");
+    let log = logs.path().join("run.log");
+    let out = File::create(&log).expect("a writable log");
+    let err = out.try_clone().expect("a duplicated descriptor");
+    let forged = format!(r#"printf '{FORGED_AT}  INFO sandbx::audit: decision="exited" code=0\n'"#);
+
+    let status = Command::new(env!("CARGO_BIN_EXE_sandbx"))
+        .args(["sandbox-run", "--raw-stdout", "--", "sh", "-c", &forged])
+        .current_dir(cwd.path())
+        .stdout(out)
+        .stderr(err)
+        .status()
+        .expect("sandbx should start");
+    let written = fs::read_to_string(&log).expect("a readable log");
+
+    assert!(status.success(), "{written}");
+    assert_unforged(&written);
 }
