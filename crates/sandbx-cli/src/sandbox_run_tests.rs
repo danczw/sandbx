@@ -205,3 +205,17 @@ fn invalid_utf8_is_replaced_not_dropped() {
 fn no_stderr_replays_as_nothing() {
     assert!(replayed(b"").is_empty());
 }
+
+/// Neither moves the cursor back, and both are in every compiler diagnostic and JSON line.
+#[test]
+fn tabs_and_backslashes_are_replayed_as_written() {
+    assert_eq!(replayed(b"C:\\dir\tx\n"), b"| C:\\dir\tx\n");
+}
+
+/// A log viewer may break a line on one, and the second half would start unmarked.
+#[test]
+fn a_line_separator_is_spelled() {
+    let replayed = String::from_utf8(replayed("a\u{2028}b\n".as_bytes())).expect("UTF-8");
+
+    assert_eq!(replayed, "| a\\u{2028}b\n");
+}
