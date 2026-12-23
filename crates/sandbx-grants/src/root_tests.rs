@@ -945,7 +945,6 @@ fn a_file_stderr_names_the_file() {
     assert_eq!(stderr_file(&link), Some(log));
 }
 
-/// A terminal, a pipe or `/dev/null` keeps nothing a grant could edit.
 #[test]
 fn a_stderr_that_is_no_file_names_nothing() {
     let directory = tempfile::tempdir().expect("a temporary directory");
