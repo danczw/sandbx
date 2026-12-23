@@ -318,7 +318,7 @@ async fn run<G: CallGate, E: Execute>(
             Err(ToolError::Cancelled { .. }) => CallFate::Cut,
             Err(_) => CallFate::Failed,
         });
-        // A call never spawned was not running, so there is nothing the stop did to it.
+        // A call never spawned has nothing for the stop to have done to it.
         if let Some(fate) = fate
             && spawned
         {
@@ -445,7 +445,7 @@ const FINISHED_AFTER_STOP: &str = "was running when the turn was stopped; it fin
 const ERRORED_AFTER_STOP: &str = "was running when the turn was stopped; it did not succeed, \
                                   and its error was withheld";
 
-/// What a resume is told of a call the stop found running.
+/// What a resume is told of a call the stop found unsettled.
 fn told(fate: CallFate) -> &'static str {
     match fate {
         CallFate::Cut | CallFate::Abandoned => CANCELLED,

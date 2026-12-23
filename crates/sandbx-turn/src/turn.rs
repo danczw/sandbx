@@ -114,13 +114,16 @@ pub struct TurnOutcome {
     /// a last round too.
     pub round_stop: Option<StopReason>,
 
-    /// What the stop did to each call it found running, in the order the model asked. Empty
-    /// unless [`stop`](Self::stop) is [`TurnStop::Interrupted`], and then too when no call
-    /// was running. A call that had settled, or was behind the stop, has no entry.
+    /// What the stop did to each call it found started and not settled, in the order the model
+    /// asked. Empty unless [`stop`](Self::stop) is [`TurnStop::Interrupted`], and then too
+    /// when there was no such call. One that had settled, or was behind the stop, has no entry.
     pub stopped_calls: Vec<StoppedCall>,
 }
 
-/// A call that was running when the turn was stopped.
+/// A call that had started and not settled when the turn was stopped.
+///
+/// Not always one still running: calls settle in the order asked, so a `read` that returned
+/// at once behind a slow `grep` is listed as [`CallFate::Finished`], its output withheld too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoppedCall {
     /// The built-in, and not the name or the arguments the model wrote: a caller may print
@@ -130,7 +133,7 @@ pub struct StoppedCall {
     pub fate: CallFate,
 }
 
-/// What a stop did to a call that was running.
+/// What a stop did to a [`StoppedCall`].
 ///
 /// The one account of it: the call's stored `tool_result` is worded from this too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +182,7 @@ pub enum TurnStop {
     /// every round before it, or empty. One that lands in a round's tool calls keeps the
     /// round, every call answered, so it ends on a user turn of results, as legal to send
     /// again as [`RoundLimit`](Self::RoundLimit)'s. A call that had settled when the stop
-    /// was raised says what it found; one running then says only its [`CallFate`], which
+    /// was raised says what it found; one started and not settled says only its [`CallFate`], which
     /// [`TurnOutcome::stopped_calls`] lists; one behind it was never put to the gate or run,
     /// and says so.
     Interrupted,
@@ -546,7 +549,7 @@ async fn unless_cancelling<T>(
     }
 }
 
-/// A stopped turn, with no call running when the stop landed.
+/// A stopped turn, with no call for the stop to have met.
 fn interrupted(
     produced: Vec<RequestMessage>,
     usage: Option<PromptUsage>,
