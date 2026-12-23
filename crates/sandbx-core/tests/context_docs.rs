@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const TAXONOMY: [&str; 3] = ["guide-", "adr-", "decision-"];
+const TAXONOMY: [&str; 2] = ["guide-", "adr-"];
 
 /// Named rather than globbed: a `read_dir` of the root would also read `CLAUDE.local.md`,
 /// which is untracked, so the set of files under test would differ per checkout.
@@ -33,7 +33,7 @@ fn has_extension(path: &Path, wanted: &str) -> bool {
         .is_some_and(|extension| extension == wanted)
 }
 
-/// Every `guide-…md` / `decision-…md` name in `text`, whatever path or punctuation is around
+/// Every `guide-…md` / `adr-…md` name in `text`, whatever path or punctuation is around
 /// it — a mention with no `context/` in front of it is a citation too.
 fn doc_names(text: &str) -> BTreeSet<&str> {
     let mut found = BTreeSet::new();
@@ -84,8 +84,8 @@ fn every_doc_a_citation_names_exists() {
     // A made-up name here would be a citation like any other — this file is under `crates/`
     // and the walk below reads it — so the fixture names docs that exist.
     assert_eq!(
-        doc_names("see `context/guide-sandboxing.md`, and decision-policy.md."),
-        BTreeSet::from(["guide-sandboxing.md", "decision-policy.md"]),
+        doc_names("see `context/guide-sandboxing.md`, and adr-0003-one-axis-table.md."),
+        BTreeSet::from(["guide-sandboxing.md", "adr-0003-one-axis-table.md"]),
         "the scanner missed a citation in a line that plainly holds two"
     );
 

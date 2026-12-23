@@ -75,18 +75,6 @@ decision changes.
 27. `guide-release-notes.md`: which half of a release body is written by hand,
     and which GitHub generates
 
-### Replaced by the records above
-
-28. `decision-policy.md`
-29. `decision-port-allowlist.md`
-30. `decision-helper-audit-channel.md`
-31. `decision-provider-seam.md`
-32. `decision-approval-gate.md`
-33. `decision-credentials.md`
-34. `decision-on-disk-state.md`
-35. `decision-thinking-replay.md`
-36. `decision-google-style.md`
-
 ## One home per fact
 
 A fact lives in one place, and a second mention is a pointer to it. A comment
