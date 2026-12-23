@@ -129,7 +129,7 @@ async fn text_deltas_accumulate_into_one_block() {
 
 /// Both halves, because either on its own passes for the wrong reason: a loop that never
 /// replayed thinking would satisfy the second, and one that never stripped it the first.
-/// See `context/decision-thinking-replay.md`.
+/// See `context/adr-0020-replay-reasoning-within-turn.md`.
 #[tokio::test]
 async fn thinking_is_replayed_in_turn_and_never_out() {
     let root = tempfile::tempdir().unwrap();

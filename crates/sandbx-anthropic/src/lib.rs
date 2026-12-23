@@ -2,7 +2,7 @@
 //!
 //! The seam is the return type: there is no trait or enum over the backends, only
 //! `stream_chat` handing back an [`sandbx_provider::EventStream`]. No vendor SDK sits
-//! between sandbx and the wire format; see `context/decision-provider-seam.md`.
+//! between sandbx and the wire format; see `context/adr-0006-event-stream-provider-seam.md`.
 //!
 //! Nothing here is vocabulary: what a request is made of is [`sandbx_prompt`]'s, the
 //! error a stream can fail with is [`sandbx_provider::ProviderError`], the events it

@@ -25,7 +25,7 @@ fn first_directory(paths: &[VettedPath]) -> Option<&Path> {
 }
 
 /// A kind of access a policy can grant on a path; [`Axis::grants`] is the one
-/// statement of what each kind means. See `context/decision-policy.md`.
+/// statement of what each kind means. See `context/adr-0003-one-axis-table.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
     /// See the path, and nothing more.
@@ -150,10 +150,11 @@ impl SandboxPolicy {
     /// does. The pin cannot hold here: the harness vets the host's file, `helper::resolver`
     /// binds sandbx's own over it, and `open_grant` would measure the grant against an object
     /// sandbx itself replaced — refused rather than waived in the substituting process itself
-    /// (see `context/decision-policy.md`). An exact name, not a prefix — which names count is
-    /// [`bound_by_resolver`]'s — since the pin is on the granted path's own inode, so
-    /// `--allow-read /etc` collides with nothing. `HelperArgs::decode` does not re-run this
-    /// check, staying I/O-free, so it lives on the policy, reaching an embedder's argv spawn too.
+    /// (`context/adr-0018-pin-grants-to-vetted-object.md`). An exact name, not a prefix —
+    /// which names count is [`bound_by_resolver`]'s — since the pin is on the granted path's
+    /// own inode, so `--allow-read /etc` collides with nothing. `HelperArgs::decode` does not
+    /// re-run this check, staying I/O-free, so it lives on the policy, reaching an embedder's
+    /// argv spawn too.
     ///
     /// [`bound_by_resolver`]: crate::bound_by_resolver
     pub fn grant_bound_by_resolver(&self) -> Option<&Path> {
@@ -312,7 +313,7 @@ impl SandboxPolicy {
     /// Let the process inherit the variables a command needs in order to start. With no
     /// `PATH`, glibc's `execvp` falls back to `confstr(_CS_PATH)`, so `cat` starts
     /// and `~/.cargo/bin/x` does not — a shell falls back to its own wider default instead
-    /// (see `context/decision-policy.md`). Nothing here carries a
+    /// (`context/adr-0005-environment-allowlist-by-name.md`). Nothing here carries a
     /// credential; anything else needs [`allow_env`](Self::allow_env).
     #[must_use]
     pub fn allow_standard_env(self) -> Self {
@@ -368,8 +369,8 @@ impl SandboxPolicy {
     /// Grant TCP connect and bind on `port`, and nothing else on the network. Repeat to
     /// allowlist several; duplicates collapse, and this cannot narrow
     /// [`allow_network`](Self::allow_network). Also denies UDP, raw sockets, and `bind` on
-    /// every other port (`context/decision-port-allowlist.md`). Port 0 is skipped: `bind(0)`
-    /// asks the kernel to choose, which cannot be allowlisted.
+    /// every other port (`context/adr-0009-tcp-only-under-port-allowlist.md`). Port 0 is
+    /// skipped: `bind(0)` asks the kernel to choose, which cannot be allowlisted.
     #[must_use]
     pub fn allow_network_port(mut self, port: u16) -> Self {
         if port == 0 {
@@ -414,10 +415,11 @@ impl SandboxPolicy {
     /// Let `name` resolve, bounding resolution to the names granted this way; repeat for
     /// several, duplicates collapsing. The first call imposes the bound: the helper renders a
     /// hosts file holding only these names, with no nameserver, so an ungranted name stops
-    /// resolving (resolution, not connection — `context/decision-port-allowlist.md`). A name
-    /// that is empty, over [`DNS_NAME_LIMIT`] bytes, or carries a NUL, whitespace or `#` is
-    /// skipped rather than refused, as in [`allow_env`](Self::allow_env); the last three
-    /// would forge a field or a comment in the rendered hosts file.
+    /// resolving (resolution, not connection —
+    /// `context/adr-0015-resolve-names-through-hosts-file.md`). A name that is empty, over
+    /// [`DNS_NAME_LIMIT`] bytes, or carries a NUL, whitespace or `#` is skipped rather than
+    /// refused, as in [`allow_env`](Self::allow_env); the last three would forge a field or a
+    /// comment in the rendered hosts file.
     #[must_use]
     pub fn allow_dns(mut self, name: impl Into<String>) -> Self {
         let name = name.into();

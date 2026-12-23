@@ -161,7 +161,7 @@ fn marked_line(row: &str) -> Line<'static> {
 /// The call is a row here and not an entry, which is why [`plain`] never has it: it is drawn
 /// where the line saying how it ended will go, wearing the same mark, and is gone when that
 /// line arrives. "Running" is all it claims: the call may still be refused after approval,
-/// and no entry is left to say otherwise. The state leads the row, so it is never the part
+/// and no entry is left to say otherwise (#517). The state leads the row, so it is never the part
 /// of a long command that wraps off, and tells the row from a settled line, which ends in
 /// its outcome.
 fn text(transcript: &Transcript) -> Text<'static> {

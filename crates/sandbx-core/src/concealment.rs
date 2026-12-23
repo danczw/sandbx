@@ -12,6 +12,10 @@ use crate::SandboxError;
 /// of a tool granted `/proc`. A same-thread-group read of `fd/` and `exe` stays exempt and
 /// one of `environ` does not, so `sha256_digest` and the helper re-exec are unaffected while
 /// sandbx's own `environ` closes to it too.
+///
+/// It also costs a core dump of sandbx and a same-uid debugger attach.
+/// `context/adr-0017-conceal-harness-process.md` has why a failure refuses the run, and why a
+/// `/proc` grant is not refused instead.
 pub fn conceal_process_state() -> Result<(), SandboxError> {
     nix::sys::prctl::set_dumpable(false).map_err(|errno| SandboxError::ProcessConcealment {
         detail: format!("could not clear the dumpable flag: {errno}"),

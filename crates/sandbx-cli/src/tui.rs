@@ -432,7 +432,8 @@ impl CallGate for Gate<'_> {
 
     /// The same line `agent-run` writes, through the pane: `ArgvGate::settled` puts it on
     /// stderr, which the alternate screen neither redirects nor gives back. It replaces the
-    /// row naming the call, which a call refused before it ran never had.
+    /// row naming the call, which a call refused before it ran never had. A read a stop
+    /// abandoned settles while its thread may still run: the row follows the settling.
     fn settled(&mut self, call: Settled<'_>) {
         let line = gate::line(call);
         if let Ok(mut pane) = self.pane.lock() {

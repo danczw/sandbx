@@ -12,8 +12,8 @@ use secrecy::SecretString;
 
 use crate::{AuthError, store};
 
-/// Checked before the file, and the one name `agent-run` refuses to `--allow-env`
-/// — see `context/decision-credentials.md`.
+/// Checked before the file (`context/adr-0007-harness-key-without-keyring.md`), and the one
+/// name `agent-run` refuses to `--allow-env` (`context/adr-0013-no-tool-credential-broker.md`).
 pub const ENV_VAR: &str = "ANTHROPIC_API_KEY";
 
 /// The credential file, below whichever config home is in play.

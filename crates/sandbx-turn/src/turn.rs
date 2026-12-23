@@ -56,7 +56,7 @@ pub struct Turn<'a> {
     ///
     /// Carries no reasoning blocks: [`TurnOutcome::messages`] strips them, so a
     /// history built the documented way cannot hold one. See
-    /// `context/decision-thinking-replay.md`.
+    /// `context/adr-0020-replay-reasoning-within-turn.md`.
     pub history: &'a [RequestMessage],
     /// The bounds this turn runs within.
     pub limits: TurnLimits,
@@ -248,14 +248,15 @@ impl Default for TurnLimits {
 ///
 /// Reasoning blocks live for the length of one turn: a round replays the ones before it, which
 /// the provider requires inside a tool-use turn, and a deepening cut drops what was already
-/// sent. See `context/decision-thinking-replay.md`.
+/// sent. See `context/adr-0020-replay-reasoning-within-turn.md`.
 ///
 /// `gate` is the only thing between the model asking for a tool and `sandbx-tools` executing
 /// it: [`CallGate::approve`] decides before each call runs, and an
 /// [`ApprovalDecision::Deny`](sandbx_approval::ApprovalDecision::Deny) is recoverable within
 /// [`TurnLimits::max_rounds`], unlike an
 /// [`ApprovalDecision::Abort`](sandbx_approval::ApprovalDecision::Abort), which ends the turn as
-/// [`TurnStop::GateAborted`]. `context/decision-approval-gate.md` has the rest.
+/// [`TurnStop::GateAborted`]: `context/adr-0010-approval-gate-before-spawn.md` and
+/// `context/adr-0021-lost-operator-ends-turn.md`.
 ///
 /// Tools run on `spawn_blocking`, uncancellable: dropping this future still lets the
 /// blocking task finish, so a turn abandoned mid-tool applies the `write` anyway, or lets a

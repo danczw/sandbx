@@ -13,7 +13,7 @@
 //! The default lives in [`Grants`], which both subcommands flatten, so they cannot disagree
 //! about it — and here rather than in core, where `SandboxPolicy::default` still grants
 //! nothing, so an embedder inherits no convenience it did not ask for. Same shape as
-//! `allow_standard_env` in `context/decision-policy.md`.
+//! `allow_standard_env` in `context/adr-0005-environment-allowlist-by-name.md`.
 //!
 //! **A path flag suppresses the default rather than adding to it.** An unconditional default
 //! plus a `--no-default-policy` opt-out was rejected for its failure mode: `agent-run

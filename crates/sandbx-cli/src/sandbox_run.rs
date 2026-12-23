@@ -28,7 +28,8 @@ fn pin_digest(value: &str) -> Result<Sha256Digest, String> {
 /// The trail shares stderr, so a raw replay lets the command print a record of its own
 /// or move the cursor back over a real one (#551). A record starts with its timestamp's
 /// digit and sandbx's own lines with `sandbx: `, so the marker is all that tells a reader
-/// the line came from the command.
+/// the line came from the command. Why a marker and not a stream of its own for the trail:
+/// `context/adr-0023-mark-replayed-command-output.md`.
 fn replayed(stderr: &[u8]) -> Vec<u8> {
     if stderr.is_empty() {
         return Vec::new();

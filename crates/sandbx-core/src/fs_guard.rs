@@ -62,9 +62,10 @@ impl FsGuard {
     ///
     /// The grant itself is never re-resolved: the descriptor is opened on the path the
     /// policy already canonicalized, so this answers about that object and not about
-    /// whatever the spelling names now. Which axis feeds which list is
-    /// [`Axis::grants`](crate::Axis::grants)'s to say — no `executable` list, since nothing
-    /// in-process execs, but execute feeds `readable`.
+    /// whatever the spelling names now. Not even as a gate whose result is discarded:
+    /// a root replaced by a symlink then had the guard adopt the link's target (#212). Which
+    /// axis feeds which list is [`Axis::grants`](crate::Axis::grants)'s to say — no
+    /// `executable` list, since nothing in-process execs, but execute feeds `readable`.
     ///
     /// Infallible, and one dead root denies only itself: a root that has gone is already
     /// refused by the check, nothing resolving inside a path that does not resolve, so
@@ -173,9 +174,9 @@ impl FsGuard {
     /// (`reaches_plainly`): inside a confirmed root the caller could already enumerate the area,
     /// so "no such file" is honest; anywhere else `deny` answers, present and absent alike. The
     /// root is measured first, before any reason the leaf would name
-    /// (`context/decision-policy.md`). `failed` is the component resolution tripped
-    /// on — the parent for a write — and is named only on the granted path, already inside the
-    /// roots.
+    /// (`context/adr-0002-conceal-fs-guard-refusals.md`). `failed` is the component resolution
+    /// tripped on — the parent for a write — and is named only on the granted path, already
+    /// inside the roots.
     fn conceal_unless_granted(
         &self,
         requested: &Path,
@@ -1093,9 +1094,11 @@ struct Replacement {
 /// on. Lexical, not by nearest resolving ancestor, since a measurement after resolution is
 /// one the substitute chose. Two forms cover what one cannot: `starts_with` compares whole
 /// components, so `root/link/../..` names the root while collapsing out of it, while
-/// `other/../root` matches only once collapsed (`context/decision-policy.md`). The one
-/// measurement is both the error returned and the reason recorded, so the two cannot
-/// disagree (#212).
+/// `other/../root` matches only once collapsed (`context/adr-0002-conceal-fs-guard-refusals.md`).
+/// The collapse is skipped where it changes nothing, each candidate root costing an open and an
+/// `fstat`. The one measurement is both the error returned and the reason recorded, so the two
+/// cannot disagree (#212). Every site that can refuse asks this before it draws a reason from
+/// the resolution.
 fn moved_root(requested: &Path, roots: &[Root]) -> Option<Replacement> {
     let collapsed = collapsed(requested).filter(|form| form != requested);
 

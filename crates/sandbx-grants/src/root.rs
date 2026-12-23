@@ -23,9 +23,10 @@ use crate::PolicyError;
 /// `/` — because depth is not sensitivity: `/srv`, `/opt` and `/data` are ordinary project
 /// roots, a container's `/app` *is* the working directory, and `~/.ssh` is three levels down.
 /// A **denylist of dangerous children** (`/etc`, `/root`, `/proc`), whose first omission is
-/// silent — rejected for variable names in `context/decision-policy.md`; this list instead
-/// names the one place whose purpose is to hold other people's trees. A
-/// **subdirectory-of-`$HOME` rule**: `~/code/project` is the entire use case.
+/// silent — rejected for variable names in
+/// `context/adr-0005-environment-allowlist-by-name.md`; this list instead names the one place
+/// whose purpose is to hold other people's trees. A **subdirectory-of-`$HOME` rule**:
+/// `~/code/project` is the entire use case.
 ///
 /// Non-goal: a home root this does not list. `/srv/people`, autofs and `HOME=/tmp` with cwd
 /// `/home/other` all still derive. Consulting `/etc/passwd` does not fix it — the LDAP and
@@ -321,7 +322,8 @@ fn derive_owned(
 /// Joined here because the grant crosses to the helper in this form, so what it names cannot
 /// depend on where the helper stands. [`resolved`] cannot stand in — its walk bottoms out at
 /// the empty path, leaving a relative grant relative. An unreadable cwd refuses rather than
-/// standing in as nothing, which would match no owned path (#203).
+/// standing in as nothing, which would match no owned path (#203). `cwd` is an argument
+/// because the real one fails only in a deleted directory, which no test could pin.
 pub(crate) fn absolute(
     granted: &Path,
     cwd: &impl Fn() -> io::Result<PathBuf>,
@@ -341,8 +343,9 @@ pub(crate) fn absolute(
 /// A path [`resolved`] produced, or a [`VettedPath`]'s; those are the only ways to hold one.
 ///
 /// Every comparison below needs this form: one symlinked spelling reaches what the other is
-/// refused for, and a relative one reaches no owned path at all (#205). Not [`VettedPath`]
-/// alone, which canonicalizes and so cannot name a path whose leaf does not exist yet.
+/// refused for, and a relative one reaches no owned path at all (#205). A type, so a caller
+/// cannot skip it (#248). Not [`VettedPath`] alone, which canonicalizes and so cannot name a
+/// path whose leaf does not exist yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedPath(PathBuf);
 
@@ -392,7 +395,9 @@ pub(crate) fn bound_by_resolver(typed: &Path, granted: &Path) -> bool {
     sandbx_core::bound_by_resolver(typed) || sandbx_core::bound_by_resolver(granted)
 }
 
-/// The path in `owned` that `granted` reaches, if it reaches one.
+/// The path in `owned` that `granted` reaches, if it reaches one. Why that refuses, and why
+/// nothing here asks whether anything is stored there, is
+/// `context/adr-0016-refuse-grants-over-owned-paths.md`.
 ///
 /// Either direction, since Landlock rights cover a subtree. Both callers pass what they
 /// grant: vetting one spelling and granting another is the window this closes.

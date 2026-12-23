@@ -269,7 +269,7 @@ fn stored_messages(sent: &[RequestMessage]) -> Vec<Message> {
 ///
 /// Reasoning hits the `None` case but is unreachable today: `run_turn` already strips it.
 /// Kept because a signature has no replay value to a resumed conversation. See
-/// `context/decision-thinking-replay.md`.
+/// `context/adr-0020-replay-reasoning-within-turn.md`.
 fn stored_block(sent: &ContentBlock) -> Option<Content> {
     Some(match sent {
         ContentBlock::Text { text } => Content::Text { text: text.clone() },

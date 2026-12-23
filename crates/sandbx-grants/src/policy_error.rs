@@ -146,7 +146,7 @@ pub enum PolicyError {
     ///
     /// The five `Dns…` variants are each a shape that leaves a nameserver reachable, which
     /// answers for every name — so the allowlist bounds nothing.
-    /// `context/decision-port-allowlist.md`.
+    /// `context/adr-0015-resolve-names-through-hosts-file.md`.
     DnsWithResolverHint,
 
     /// `--allow-dns` was given alongside bare `--allow-network`.

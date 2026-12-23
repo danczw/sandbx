@@ -4,6 +4,9 @@
 //! process instead and asserts the *kernel* refuses it. Gated behind
 //! `--features sandbox-integration`: they need Landlock available (ABI 5, Linux 6.10+,
 //! enabled at boot).
+//!
+//! The four `enforcement*.rs` files carry the same `cfg`, so with the feature on all of them
+//! run and without it none compiles: `cargo test` never reports one as ignored.
 #![cfg(all(feature = "sandbox-integration", target_os = "linux"))]
 // Every `Command::new` below spawns the sandbox helper itself; the workspace ban exists
 // to stop code executing *around* the sandbox.

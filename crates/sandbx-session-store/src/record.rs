@@ -108,6 +108,8 @@ pub(crate) fn fold(path: &Path, body: &str) -> Result<Replayed, SessionError> {
                 end = body.rfind('\n').map_or(0, |newline| newline + 1);
                 break;
             }
+            // The parser's error kept, where `sandbx-auth` drops `toml`'s: `serde_json` quotes
+            // at most the offending token, never the line, and says which column.
             Err(source) => {
                 return Err(SessionError::Malformed {
                     path,

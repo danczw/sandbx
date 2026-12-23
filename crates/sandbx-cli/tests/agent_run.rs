@@ -192,6 +192,12 @@ fn the_credential_refusal_matches_one_exact_name() {
 
 /// Exists because `the_policy_matches_what_sandbox_run_derives` does not notice this
 /// refusal going away: a refusal is not a policy, and that test compares policies.
+///
+/// Mutation check: with the `if` in `AgentRun::policy` deleted, this fails, and so do
+/// `agent_run_refuses_the_harness_credential`, `the_refusal_lands_before_the_policy_is_derived`,
+/// and `cwd_policy.rs`'s `an_exported_credential_is_refused_too` and
+/// `the_credential_refusal_outranks_the_home_directory_refusal`. The last two take
+/// `--test cwd_policy` to see, cargo stopping at the first failing binary.
 #[test]
 fn a_divergence_between_the_run_subcommands_is_a_refusal() {
     let flags = ["--allow-read", "/usr", "--allow-env", "ANTHROPIC_API_KEY"];

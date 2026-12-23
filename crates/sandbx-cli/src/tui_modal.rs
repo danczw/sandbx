@@ -3,7 +3,7 @@
 //! What is asked, and what an answer means, are `agent_prompt.rs`'s; this is only where the
 //! question is drawn and the answer comes from. A gate cannot await, so it waits on the key
 //! thread `sandbx-tui-input` owns, which no task of the runtime feeds — the class
-//! `context/decision-approval-gate.md` allows a gate to block on.
+//! `context/adr-0010-approval-gate-before-spawn.md` allows a gate to block on.
 
 use sandbx_approval::{ApprovalDecision, ToolCall};
 use sandbx_tui_input::{Answers, Reply};

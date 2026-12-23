@@ -22,10 +22,12 @@ pub(crate) const DIR_OWNER_ONLY: u32 = 0o700;
 /// The bits that let somebody else write, which refuse a resume.
 ///
 /// Split from [`READABLE_BITS`], not shared with `sandbx-auth`'s `SHARED_BITS`: a leaked
-/// credential rotates and a conversation does not; see `context/decision-on-disk-state.md`.
+/// credential rotates and a conversation does not; see
+/// `context/adr-0012-on-disk-state-modes.md`.
 pub(crate) const WRITABLE_BITS: u32 = 0o022;
 
-/// The bits that let somebody else read, which resume and report.
+/// The bits that let somebody else read, which resume and report. No resume reads the
+/// execute bits (`0o011`), which only [`DIR_SHARED_BITS`] covers.
 pub(crate) const READABLE_BITS: u32 = 0o044;
 
 /// Every bit outside the owner's, which the root is narrowed to shed.
