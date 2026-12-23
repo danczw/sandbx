@@ -296,11 +296,13 @@ outright; the x32 ABI is refused wholesale.
   sandbx can read it.
 - **The audit trail shares stderr with the command, marked, not separated.**
   `sandbox-run` replays the command's stderr with every line behind `| ` and
-  each control or invisible character replaced, so a record is the one line
-  that starts with a digit and the command cannot move the cursor back over one
-  ([#551](https://github.com/danczw/sandbx/issues/551)). A log is protected
-  only where sandbx can see it: `2>&1 | tee run.log` hands sandbx a pipe, and a
-  hard link to the log inside a granted tree is not detected.
+  each control but tab, and each invisible character, replaced, so a record is
+  the one line that starts with a digit and the command cannot move the cursor
+  back over one ([#551](https://github.com/danczw/sandbx/issues/551)). Line
+  means a line of the stream: on a terminal a long line wraps, and the row it
+  wraps onto is unmarked, so judge the trail from a file or a `grep`. A log is
+  protected only where sandbx can see it: `2>&1 | tee run.log` hands sandbx a
+  pipe, and a hard link to the log inside a granted tree is not detected.
 - **The policy is visible to the command.** `/proc` inside the sandbox is the
   host's, not remounted for the PID namespace, so it shows host PIDs, and the
   supervisor's `cmdline` exposes the granted paths and allowlisted variable
