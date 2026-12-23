@@ -166,6 +166,25 @@ fn is_loopback_host(host: &str) -> bool {
     host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// The most of a non-2xx body kept. Anthropic's error envelope is a few hundred
+/// bytes; the cap is there so an endless body cannot exhaust memory (#550).
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+
+/// Reads at most [`MAX_ERROR_BODY_BYTES`] and drops the response, so the rest is
+/// never pulled off the wire. A read error ends it with what arrived. Lossy
+/// because the cut can land inside a UTF-8 sequence.
+async fn capped_text(mut response: reqwest::Response) -> String {
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        let room = MAX_ERROR_BODY_BYTES - body.len();
+        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if body.len() == MAX_ERROR_BODY_BYTES {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&body).into_owned()
+}
+
 /// 429 becomes [`ProviderError::RateLimited`], every other non-2xx
 /// [`ProviderError::ApiError`], parsed from the vendor's
 /// `{"type":"error","error":{...}}` envelope where present.
@@ -182,7 +201,7 @@ async fn map_error_response(
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_secs);
 
-    let body = response.text().await.unwrap_or_default();
+    let body = capped_text(response).await;
     let (kind, message) = match serde_json::from_str::<wire::RawApiErrorEnvelope>(&body) {
         Ok(envelope) => (envelope.error.kind, envelope.error.message),
         Err(_) => ("unknown_error".to_string(), body),

@@ -273,6 +273,31 @@ async fn a_400_is_reported_with_the_vendor_envelope() {
     }
 }
 
+/// A provider or intercepting middlebox could otherwise send an endless body into
+/// memory (#550). wiremock cannot stream forever, so 1 MiB stands in for it.
+#[tokio::test]
+async fn an_oversized_error_body_is_cut_at_64_kib() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("x".repeat(1024 * 1024)))
+        .mount(&server)
+        .await;
+
+    let client = client_for(&server);
+    let error = match client.stream_chat(a_request()).await {
+        Ok(_) => panic!("a 500 must be reported before any stream item"),
+        Err(error) => error,
+    };
+
+    match error {
+        ProviderError::ApiError { message, .. } => {
+            assert_eq!(message.len(), 64 * 1024, "the body past the cap is dropped");
+        }
+        other => panic!("expected ApiError, got {other:?}"),
+    }
+}
+
 /// 529 is Anthropic's "overloaded"; a `Retry-After` beside it does not make it `RateLimited`.
 #[tokio::test]
 async fn a_529_is_reported_with_its_status_and_kind() {
