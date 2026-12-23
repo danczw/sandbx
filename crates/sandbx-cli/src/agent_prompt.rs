@@ -593,7 +593,9 @@ impl<F: Write> Operator for Terminal<F> {
     fn ask(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
         // Refused rather than retried: EINTR needs a handler installed and this process
         // installs none, so a flush that failed will fail again — and asking anyway is
-        // asking over a queue that may already hold its own answer.
+        // asking over a queue that may already hold its own answer. Here as well as before
+        // each page: a call an earlier `a` covers is put on none, and must still not run once
+        // the terminal has gone.
         if discard_typeahead(&mut self.input).is_err() {
             return abort(UNCLEARED);
         }
