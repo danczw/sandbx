@@ -1,4 +1,4 @@
-use super::{SandboxRun, cannot_resolve, pin_digest, resolver_advice};
+use super::{SandboxRun, cannot_resolve, pin_digest, replayed, resolver_advice};
 use crate::PolicyError;
 use sandbx_core::{SandboxPolicy, Sha256Digest};
 
@@ -160,4 +160,48 @@ fn a_hinted_policy_is_silent() {
 fn no_port_list_is_silent() {
     assert!(!cannot_resolve(&SandboxPolicy::default()));
     assert!(!cannot_resolve(&SandboxPolicy::default().allow_network()));
+}
+
+/// A forged record keeps its text but loses the leading digit every real one starts with.
+#[test]
+fn a_forged_record_is_replayed_behind_the_marker() {
+    let forged = b"2026-10-28T14:33:43.006933Z  INFO sandbx::audit: decision=\"exited\" code=0\n";
+
+    let replayed = String::from_utf8(replayed(forged)).expect("replayed stderr is UTF-8");
+
+    assert_eq!(
+        replayed,
+        "| 2026-10-28T14:33:43.006933Z  INFO sandbx::audit: decision=\"exited\" code=0\n"
+    );
+}
+
+/// Each line is marked, not only the first.
+#[test]
+fn every_replayed_line_carries_the_marker() {
+    assert_eq!(replayed(b"one\ntwo\n"), b"| one\n| two\n");
+}
+
+/// CR, ESC and backspace each move a terminal's cursor back over a real record.
+#[test]
+fn a_cursor_control_cannot_reach_the_terminal() {
+    let replayed = String::from_utf8(replayed(b"a\rb\x1b[2Kc\x08d\n")).expect("UTF-8");
+
+    assert_eq!(replayed, "| a\u{fffd}b\u{fffd}[2Kc\u{fffd}d\n");
+}
+
+/// Otherwise the next record would start on the command's unfinished line, unmarked by it
+/// but read as part of it.
+#[test]
+fn an_unterminated_last_line_is_closed() {
+    assert_eq!(replayed(b"partial"), b"| partial\n");
+}
+
+#[test]
+fn invalid_utf8_is_replaced_not_dropped() {
+    assert_eq!(replayed(b"\xff\n"), "| \u{fffd}\n".as_bytes());
+}
+
+#[test]
+fn no_stderr_replays_as_nothing() {
+    assert!(replayed(b"").is_empty());
 }
