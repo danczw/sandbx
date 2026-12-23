@@ -189,8 +189,8 @@ fn who(stopped: Stopped) -> (i32, &'static str) {
     }
 }
 
-/// What became of `calls`, a sentence per fate any of them met. Which call meets which fate
-/// is `sandbx-turn`'s to decide, so no sentence says it of a tool the turn did not.
+/// A sentence per fate `calls` met, naming the tools that met it. None states which tool meets
+/// which fate, `sandbx-turn` alone deciding that.
 fn fates(calls: &[StoppedCall]) -> Vec<String> {
     let mut met: Vec<(CallFate, Vec<(&str, usize)>)> = Vec::new();
     for call in calls {
