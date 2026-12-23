@@ -33,7 +33,7 @@ through `SandboxedCommand`:
 | control | mechanism | covers |
 |---------|-----------|--------|
 | filesystem | Landlock, ABI 5 minimum, negotiated up to the newest ABI the kernel enforces *in full*, hard-required at that level | reads, writes, execution by path, granted separately |
-| entry point | SHA-256 over the descriptor the helper execs, when `--pin-sha256` names a digest | which file the one program sandbx executes is, not what it spawns: a rename or symlink swap after the hash cannot redirect the `execve`, a write to the same file can. A mismatch, a `#!` script, or a program granted execute but not read refuses the run before anything executes ([context/decision-helper-audit-channel.md](context/decision-helper-audit-channel.md)) |
+| entry point | SHA-256 over the descriptor the helper execs, when `--pin-sha256` names a digest | which file the one program sandbx executes is, not what it spawns: a rename or symlink swap after the hash cannot redirect the `execve`, a write to the same file can. A mismatch, a `#!` script, or a program granted execute but not read refuses the run before anything executes ([ADR-0011](context/adr-0011-pin-entry-point-by-digest.md)) |
 | network | an empty network namespace plus seccomp denial of every socket family but unix, IP and netlink; or, with a port allowlist, Landlock TCP port rules plus seccomp denial of UDP, raw sockets, non-TCP stream protocols, every family but unix and IP, `TCP_ULP` conversion, TCP Fast Open | IP egress, abstract unix sockets and families the netns does not isolate, such as vsock to the hypervisor, when network is withheld; IP connect and bind narrowed to the allowlisted TCP ports when granted per port |
 | name resolution | with `--allow-dns NAME`: a `hosts` resolved before the command starts, an `nsswitch.conf` with no `dns` source and a nameserver-less `resolv.conf`, bind-mounted read-only over `/etc` | which names the system resolver (the glibc or musl stub, reading `nsswitch.conf` and `resolv.conf`) returns, not which hosts are reachable; there an unlisted name fails at once, with no nameserver left to ask. A resolver of the command's own, such as DNS over HTTPS or TLS on an allowlisted port, resolves any name. See *[What `--allow-dns` bounds](#what---allow-dns-bounds)* |
 | unix sockets | seccomp-bpf on `socket(AF_UNIX)` and a connectionless `socketpair(AF_UNIX)`; Landlock `ResolveUnix` on granted paths from ABI V9 (Linux 7.1) | whether the command may open a unix socket reaching outside itself: one boolean, never a chosen path. A connected `socketpair` is allowed, both halves inside. Which socket it may dial is bounded at V9 only |
@@ -66,7 +66,7 @@ through `SandboxedCommand`:
 
 Mechanism and reasons:
 [context/guide-sandboxing.md](context/guide-sandboxing.md) and
-[context/decision-port-allowlist.md](context/decision-port-allowlist.md).
+[ADR-0015](context/adr-0015-resolve-names-through-hosts-file.md).
 
 ### The syscall denylist
 
@@ -103,7 +103,7 @@ outright; the x32 ABI is refused wholesale.
   `allow_read_execute` grants both; nothing else grants execute. The CLI pairs
   read with every `--allow-write`. The mapping is pinned by tests CI runs on
   x86_64, aarch64 and the static-musl target the release ships
-  ([context/decision-policy.md](context/decision-policy.md),
+  ([ADR-0003](context/adr-0003-one-axis-table.md),
   [context/guide-ci.md](context/guide-ci.md)).
 - **What sandbx keeps for itself is out of a grant's reach.** The CLI refuses a
   path grant reaching the session transcripts, the credential file, or the
@@ -118,14 +118,15 @@ outright; the x32 ABI is refused wholesale.
   automount not yet triggered is not seen
   ([#561](https://github.com/danczw/sandbx/issues/561)). sandbx clears its own
   dumpable flag, so `/proc/<harness-pid>/environ` is refused even to your uid
-  ([context/decision-policy.md](context/decision-policy.md#what-the-harness-does-when-a-grant-covers-something-it-owns)).
+  ([ADR-0016](context/adr-0016-refuse-grants-over-owned-paths.md),
+  [ADR-0017](context/adr-0017-conceal-harness-process.md)).
 - **The path a grant was vetted as is the path the kernel is told about.** Each
   grant carries the `(dev, ino)` the harness vetted. The helper refuses the run
   unless each rule's descriptor reads back as the granted spelling and that
   pair, and `FsGuard` re-checks the root on every access. A granted directory
   replaced by `rename(2)` is refused; a granted name that became a symlink is a
   root to neither layer, though both follow it
-  ([context/decision-policy.md](context/decision-policy.md)).
+  ([ADR-0018](context/adr-0018-pin-grants-to-vetted-object.md)).
 
 ## What sandbx does *not* claim
 
@@ -165,7 +166,7 @@ outright; the x32 ABI is refused wholesale.
   then passes both layers. Beneath a held descriptor this fools the verdict, not
   the access; on the by-path fallback it fools both. It takes write access to
   the root's parent
-  ([context/decision-policy.md](context/decision-policy.md#a-grant-names-an-object-not-a-name)).
+  ([ADR-0018](context/adr-0018-pin-grants-to-vetted-object.md)).
 - **Write access to a project tree is write access to what you run in it next.**
   `.git/hooks/*`, `.git/config`, `.cargo/config.toml`, `Makefile`,
   `package.json` scripts, `rust-toolchain`, or `sandbx` itself in a build tree
@@ -213,7 +214,9 @@ outright; the x32 ABI is refused wholesale.
   ([#265](https://github.com/danczw/sandbx/issues/265)). The model is told the
   granted roots as absolute host paths. Only the sandbox bounds where an
   approved tool reaches
-  ([context/decision-approval-gate.md](context/decision-approval-gate.md)).
+  ([ADR-0010](context/adr-0010-approval-gate-before-spawn.md),
+  [ADR-0019](context/adr-0019-per-call-consent-on-terminal.md),
+  [ADR-0021](context/adr-0021-lost-operator-ends-turn.md)).
 - **A saved session is a plaintext transcript on your disk.** `--session` stores
   prompts, replies, and every tool call's arguments and output as JSON lines
   under `$XDG_STATE_HOME/sandbx/sessions`, else
@@ -233,7 +236,7 @@ outright; the x32 ABI is refused wholesale.
   0.1.0-alpha.28 and nothing else. Path grants reaching the store are refused
   ([#173](https://github.com/danczw/sandbx/issues/173)); a copy or hard link of
   a transcript is not protected
-  ([context/decision-on-disk-state.md](context/decision-on-disk-state.md)).
+  ([ADR-0012](context/adr-0012-on-disk-state-modes.md)).
 - **Under `tui`, the audit trail on a terminal stderr is held in memory until
   the screen closes.** A signal that kills the process first (`SIGTERM`,
   `SIGQUIT`, `SIGKILL`, `SIGHUP`) loses all of it. Redirect stderr to a file
@@ -271,7 +274,8 @@ outright; the x32 ABI is refused wholesale.
   the host's abstract unix sockets sit behind only the `AF_UNIX` denial, which
   `--allow-unix-sockets` lifts. `bind` is refused on every unlisted port,
   `bind(0)` included
-  ([context/decision-port-allowlist.md](context/decision-port-allowlist.md)).
+  ([ADR-0009](context/adr-0009-tcp-only-under-port-allowlist.md),
+  [ADR-0014](context/adr-0014-no-per-host-egress.md)).
 - **Unix sockets are all-or-nothing.** `--allow-unix-sockets` grants every
   pathname socket the command can reach: an ssh-agent, a docker socket, the
   session bus. Below Landlock ABI V9 (Linux 7.1) a hardcoded `/run/docker.sock`
@@ -279,7 +283,7 @@ outright; the x32 ABI is refused wholesale.
   only on granted paths.
 - **A variable you pass through is passed in full**, verbatim, to the command
   and everything it spawns; no redaction or per-tool scoping
-  ([context/decision-credentials.md](context/decision-credentials.md)). The one
+  ([ADR-0013](context/adr-0013-no-tool-credential-broker.md)). The one
   exception: the agent subcommands refuse `--allow-env ANTHROPIC_API_KEY`, by
   that name only, against operator mistakes; `sandbox-run` passes it. An
   exported key sits in the harness's environment, whose `/proc` entry sandbx
@@ -317,7 +321,7 @@ outright; the x32 ABI is refused wholesale.
   `no_new_privs` set, no capability can be raised. The audit channel's write end
   is the helper's fd 0, so a policy granting write over `/proc` exposes it: do
   not grant one
-  ([context/decision-helper-audit-channel.md](context/decision-helper-audit-channel.md)).
+  ([ADR-0008](context/adr-0008-helper-audit-over-stdin.md)).
 - **Denying `memfd_create` does not stop a descriptor being executed.** One
   obtained another way runs through `/proc/self/fd/N`. Landlock's execute rules
   bound a file on a mounted filesystem; a memfd lives on an internal mount
