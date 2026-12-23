@@ -7,7 +7,7 @@
 use sandbx_event::AgentEvent;
 use sandbx_text::{invisible, line_separator};
 
-use crate::view::{GUTTER_MARK, Page, drawable, scrolled};
+use crate::view::{GUTTER_MARK, Page, Shown, drawable, scrolled, shown};
 
 /// What one block of the transcript is, which is also how the view colours it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,9 +157,16 @@ impl Transcript {
     }
 
     /// Show `line` under the question, where the pane has room for it, and leave the
-    /// question where it is scrolled to.
+    /// question where it is scrolled to: at its end still, if it was there.
     pub fn hint(&mut self, line: &str) {
+        let ended = shown(self, self.place.width, self.place.height) == Shown::End;
         self.hint = Some(spelled(line));
+        // The hint takes its rows from the page, and the last are the choices it is about.
+        // Here and not wherever the end is near: a page turned under a hint would then skip
+        // to the end past rows never drawn.
+        if ended {
+            self.place.top = usize::MAX;
+        }
     }
 
     /// Scroll the question by a page of a pane `width` by `height`. Nothing to do where the

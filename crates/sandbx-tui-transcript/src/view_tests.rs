@@ -666,3 +666,28 @@ fn a_hint_at_the_end_keeps_the_choices_on_screen() {
     assert_eq!(drawn[3], format!("{GUTTER}sandbx: too soon"));
     assert_eq!(shown(&transcript, 80, 6), Shown::End);
 }
+
+/// The hint takes rows from the page, several in a narrow pane: paging on under it must step
+/// by what is left, or rows go by undrawn and the end still counts as reached.
+#[test]
+fn paging_under_a_hint_draws_every_row() {
+    for total in 12..30 {
+        let mut transcript = tall(total);
+        transcript.hint("sandbx: that key came too soon to count");
+        let mut seen = Vec::new();
+
+        for _ in 0..50 {
+            seen.extend(rows(&transcript, 24, 12));
+            if shown(&transcript, 24, 12) == Shown::End {
+                break;
+            }
+            transcript.scroll(Page::Down, 24, 12);
+        }
+
+        assert_eq!(shown(&transcript, 24, 12), Shown::End);
+        for n in 1..total {
+            let row = format!("{GUTTER}row {n}");
+            assert!(seen.contains(&row), "row {n} of {total} was never drawn");
+        }
+    }
+}

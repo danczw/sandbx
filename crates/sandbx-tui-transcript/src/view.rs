@@ -184,8 +184,7 @@ impl Dock {
         // Measured with every number at its longest, so a page is the same height wherever
         // it stands.
         let (_, which_rows) = measured(&which(total, total, total), width);
-        let page = room.checked_sub(which_rows).filter(|rows| *rows > 0)?;
-        let mut visible = page;
+        let mut visible = room.checked_sub(which_rows).filter(|rows| *rows > 0)?;
         let hint = hint.filter(|(_, rows)| *rows < visible);
         visible -= hint.as_ref().map_or(0, |(_, rows)| *rows);
 
@@ -198,14 +197,7 @@ impl Dock {
             under: Vec::new(),
         };
         if (place.width, place.height) == (width, height) {
-            // At the end the hint pushes the page down, not the last rows off it: those are
-            // the choices the hint is about.
-            let ended = place.top + usize::from(page) >= total;
-            dock.top = if ended {
-                dock.last_top()
-            } else {
-                place.top.min(dock.last_top())
-            };
+            dock.top = place.top.min(dock.last_top());
         }
         let which = which(
             dock.top + 1,
