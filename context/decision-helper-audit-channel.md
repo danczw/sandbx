@@ -169,17 +169,19 @@ helper's own `sandbx: sandbox helper failed: ` comes back off as it is lifted: t
 relayed error is a `Display` that a caller prefixes again, and
 `HELPER_FAILURE_PREFIX` is a const so the writer and the stripper cannot drift.
 
-**The command's stderr is the other way onto the trail.** `sandbox-run` replays
-it onto the stream the records are written on, so a raw replay would let the
-command print a record of its own, or move the cursor back over a real one on a
-terminal (#551). Each line goes out behind `| ` with every control but tab and
-every invisible character replaced (`replayed`); a record starts with its
-timestamp's digit, so no replayed line reads as one. Stdout gets the same where
-it is the same open object as stderr (`same_stream`, on `(dev, ino)`): a shared
-terminal or `&>` puts it beside the records too, while a stdout of its own stays
-untouched for the pipeline reading it. Marked rather than moved to a stream of
-its own: a second descriptor for the trail is an interface every caller would
-have to learn, and the marker closes the forgery without one.
+**The command's output is the other way onto the trail.** `sandbox-run` replays
+it onto the streams the records share, so a raw replay would let the command
+print a record of its own, or move the cursor back over a real one on a terminal
+(#551). Each line of stdout and stderr goes out behind `| ` with every control
+but tab and every invisible character replaced (`replayed`); a record starts
+with its timestamp's digit, so no replayed line reads as one. Stdout is marked
+by default, not only where it is stderr's own object: `ssh` and `docker` without
+`-t`, and CI runners, hand sandbx two pipes and merge them after it, where no
+`(dev, ino)` comparison can see. `--raw-stdout` is the opt-out for a pipeline
+that needs the bytes, and `same_stream` still marks a stdout that is stderr's
+own terminal, file or pipe. Marked rather than moved to a stream of its own: a
+second descriptor for the trail is an interface every caller would have to
+learn, and the marker closes the forgery without one.
 
 `HelperRefusal` is a *subset* of what `SandboxError::label` can return, not all of
 it, and the ones it leaves out are the point: `timeout`, `spawn_failed`,

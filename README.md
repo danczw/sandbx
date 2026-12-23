@@ -150,11 +150,12 @@ otherwise look like a command that ran and exited 1. The set is exhaustive, from
 hardening step included, is documented on `AuditEvent` in
 [crates/sandbx-core/src/audit_event.rs](crates/sandbx-core/src/audit_event.rs).
 
-Metadata only, never a command's output, and never on stdout. The command's
-stdout is forwarded untouched, unless it shares stderr's terminal, file or pipe,
-as under `&>`; there it is marked like its stderr, which follows the run, each
-line behind `| ` with control characters but tab replaced, so a record is the
-one line starting with a digit. For the record alone,
+Metadata only, never a command's output, and never on stdout. The command's own
+output follows the run, each line of stdout and stderr behind `| ` with control
+characters but tab replaced, so a record is the one line starting with a digit
+wherever the two streams end up; `--raw-stdout` forwards stdout untouched for a
+pipeline that needs its bytes, except where stdout is stderr's own terminal,
+file or pipe. For the record alone,
 `2>&1 >/dev/null | grep '^[0-9].*sandbx::audit:'`; a plain `2>/dev/null`
 discards the command's own stderr too, permission denials included. To keep it,
 `2>` a file outside every grant: one a grant reaches, `run.log` in the working
@@ -176,6 +177,7 @@ directory of a no-flag run included, refuses the run.
 | `--allow-dns NAME`   | let `NAME` resolve and nothing else. Grants no path and no port. Repeatable |
 | `--dns-over-tcp`     | ask glibc's stub resolver to use TCP, via `RES_OPTIONS=use-vc`. Allowlists no port. Not with `--allow-dns` |
 | `--timeout SECONDS`  | kill the command, and every process it spawned, past that. Unset: no limit |
+| `--raw-stdout`       | forward the command's stdout as written, not marked `| ` per line. Grants nothing; where stdout is stderr's own stream it is marked anyway |
 
 ### Resolving a name
 
