@@ -217,11 +217,15 @@ fn nsswitch_body(host: &str) -> String {
     body
 }
 
-/// The database an `nsswitch.conf` line configures: the name before its first colon, as glibc
-/// reads it. `None` for a comment, and for a line configuring nothing.
+/// The database an `nsswitch.conf` line configures, as glibc's `nss_database.c` reads it: the
+/// name ends at whitespace or `:`, so `hosts files dns` configures `hosts` with no colon at
+/// all. `char::is_whitespace`, not `is_ascii_whitespace`, because only the first covers `\v`,
+/// which glibc's `isspace` matches. `None` for a comment, and for a line configuring nothing.
 fn database(line: &str) -> Option<&str> {
-    let (name, _) = line.split_once(':')?;
-    let name = name.trim();
+    let name = line
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || c == ':')
+        .next()?;
 
     (!name.is_empty() && !name.starts_with('#')).then_some(name)
 }
