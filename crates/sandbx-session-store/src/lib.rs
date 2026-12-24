@@ -10,7 +10,8 @@
 //!
 //! `session` is the store and an open transcript, `history` what a turn is checked against
 //! and added to, `record` the line format, `shape` what a legal history looks like, `vet`
-//! who may read the files. Spans and not links: a crate `//!` may not link a private item.
+//! which modes refuse a resume; `sandbx-owned-files` opens and checks the files. Spans and
+//! not links: a crate `//!` may not link a private item.
 
 mod history;
 mod record;

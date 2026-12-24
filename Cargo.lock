@@ -1881,6 +1881,7 @@ name = "sandbx-session-store"
 version = "0.1.0-alpha.28"
 dependencies = [
  "nix",
+ "sandbx-owned-files",
  "sandbx-session-error",
  "sandbx-session-id",
  "sandbx-session-message",

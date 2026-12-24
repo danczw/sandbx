@@ -8,7 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-nix = { version = "0.31.3", default-features = false, features = ["fs", "user"] }
+nix = { version = "0.31.3", default-features = false, features = ["fs"] }
+sandbx-owned-files = { path = "../sandbx-owned-files" }
 sandbx-session-error = { path = "../sandbx-session-error" }
 sandbx-session-id = { path = "../sandbx-session-id" }
 sandbx-session-message = { path = "../sandbx-session-message" }

@@ -5,14 +5,14 @@
 //! prefix, so every operation reads the whole file or writes to its end, `resume` cutting
 //! no more than a torn last line from it.
 
-use std::fs::{DirBuilder, File, Permissions};
+use std::fs::File;
 use std::io;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg, OFlag};
+use sandbx_owned_files::{OwnedDir, mode_of};
 use sandbx_session_error::SessionError;
 use sandbx_session_id::{SessionId, clock_millis};
 use sandbx_session_message::{CompletedTurn, Message, TurnStop, Usage};
@@ -20,10 +20,7 @@ use sandbx_session_message::{CompletedTurn, Message, TurnStop, Usage};
 use crate::history::History;
 use crate::record::{Header, Record, Replayed, VERSION, fold};
 use crate::shape::{alternating, answers_only, opens, resumable};
-use crate::vet::{
-    DIR_OWNER_ONLY, DIR_SHARED_BITS, READABLE_BITS, WRITABLE_BITS, open_at, open_nofollow,
-    ownership,
-};
+use crate::vet::{READABLE_BITS, WRITABLE_BITS, session_error};
 
 /// How many ids to try before concluding the clock is stuck, two sessions starting in
 /// the same millisecond being ordinary.
@@ -53,22 +50,15 @@ impl SessionStore {
     /// `O_EXCL` is what makes the id unique: the filesystem, not a prior check,
     /// decides whether the name was free.
     pub fn create(&self) -> Result<Session, SessionError> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(DIR_OWNER_ONLY)
-            .create(&self.root)
-            .map_err(|source| SessionError::Io {
-                path: self.root.clone(),
-                source,
-            })?;
-        let directory = self.narrow_root()?;
+        // Narrowed where it is wide, not refused: nothing is in it yet.
+        let directory = OwnedDir::create(&self.root).map_err(session_error)?;
         let create = OFlag::O_WRONLY | OFlag::O_APPEND | OFlag::O_CREAT | OFlag::O_EXCL;
 
         for attempt in 0..ATTEMPTS {
             let id = SessionId::from_clock(attempt)?;
             let TranscriptPath { name, path } = self.transcript(&id);
 
-            match open_at(&directory, &name, &path, create) {
+            match directory.file(&name, create).map_err(session_error) {
                 Ok(file) => {
                     let file = hold(file, &path)?;
                     let mut session = Session {
@@ -116,8 +106,10 @@ impl SessionStore {
             }
             other => other,
         };
-        let directory = open_nofollow(&self.root).map_err(absent)?;
-        let mode = ownership(&directory, &self.root)?;
+        let directory = OwnedDir::open(&self.root)
+            .map_err(session_error)
+            .map_err(absent)?;
+        let mode = directory.mode().map_err(session_error)?;
         if mode & WRITABLE_BITS != 0 {
             return Err(SessionError::DirWritable {
                 path: self.root.clone(),
@@ -125,8 +117,11 @@ impl SessionStore {
             });
         }
 
-        let mut file = open_at(&directory, &name, &path, OFlag::O_RDONLY).map_err(absent)?;
-        let mode = ownership(&file, &path)?;
+        let mut file = directory
+            .file(&name, OFlag::O_RDONLY)
+            .map_err(session_error)
+            .map_err(absent)?;
+        let mode = mode_of(&file, &path).map_err(session_error)?;
         if mode & WRITABLE_BITS != 0 {
             return Err(SessionError::Writable { path, mode });
         }
@@ -134,7 +129,9 @@ impl SessionStore {
 
         // Held before the read, so the history replayed and the tail mended are ones no
         // other run is appending to.
-        let writer = open_at(&directory, &name, &path, OFlag::O_WRONLY | OFlag::O_APPEND)?;
+        let writer = directory
+            .file(&name, OFlag::O_WRONLY | OFlag::O_APPEND)
+            .map_err(session_error)?;
         let mut writer = hold(writer, &path)?;
 
         let mut bytes = Vec::new();
@@ -176,29 +173,6 @@ impl SessionStore {
             shared_read,
             torn: false,
         })
-    }
-
-    /// Bring the root down to `0700`, refusing one somebody else owns.
-    ///
-    /// `DirBuilderExt::mode` is ignored for a directory that already exists, so a widened
-    /// `sessions/` would stay wide. Narrowed, not refused: nothing is in it yet. Returns the
-    /// vetted descriptor, for the transcript to be created through.
-    fn narrow_root(&self) -> Result<File, SessionError> {
-        let directory = open_nofollow(&self.root)?;
-        let mode = ownership(&directory, &self.root)?;
-        if mode & DIR_SHARED_BITS == 0 {
-            return Ok(directory);
-        }
-
-        // `fchmod` on the descriptor just stat'd, not `chmod` by path, so the directory
-        // narrowed is the one vetted.
-        directory
-            .set_permissions(Permissions::from_mode(DIR_OWNER_ONLY))
-            .map_err(|source| SessionError::Io {
-                path: self.root.clone(),
-                source,
-            })?;
-        Ok(directory)
     }
 
     /// The transcript an id names, in the root and as a path. No check of its own: a

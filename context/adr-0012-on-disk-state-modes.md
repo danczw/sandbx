@@ -23,7 +23,7 @@ Two roots, each created `0700` with its files `0600`:
 | Root | Holds | Owner |
 |---|---|---|
 | `$XDG_CONFIG_HOME/sandbx/`, else `~/.config/sandbx/` | `credentials.toml` | `sandbx-auth` |
-| `$XDG_STATE_HOME/sandbx/sessions/`, else `~/.local/state/sandbx/sessions/` | `<id>.jsonl`, one per session | named by `sandbx-session-paths`, created and vetted by `sandbx-session-store` |
+| `$XDG_STATE_HOME/sandbx/sessions/`, else `~/.local/state/sandbx/sessions/` | `<id>.jsonl`, one per session | named by `sandbx-session-paths`, created and vetted by `sandbx-session-store` through `sandbx-owned-files` |
 
 Neither is ever resolved against the working directory. A relative `$XDG_*_HOME`
 falls back to `$HOME`, `$HOME` must be absolute, and neither being absolute is
@@ -39,6 +39,10 @@ The mode rule differs between the two:
 
 `sandbx-session-store` names `WRITABLE_BITS` and `READABLE_BITS` separately
 where `sandbx-auth` has one `SHARED_BITS`. Do not unify them.
+
+The session store's link, descriptor and owner checks are `sandbx-owned-files`'
+(#594), which leaves the mode rule to its caller. `sandbx-auth` keeps its own,
+since it follows a link that crate refuses.
 
 Both stores follow the same checks around that rule:
 
@@ -110,8 +114,12 @@ would protect. At resume time it holds the transcript about to be replayed.
   `a_readable_transcript_resumes_and_reports`,
   `a_symlinked_transcript_is_refused`,
   `a_symlinked_root_is_refused_not_narrowed` and
-  `a_directory_that_already_existed_wide_is_narrowed`. No test drives the
-  foreign-owner refusal, which needs a second uid.
+  `a_directory_that_already_existed_wide_is_narrowed`.
+- `sandbx-owned-files/tests/owned_dir.rs`:
+  `a_directory_another_user_owns_is_refused`,
+  `a_file_another_user_owns_is_refused` and
+  `a_directory_swapped_after_it_was_opened_is_not_read`. No test drives real and
+  effective uids that differ, which needs a setuid launch.
 - `sandbx-auth`'s `store_tests.rs`: `a_group_readable_file_is_refused_not_read`,
   `a_shared_directory_is_refused_even_at_mode_600`,
   `a_symlink_is_vetted_where_it_points_not_where_it_sits` and
