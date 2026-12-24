@@ -1,0 +1,39 @@
+pub mod sandbx_owned_files
+pub enum sandbx_owned_files::OwnedFileError
+pub sandbx_owned_files::OwnedFileError::ForeignOwner
+pub sandbx_owned_files::OwnedFileError::ForeignOwner::path: std::path::PathBuf
+pub sandbx_owned_files::OwnedFileError::ForeignOwner::uid: u32
+pub sandbx_owned_files::OwnedFileError::Io
+pub sandbx_owned_files::OwnedFileError::Io::path: std::path::PathBuf
+pub sandbx_owned_files::OwnedFileError::Io::source: core::io::error::Error
+pub sandbx_owned_files::OwnedFileError::Symlink
+pub sandbx_owned_files::OwnedFileError::Symlink::path: std::path::PathBuf
+impl core::error::Error for sandbx_owned_files::OwnedFileError
+pub fn sandbx_owned_files::OwnedFileError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for sandbx_owned_files::OwnedFileError
+pub fn sandbx_owned_files::OwnedFileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for sandbx_owned_files::OwnedFileError
+pub fn sandbx_owned_files::OwnedFileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for sandbx_owned_files::OwnedFileError
+impl core::marker::Send for sandbx_owned_files::OwnedFileError
+impl core::marker::Sync for sandbx_owned_files::OwnedFileError
+impl core::marker::Unpin for sandbx_owned_files::OwnedFileError
+impl core::marker::UnsafeUnpin for sandbx_owned_files::OwnedFileError
+impl !core::panic::unwind_safe::RefUnwindSafe for sandbx_owned_files::OwnedFileError
+impl !core::panic::unwind_safe::UnwindSafe for sandbx_owned_files::OwnedFileError
+pub struct sandbx_owned_files::OwnedDir
+impl sandbx_owned_files::OwnedDir
+pub fn sandbx_owned_files::OwnedDir::create(&std::path::Path) -> core::result::Result<Self, sandbx_owned_files::OwnedFileError>
+pub fn sandbx_owned_files::OwnedDir::file(&self, &str, nix::fcntl::OFlag) -> core::result::Result<std::fs::File, sandbx_owned_files::OwnedFileError>
+pub fn sandbx_owned_files::OwnedDir::mode(&self) -> core::result::Result<u32, sandbx_owned_files::OwnedFileError>
+pub fn sandbx_owned_files::OwnedDir::open(&std::path::Path) -> core::result::Result<Self, sandbx_owned_files::OwnedFileError>
+impl core::fmt::Debug for sandbx_owned_files::OwnedDir
+pub fn sandbx_owned_files::OwnedDir::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for sandbx_owned_files::OwnedDir
+impl core::marker::Send for sandbx_owned_files::OwnedDir
+impl core::marker::Sync for sandbx_owned_files::OwnedDir
+impl core::marker::Unpin for sandbx_owned_files::OwnedDir
+impl core::marker::UnsafeUnpin for sandbx_owned_files::OwnedDir
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_owned_files::OwnedDir
+impl core::panic::unwind_safe::UnwindSafe for sandbx_owned_files::OwnedDir
+pub fn sandbx_owned_files::mode_of(&std::fs::File, &std::path::Path) -> core::result::Result<u32, sandbx_owned_files::OwnedFileError>

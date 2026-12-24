@@ -1791,6 +1791,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sandbx-owned-files"
+version = "0.1.0-alpha.28"
+dependencies = [
+ "nix",
+ "tempfile",
+]
+
+[[package]]
 name = "sandbx-prompt"
 version = "0.1.0-alpha.28"
 dependencies = [
