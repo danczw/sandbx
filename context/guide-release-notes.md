@@ -67,10 +67,11 @@ not.
 
 ## The budget
 
-Three paragraphs, thirty lines, no headings and no bullets. The checker enforces
-all of it. Anything longer belongs in `context/` or on an issue, linked from
-the prose. A paragraph break is a change of subject, not a way to spend the
-allowance: two that share one are one paragraph.
+Three paragraphs, thirty lines, and prose alone: no headings, bullets, quotes,
+code blocks or tables. The checker enforces all of it. Anything longer belongs
+in `context/` or on an issue, linked from the prose. A paragraph break is a
+change of subject, not a way to spend the allowance: two that share one are one
+paragraph.
 
 Thirty is a ceiling, not a target, and the shortest notes that carry every claim
 are the best ones. A reader who stops after the first sentence must not be
