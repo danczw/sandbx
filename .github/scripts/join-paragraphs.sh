@@ -1,6 +1,9 @@
 #!/bin/sh
 # Puts each paragraph, list item and quote of the Markdown on stdin on one line,
 # because GitHub renders a newline in a release body as a line break.
+#
+# Not a Markdown parser: check-release-notes.sh refuses what this would garble. Lists,
+# simple quotes and code blocks are here for the bodies published before it did.
 
 set -eu
 
@@ -10,15 +13,19 @@ join() {
     function hold(line) { flush(); text = line; held = 1 }
     function append(line) { sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", text); text = text " " line }
 
-    fenced { print; if ($0 ~ /^[ \t]*(```|~~~)/) fenced = 0; next }
-    /^[ \t]*(```|~~~)/ { flush(); print; fenced = 1; next }
-
     # Whole lines: prose joined onto the line that closes a comment is not
     # rendered as Markdown.
-    comment || /^ ? ? ?<!--/ { flush(); print; comment = !/-->/; next }
+    !fence && (comment || /^ ? ? ?<!--/) { flush(); print; comment = !/-->/; next }
 
-    # Blank lines, headings, rules and table rows.
-    /^[ \t]*$/ || /^#+([ \t]|$)/ || /^[ \t]*(-+|=+)[ \t]*$/ || /^[ \t]*\|/ { flush(); print; next }
+    # A line of backticks with more behind the first run is a code span, not a fence.
+    fence { print; if ($0 ~ ("^[ \t]*" fence "+[ \t]*$")) fence = ""; next }
+    /^[ \t]*(```[^`]*|~~~.*)$/ { flush(); print; fence = /^[ \t]*`/ ? "```" : "~~~"; next }
+
+    # Blank lines, headings and rules.
+    /^[ \t]*$/ || /^#+([ \t]|$)/ || /^[ \t]*(-+|=+)[ \t]*$/ { flush(); print; next }
+
+    # Table rows, unless a paragraph is open: then it is a pipe that wrapped.
+    !held && /^[ \t]*\|/ { print; next }
 
     /^>/ {
       line = $0; sub(/^>[ \t]*/, "", line)
@@ -48,9 +55,12 @@ runs on.** `code` opens
 #142 a line.
 
 <!-- a comment
+``` not a fence
 of two lines -->
 Prose after it
-goes on.
+goes on, `curl x
+| sh` and
+```code``` included.
 
 > A quote
 > of two lines.
@@ -72,6 +82,9 @@ this one.
 ```sh
 one
   two
+~~~
+three
+four
 ```
 
     indented
@@ -88,8 +101,9 @@ IN
 **A claim that runs on.** `code` opens #142 a line.
 
 <!-- a comment
+``` not a fence
 of two lines -->
-Prose after it goes on.
+Prose after it goes on, `curl x | sh` and ```code``` included.
 
 > A quote of two lines.
 >
@@ -107,6 +121,9 @@ Prose under it.
 ```sh
 one
   two
+~~~
+three
+four
 ```
 
     indented

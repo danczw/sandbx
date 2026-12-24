@@ -45,6 +45,12 @@ printf '%s\n' "$body" \
 printf '%s\n' "$body" | grep -qE '^[[:space:]]*(={2,}|-{2,})[[:space:]]*$' \
   && fail "has a setext heading; keep it to prose"
 
+# Quotes, code blocks, raw HTML, link definitions, rules and tables, which
+# join-paragraphs.sh would run together.
+printf '%s\n' "$body" \
+  | grep -qE '^[[:space:]]*(>|```|~~~|</?[A-Za-z]|\[[^]]+\]:|([*_][[:space:]]*){3,}$|[|:-][-|:[:space:]]*-[-|:[:space:]]*$)' \
+  && fail "has a quote, code block, HTML, link definition, rule or table; keep it to prose"
+
 # Physical lines, blanks included: counting only non-blank ones would let blank
 # padding pass a file of any length.
 trimmed="$(printf '%s\n' "$body" | awk '
