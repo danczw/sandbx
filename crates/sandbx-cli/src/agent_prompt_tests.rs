@@ -310,10 +310,10 @@ fn drawn_rows(lines: &[String], columns: usize) -> usize {
             let mut rows = 1;
             let mut at = 0;
             for c in line.chars() {
-                let width = if ('\u{4e00}'..='\u{9fff}').contains(&c) {
-                    2
-                } else {
-                    1
+                let width = match c {
+                    '\u{4e00}'..='\u{9fff}' => 2,
+                    '\u{17d8}' => 3,
+                    _ => 1,
                 };
                 if at + width > columns {
                     rows += 1;
@@ -331,7 +331,7 @@ fn drawn_rows(lines: &[String], columns: usize) -> usize {
 #[test]
 fn every_page_fits_the_window_and_loses_nothing() {
     let window = |columns, rows| Window { columns, rows };
-    for text in ["x", "\t", "\\", "語", "a語\n"] {
+    for text in ["x", "\t", "\\", "語", "\u{17d8}", "a語\n"] {
         // More than the largest window below holds.
         let long = text.repeat(LONG * 3);
         let input = serde_json::json!({ "path": "/work/a", "old": long, "new": long });
@@ -976,4 +976,72 @@ fn an_account_resets_only_where_that_renders() {
         account(Device::Redirected, ACCOUNT),
         "sandbx: write /work/out.rs — ran\n"
     );
+}
+
+/// A yes typed after a resize is to a page cut for the old window, whose head may be off the
+/// screen: the pages start over instead.
+#[test]
+fn a_yes_after_a_resize_is_not_taken() {
+    let input = serde_json::json!({ "path": "/work/a", "content": "short" });
+    for answer in ["y", "a"] {
+        let mut asked = 0;
+
+        let decision = Consent::new().ask(
+            ToolCall {
+                tool: BuiltinTool::Write,
+                id: "call_1",
+                input: &input,
+            },
+            &mut Cursor::new(format!("{answer}\nn\n").into_bytes()),
+            &mut Vec::new(),
+            |_| {
+                asked += 1;
+                Ok(Window {
+                    rows: if asked == 1 { 24 } else { 12 },
+                    ..SCREEN
+                })
+            },
+        );
+
+        assert_eq!(
+            decision,
+            ApprovalDecision::Deny {
+                reason: REFUSED.to_owned()
+            },
+            "`{answer}` was taken"
+        );
+    }
+}
+
+/// A piped answer drawn on this terminal can land between two writes, so the reset and the
+/// page it covers go out as one.
+#[test]
+fn a_page_goes_out_in_one_write() {
+    struct Writes(Vec<String>);
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(String::from_utf8_lossy(bytes).into_owned());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let input = serde_json::json!({ "path": "/work/a", "content": "short" });
+    let mut out = Writes(Vec::new());
+
+    Consent::new().ask(
+        ToolCall {
+            tool: BuiltinTool::Write,
+            id: "call_1",
+            input: &input,
+        },
+        &mut Cursor::new(b"n\n".as_slice()),
+        &mut out,
+        |_| Ok(SCREEN),
+    );
+
+    assert_eq!(out.0.len(), 1, "{:?}", out.0);
+    assert!(out.0[0].starts_with(RESET));
 }
