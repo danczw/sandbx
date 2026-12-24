@@ -13,6 +13,9 @@ join() {
     function hold(line) { flush(); text = line; held = 1 }
     function append(line) { sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", text); text = text " " line }
 
+    # A body edited on the web comes back with CRLF, and a lone CR is not a blank line.
+    { sub(/\r$/, "") }
+
     # Whole lines: prose joined onto the line that closes a comment is not
     # rendered as Markdown.
     !fence && (comment || /^ ? ? ?<!--/) { flush(); print; comment = !/-->/; next }
@@ -141,6 +144,8 @@ WANT
     || { echo "::error::the joined text is not what was wanted"; return 1; }
   "$0" < "$dir/got" | diff -u "$dir/got" - \
     || { echo "::error::joining twice changes the text"; return 1; }
+  awk '{ printf "%s\r\n", $0 }' "$dir/in" | "$0" | diff -u "$dir/want" - \
+    || { echo "::error::CRLF input is joined differently"; return 1; }
 }
 
 case "${1-}" in
