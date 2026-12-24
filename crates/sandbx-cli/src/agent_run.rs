@@ -286,7 +286,6 @@ impl AgentRun {
         .await
     }
 
-    /// The tools this run may use.
     pub(super) fn tool_set(&self) -> ToolSet {
         ToolSet::from_flag(self.allow_tool.as_deref())
     }

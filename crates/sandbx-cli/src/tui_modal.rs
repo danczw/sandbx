@@ -1,9 +1,9 @@
 //! `--approve call` under `tui`: the question asked on the screen that took the terminal.
 //!
 //! What is asked is `agent_prompt.rs`'s, and what an answer means `agent_gate.rs`'s; this is
-//! only where the question is drawn and the answer comes from. A gate cannot await, so it waits on the key
-//! thread `sandbx-tui-input` owns, which no task of the runtime feeds — the class
-//! `context/adr-0010-approval-gate-before-spawn.md` allows a gate to block on.
+//! only where the question is drawn and the answer comes from. A gate cannot await, so it
+//! waits on the key thread `sandbx-tui-input` owns, which no task of the runtime feeds — the
+//! class `context/adr-0010-approval-gate-before-spawn.md` allows a gate to block on.
 
 use sandbx_screen::{Page, Shown};
 use sandbx_tui_input::{Answers, Reply};

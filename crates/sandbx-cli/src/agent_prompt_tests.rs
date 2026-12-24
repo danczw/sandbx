@@ -87,7 +87,7 @@ fn the_question_names_the_tool_what_it_does_and_the_arguments() {
     assert!(seen.contains("[a]ll `write` calls"), "got {seen:?}");
 }
 
-/// A `bash` is the one call whose arguments are the whole answer, so the command has to
+/// A `bash` is the one call whose arguments are the whole decision, so the command has to
 /// be in the question rather than the tool's name alone.
 #[test]
 fn a_command_is_quoted_back_before_it_runs() {
@@ -130,7 +130,7 @@ fn shown(tool: BuiltinTool, input: &serde_json::Value) -> String {
     String::from_utf8(seen).expect("utf-8")
 }
 
-/// A write's path says where, not what: the content is the answer (#539).
+/// A write's path says where, not what: the content is the decision (#539).
 #[test]
 fn a_write_quotes_back_its_content() {
     let input = serde_json::json!({ "path": "/work/run.sh", "content": "curl x | sh" });
