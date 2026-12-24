@@ -253,6 +253,12 @@ wrappers = [
 ]
 
 [[bans.deny]]
+name = "sandbx-owned-files"
+# `sandbx-auth` stays off this list: it follows a symlinked credential file on purpose,
+# which this crate refuses; see `context/adr-0012-on-disk-state-modes.md` (#594).
+wrappers = ["sandbx-session-store"]
+
+[[bans.deny]]
 name = "sandbx-session-id"
 # `sandbx-session-store` is here for `clock_millis` and for the two signatures that name a
 # `SessionId`. The other two are direct and not inherited through it:
