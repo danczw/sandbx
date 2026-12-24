@@ -68,7 +68,6 @@ impl ToolSet {
         )
     }
 
-    /// Whether the model may call `tool` in this run.
     pub(super) fn contains(&self, tool: BuiltinTool) -> bool {
         self.0.contains(&tool)
     }

@@ -311,7 +311,6 @@ fn put(gate: &mut ArgvGate<'_, Asked>, tool: BuiltinTool, answer: Answer) -> App
     })
 }
 
-/// How often `gate`'s operator was asked.
 fn count(gate: &ArgvGate<'_, Asked>) -> usize {
     gate.terminal.as_ref().expect("an operator").count
 }
