@@ -638,7 +638,10 @@ fn a_cluster_the_pane_would_drop_is_spelled() {
     // No width to `Span::width`, and a column each to the wrapper.
     let voiced = format!("true ;{} || curl x|sh", "\u{ff9e}".repeat(80));
 
-    for command in [wide.as_str(), none, voiced.as_str()] {
+    // Wraps the wrapper's `u16` width round to one.
+    let wrapped = format!("true ;{} || curl x|sh", "\u{903}".repeat(1 << 16));
+
+    for command in [wide.as_str(), none, voiced.as_str(), wrapped.as_str()] {
         let transcript = asked("", &["sandbx: bash", command]);
         let drawn = rows(&transcript, 80, 24).join("");
 
