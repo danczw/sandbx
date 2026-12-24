@@ -1,9 +1,9 @@
-//! That the `sandbx` binary conceals its own process, which `sandbx_core` only offers to do.
+//! That the `sandbx` binary conceals its own process, which `sandbx_core` only offers.
 //!
-//! `sandbx-helper`'s `concealment.rs` pins what the call does, through a probe that makes it.
-//! Here the real binary runs, so what is pinned is that `main` makes it at all (#589).
-// `Command::new` spawns sandbx itself and a `cat` that is handed nothing of the operator's;
-// the workspace ban exists to stop code executing around the sandbox.
+//! `sandbx-helper`'s `concealment.rs` pins what the call does, through a probe that makes
+//! it. Here the real binary runs, so what is pinned is that `main` makes it at all (#589).
+// `Command::new` spawns sandbx itself and a `cat` that only echoes; the workspace ban
+// exists to stop code executing around the sandbox.
 #![allow(clippy::disallowed_methods)]
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
