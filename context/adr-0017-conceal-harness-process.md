@@ -67,7 +67,11 @@ same-uid reader of `environ`, `mem`, `maps` or `fd/` is refused.
 `a_concealed_process_hides_its_environment_from_its_parent`, in `sandbx-helper`,
 reads a probe's `environ` before and after the call. It fails if
 `conceal_process_state` stops clearing the flag, and skips on a host that
-already hides a child's procfs entry. Nothing fails if `main` stops calling it.
+already hides a child's procfs entry.
+
+`the_binary_hides_its_environment_from_its_parent`, in `sandbx-cli`, reads the
+`environ` of the real binary while it waits for a key. It fails if `main` stops
+making the call (#589), and skips on the same hosts.
 
 `a_proc_grant_does_not_reach_another_process_environment`, in `sandbx-helper`,
 and `a_proc_grant_reaches_another_process_environment`, in `sandbx-tools`, hold
