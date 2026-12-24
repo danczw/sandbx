@@ -91,7 +91,7 @@ A bare flag beside a named one narrows to the named one, the fail-closed reading
 
 ## Consequences
 
-- One mistake in `approves`, or in a tool's declared `RiskLevel`, is enough for
+- One mistake in `ToolSet`, or in a tool's declared `RiskLevel`, is enough for
   a `bash` to run, because the offered set is not a second line. Revisit it if a
   second caller appears.
 - The gate decides whether a call may run, not whether it should: an approved

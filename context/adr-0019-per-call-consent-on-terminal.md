@@ -112,13 +112,14 @@ Both reads block inside `approve`, which ADR-0010 permits: no runtime task feeds
   `a_tool_argv_never_approved_is_refused_without_asking`,
   `a_read_only_call_is_not_asked_about`,
   `an_operator_can_refuse_what_argv_approved`,
+  `all_is_remembered_for_that_tool_and_for_no_other`,
+  `a_covered_call_is_refused_once_the_turn_is_interrupted`,
   `a_run_that_asks_on_a_terminal_reports_there_too` and
   `a_decoy_path_cannot_stand_in_for_the_command_that_runs`.
 - The terminal, in `agent_prompt_tests.rs`:
-  `an_answer_typed_before_the_question_is_not_read_as_its_answer` and
-  `all_is_remembered_for_that_tool_and_for_no_other`.
+  `an_answer_typed_before_the_question_is_not_read_as_its_answer`.
   `a_run_with_no_terminal_to_ask_on_names_the_flag` holds the refusal.
 - The screen, in `tui_modal_tests.rs`:
   `the_question_is_drawn_then_armed_then_waited_on_then_taken_down`,
   `a_question_that_could_not_be_drawn_is_never_asked` and
-  `a_covered_call_is_refused_once_the_turn_is_interrupted`.
+  `a_latched_stop_is_said_without_a_question`.

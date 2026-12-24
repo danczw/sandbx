@@ -1,4 +1,4 @@
-use super::super::prompt::Operator;
+use super::super::prompt::{Answer, Operator, Question};
 use super::{ArgvGate, SUBJECT_CAP, ToolSet, line, printable, report, stripped, tool_name};
 use sandbx_approval::{ApprovalDecision, CallGate, Outcome, Settled, ToolCall};
 use sandbx_tools::{BuiltinTool, ToolError};
@@ -102,15 +102,17 @@ fn the_announced_set_is_the_read_only_four_by_default() {
 /// A consent channel that answers whatever it is told to, counts being asked, and keeps
 /// what it was told.
 struct Asked {
-    answer: ApprovalDecision,
+    answer: Answer,
+    stop: Option<Answer>,
     count: usize,
     reported: Vec<String>,
 }
 
 impl Asked {
-    fn new(answer: ApprovalDecision) -> Self {
+    fn new(answer: Answer) -> Self {
         Self {
             answer,
+            stop: None,
             count: 0,
             reported: Vec::new(),
         }
@@ -118,9 +120,13 @@ impl Asked {
 }
 
 impl Operator for Asked {
-    fn ask(&mut self, _: ToolCall<'_>) -> ApprovalDecision {
+    fn stopped(&self) -> Option<Answer> {
+        self.stop
+    }
+
+    fn ask(&mut self, _: Question<'_>) -> Answer {
         self.count += 1;
-        self.answer.clone()
+        self.answer
     }
 
     fn report(&mut self, line: &str) {
@@ -140,7 +146,7 @@ fn verdict(argv: &[&str], tool: BuiltinTool, input: &serde_json::Value) -> Appro
 
 /// The verdict for one call under one argv, with an operator giving `answer`, and how
 /// many times that operator was asked.
-fn asked(argv: &[&str], tool: BuiltinTool, answer: ApprovalDecision) -> Verdict {
+fn asked(argv: &[&str], tool: BuiltinTool, answer: Answer) -> Verdict {
     let tools = tools(argv);
     let input = serde_json::json!({ "path": "/work/out.rs" });
     let mut gate = ArgvGate::new(&tools, Some(Asked::new(answer)));
@@ -169,7 +175,7 @@ struct Verdict {
 fn a_run_that_asks_on_a_terminal_reports_there_too() {
     let tools = tools(&["sandbx", "agent-run", "--allow-tool", "write", "--", "go"]);
     let input = serde_json::json!({ "path": "/work/out.rs" });
-    let mut gate = ArgvGate::new(&tools, Some(Asked::new(ApprovalDecision::Allow)));
+    let mut gate = ArgvGate::new(&tools, Some(Asked::new(Answer::Yes)));
 
     gate.settled(Settled {
         name: "write",
@@ -207,7 +213,7 @@ fn a_tool_argv_never_approved_is_refused_without_asking() {
     let Verdict { decision, count } = asked(
         &["sandbx", "agent-run", "--", "go"],
         BuiltinTool::Bash,
-        ApprovalDecision::Allow,
+        Answer::Yes,
     );
 
     assert_eq!(
@@ -226,9 +232,7 @@ fn a_read_only_call_is_not_asked_about() {
     let Verdict { decision, count } = asked(
         &["sandbx", "agent-run", "--approve", "call", "--", "go"],
         BuiltinTool::Grep,
-        ApprovalDecision::Deny {
-            reason: "refused".to_owned(),
-        },
+        Answer::No,
     );
 
     assert_eq!(decision, ApprovalDecision::Allow);
@@ -240,24 +244,165 @@ fn a_read_only_call_is_not_asked_about() {
 #[test]
 fn an_operator_can_refuse_what_argv_approved() {
     let argv = &["sandbx", "agent-run", "--allow-tool", "write", "--", "go"];
-    let refusal = ApprovalDecision::Deny {
-        reason: "the operator refused this call".to_owned(),
-    };
-
     let Verdict {
         decision: denied,
         count: asked_once,
-    } = asked(argv, BuiltinTool::Write, refusal.clone());
-    assert_eq!(denied, refusal);
+    } = asked(argv, BuiltinTool::Write, Answer::No);
+    assert!(
+        matches!(denied, ApprovalDecision::Deny { .. }),
+        "a refused call ran: {denied:?}"
+    );
     assert_eq!(asked_once, 1, "the call was decided without the operator");
 
     // The same argv with a `y`, so the refusal above is the operator's and not the flag's.
     let Verdict {
         decision: allowed,
         count: asked_again,
-    } = asked(argv, BuiltinTool::Write, ApprovalDecision::Allow);
+    } = asked(argv, BuiltinTool::Write, Answer::Yes);
     assert_eq!(allowed, ApprovalDecision::Allow);
     assert_eq!(asked_again, 1);
+}
+
+/// A refusal leaves the turn going and a lost channel ends it. No flag lifts a refusal, so
+/// the text naming one would send the model round a round advising it.
+#[test]
+fn each_answer_is_one_decision() {
+    let argv = &["sandbx", "agent-run", "--allow-tool", "write", "--", "go"];
+    let deny = |reason: &str| ApprovalDecision::Deny {
+        reason: reason.to_owned(),
+    };
+
+    for (answer, expected) in [
+        (Answer::Yes, ApprovalDecision::Allow),
+        (Answer::All, ApprovalDecision::Allow),
+        (
+            Answer::No,
+            deny(
+                "the operator refused this call; no flag lifts a refusal, though a later call \
+                 may still be approved",
+            ),
+        ),
+        (
+            Answer::Interrupted,
+            deny("the operator interrupted the turn, so the call was not approved"),
+        ),
+        (
+            Answer::Lost { reason: "gone" },
+            ApprovalDecision::Abort {
+                reason: "gone".to_owned(),
+            },
+        ),
+    ] {
+        let Verdict { decision, .. } = asked(argv, BuiltinTool::Write, answer);
+
+        assert_eq!(decision, expected, "{answer:?}");
+    }
+}
+
+/// Put one call to `tool` to `gate`, whose operator answers `answer` if asked.
+fn put(gate: &mut ArgvGate<'_, Asked>, tool: BuiltinTool, answer: Answer) -> ApprovalDecision {
+    gate.terminal.as_mut().expect("an operator").answer = answer;
+    let input = serde_json::json!({ "path": "/work/a" });
+
+    gate.approve(ToolCall {
+        tool,
+        id: "call_1",
+        input: &input,
+    })
+}
+
+/// How often `gate`'s operator was asked.
+fn count(gate: &ArgvGate<'_, Asked>) -> usize {
+    gate.terminal.as_ref().expect("an operator").count
+}
+
+/// The answer that makes a twenty-write turn answerable, and the one that must not leak
+/// into the next tool: judging one `write` is not judging `bash`.
+#[test]
+fn all_is_remembered_for_that_tool_and_for_no_other() {
+    let tools = ToolSet::from_flag(Some(&[]));
+    let mut gate = ArgvGate::new(&tools, Some(Asked::new(Answer::All)));
+
+    // A `y` covers its own call alone.
+    put(&mut gate, BuiltinTool::Write, Answer::Yes);
+    put(&mut gate, BuiltinTool::Write, Answer::All);
+    assert_eq!(count(&gate), 2, "a `y` covered a later call");
+
+    // Refused if it is asked about, so `Allow` is the `a` given above.
+    let covered = put(&mut gate, BuiltinTool::Write, Answer::No);
+    assert_eq!(covered, ApprovalDecision::Allow);
+    assert_eq!(count(&gate), 2, "a covered call was asked about");
+
+    for other in [BuiltinTool::Edit, BuiltinTool::Bash] {
+        let decision = put(&mut gate, other, Answer::No);
+        assert!(
+            matches!(decision, ApprovalDecision::Deny { .. }),
+            "an `a` for write carried over to {other:?}: {decision:?}"
+        );
+    }
+    assert_eq!(count(&gate), 4, "another tool was not asked about");
+}
+
+/// What becomes of a `write` an `a` covers once `stop` has happened, and how often the
+/// operator was asked about it.
+fn covered_after(stop: Option<Answer>) -> Verdict {
+    let tools = ToolSet::from_flag(Some(&[]));
+    let mut gate = ArgvGate::new(&tools, Some(Asked::new(Answer::All)));
+    put(&mut gate, BuiltinTool::Write, Answer::All);
+    let before = count(&gate);
+    gate.terminal.as_mut().expect("an operator").stop = stop;
+
+    let decision = put(&mut gate, BuiltinTool::Write, Answer::Yes);
+
+    Verdict {
+        decision,
+        count: count(&gate) - before,
+    }
+}
+
+/// An `a` is the operator's word about a tool, not a way past a stop they gave afterwards:
+/// a call it covers is refused once the turn has been interrupted, unasked.
+#[test]
+fn a_covered_call_is_refused_once_the_turn_is_interrupted() {
+    // The control: without a stop the same call runs.
+    assert_eq!(covered_after(None).decision, ApprovalDecision::Allow);
+
+    let Verdict { decision, count } = covered_after(Some(Answer::Interrupted));
+
+    let ApprovalDecision::Deny { reason } = decision else {
+        panic!("a covered call ran past an interrupt: {decision:?}");
+    };
+    assert!(reason.contains("interrupted"), "{reason}");
+    assert_eq!(count, 0, "a stopped turn was asked again");
+}
+
+/// The same for a terminal that has gone: an `a` is not a standing permission to run with
+/// nobody watching.
+#[test]
+fn a_covered_call_aborts_once_the_terminal_is_gone() {
+    let Verdict { decision, count } = covered_after(Some(Answer::Lost { reason: "gone" }));
+
+    assert_eq!(
+        decision,
+        ApprovalDecision::Abort {
+            reason: "gone".to_owned()
+        }
+    );
+    assert_eq!(count, 0, "a gone terminal was asked again");
+}
+
+/// A read is never put to the operator, so nothing about them stops one here: the stop
+/// itself is what ends the turn.
+#[test]
+fn a_read_only_call_is_allowed_past_a_stop() {
+    let tools = ToolSet::from_flag(None);
+    let mut operator = Asked::new(Answer::No);
+    operator.stop = Some(Answer::Interrupted);
+    let mut gate = ArgvGate::new(&tools, Some(operator));
+
+    let decision = put(&mut gate, BuiltinTool::Read, Answer::No);
+
+    assert_eq!(decision, ApprovalDecision::Allow);
 }
 
 /// The `tool_result` is the only account the model gets, so saying no is not enough.
