@@ -112,10 +112,12 @@ where this is not.
   `the_calls_after_an_abort_are_answered_not_run`.
 - `agent_run_tests.rs`: `a_lost_terminal_exits_three_without_asking_again` and
   `a_lost_terminal_still_stores_the_turn`.
-- `agent_prompt_tests.rs`: `a_terminal_that_hung_up_aborts_without_blocking` and
+- `agent_gate_tests.rs`: `each_answer_is_one_decision` and
+  `a_covered_call_aborts_once_the_terminal_is_gone`.
+- `agent_prompt_tests.rs`: `a_terminal_that_hung_up_aborts_without_blocking`,
+  `a_terminal_that_cannot_be_cleared_is_stopped` and
   `a_refusal_is_not_a_lost_channel`.
 - `tui`: `a_lost_terminal_aborts_rather_than_refuses`,
-  `a_covered_call_aborts_once_the_terminal_is_gone`,
   `a_hangup_stops_the_turn_and_a_keypress_outranks_it` and
   `a_latched_screen_failure_does_not_replace_a_code_the_turn_earned`.
 - `every_finished_turn_has_one_code_and_its_lines` holds the code table for a

@@ -9,7 +9,7 @@ use sandbx_tools::BuiltinTool;
 use sandbx_tui_input::Reply;
 
 use super::super::gate::{ArgvGate, ToolSet};
-use super::super::prompt::{Consent, Notes, Operator};
+use super::super::prompt::{Answer, CLOSED, Notes, Operator, Question, parsed};
 use super::{ANSWERS, Modal, Replies, Shows, TOO_SOON};
 
 /// What happened, in order, across both fakes: the order is half of what is pinned.
@@ -126,16 +126,12 @@ fn modal(replies: &[Reply]) -> (Modal<Screen, Keys>, Log) {
     )
 }
 
-fn ask(
-    modal: &mut impl Operator,
-    tool: BuiltinTool,
-    input: &serde_json::Value,
-) -> ApprovalDecision {
-    modal.ask(ToolCall {
+fn ask(modal: &mut impl Operator, tool: BuiltinTool, input: &serde_json::Value) -> Answer {
+    modal.ask(Question::about(ToolCall {
         tool,
         id: "call_1",
         input,
-    })
+    }))
 }
 
 fn write() -> serde_json::Value {
@@ -173,7 +169,7 @@ fn the_question_is_drawn_then_armed_then_waited_on_then_taken_down() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(verdict, Answer::Yes);
     assert_eq!(
         *log.borrow(),
         [
@@ -195,7 +191,7 @@ fn a_resize_redraws_the_question_and_asks_again() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(verdict, Answer::Yes);
     let log = log.borrow();
     let shown = "show sandbx: write /work/a.rs / sandbx: this call writes a file. allow it? \
                  [y]es / [n]o / [a]ll `write` calls";
@@ -223,7 +219,7 @@ fn a_resize_that_leaves_no_room_for_the_question_aborts() {
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
     match verdict {
-        ApprovalDecision::Abort { reason } => {
+        Answer::Lost { reason } => {
             assert!(reason.contains("could not be drawn"), "{reason}");
         }
         other => panic!("asked a question nobody could see: {other:?}"),
@@ -238,45 +234,12 @@ fn a_resize_that_leaves_no_room_for_the_question_aborts() {
 }
 
 #[test]
-fn an_n_refuses_and_tells_the_model_no_flag_lifts_it() {
+fn an_n_is_a_no() {
     let (mut modal, _) = modal(&[Reply::Key('n')]);
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert!(
-        refusal(&verdict).contains("the operator refused this call"),
-        "{verdict:?}"
-    );
-}
-
-/// Per tool, as under `agent-run`: judging one `write` is not judging `bash`.
-#[test]
-fn an_a_covers_later_calls_of_that_tool_and_no_other() {
-    let (mut modal, log) = modal(&[Reply::Key('a'), Reply::Key('n')]);
-
-    assert_eq!(
-        ask(&mut modal, BuiltinTool::Write, &write()),
-        ApprovalDecision::Allow
-    );
-    let asked = log.borrow().len();
-
-    assert_eq!(
-        ask(&mut modal, BuiltinTool::Write, &write()),
-        ApprovalDecision::Allow
-    );
-    assert_eq!(
-        log.borrow().len(),
-        asked,
-        "the covered call was asked about"
-    );
-
-    // Non-vacuous: another tool is still put to the operator, and refused when they say so.
-    let bash = serde_json::json!({ "command": "ls" });
-    let verdict = ask(&mut modal, BuiltinTool::Bash, &bash);
-    assert!(
-        refusal(&verdict).contains("refused"),
-        "an `a` on `write` reached `bash`: {verdict:?}"
-    );
+    assert_eq!(verdict, Answer::No);
 }
 
 /// Esc and ctrl-c refuse the call and leave the turn to the stop they latched: an interrupt
@@ -287,7 +250,7 @@ fn an_interrupt_refuses_the_call_and_takes_the_question_down() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert!(refusal(&verdict).contains("interrupted"), "{verdict:?}");
+    assert_eq!(verdict, Answer::Interrupted);
     assert_eq!(log.borrow().last().map(String::as_str), Some("clear"));
 }
 
@@ -299,7 +262,7 @@ fn a_lost_terminal_aborts_rather_than_refuses() {
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
     match verdict {
-        ApprovalDecision::Abort { reason } => {
+        Answer::Lost { reason } => {
             assert!(reason.contains("terminal is closed"), "{reason}");
         }
         other => panic!("a lost terminal did not end the turn: {other:?}"),
@@ -317,7 +280,7 @@ fn a_queue_that_could_not_be_cleared_aborts_without_waiting() {
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
     match verdict {
-        ApprovalDecision::Abort { reason } => {
+        Answer::Lost { reason } => {
             assert!(reason.contains("could not be cleared"), "{reason}");
         }
         other => panic!("asked over an uncleared queue: {other:?}"),
@@ -337,7 +300,7 @@ fn a_key_nobody_asked_for_is_a_refusal() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert!(refusal(&verdict).contains("refused"), "{verdict:?}");
+    assert_eq!(verdict, Answer::No);
 }
 
 /// The strip is the one the line prompt reads from, so an escape in a path never reaches
@@ -410,7 +373,7 @@ fn a_question_that_could_not_be_drawn_is_never_asked() {
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
     match verdict {
-        ApprovalDecision::Abort { reason } => {
+        Answer::Lost { reason } => {
             assert!(reason.contains("could not be drawn"), "{reason}");
         }
         other => panic!("asked a question nobody could see: {other:?}"),
@@ -429,59 +392,28 @@ fn a_question_that_could_not_be_drawn_is_never_asked() {
 #[test]
 fn every_key_asked_for_is_an_answer() {
     for key in ANSWERS {
-        let mut consent = Consent::new();
         assert!(
-            consent
-                .answer(BuiltinTool::Write, &key.to_string())
-                .is_some(),
+            parsed(&key.to_string()).is_some(),
             "{key:?} is asked for and means nothing"
         );
     }
 }
 
-/// An `a` is the operator's word about a tool, not a way past a stop they gave afterwards:
-/// a call it covers is refused once the turn has been interrupted, unasked.
+/// What the gate reads before it lets a call an earlier `a` covers run.
 #[test]
-fn a_covered_call_is_refused_once_the_turn_is_interrupted() {
-    let (mut modal, log) = modal(&[Reply::Key('a'), Reply::Interrupted]);
-    assert_eq!(
-        ask(&mut modal, BuiltinTool::Write, &write()),
-        ApprovalDecision::Allow
-    );
+fn a_latched_stop_is_said_without_a_question() {
+    for (reply, expected) in [
+        (Reply::Interrupted, Answer::Interrupted),
+        (Reply::Closed, Answer::Lost { reason: CLOSED }),
+    ] {
+        let (mut modal, log) = modal(&[reply]);
+        assert_eq!(modal.stopped(), None, "stopped before anything happened");
+        ask(&mut modal, BuiltinTool::Write, &write());
+        let asked = log.borrow().len();
 
-    let bash = serde_json::json!({ "command": "ls" });
-    let _ = ask(&mut modal, BuiltinTool::Bash, &bash);
-    let asked = log.borrow().len();
-
-    let verdict = ask(&mut modal, BuiltinTool::Write, &write());
-
-    assert!(refusal(&verdict).contains("interrupted"), "{verdict:?}");
-    assert_eq!(log.borrow().len(), asked, "a stopped turn was asked again");
-}
-
-/// The same for a terminal that has hung up: an `a` is not a standing permission to run with
-/// nobody watching, and a covered call would otherwise run.
-#[test]
-fn a_covered_call_aborts_once_the_terminal_is_gone() {
-    let (mut modal, log) = modal(&[Reply::Key('a'), Reply::Closed]);
-    assert_eq!(
-        ask(&mut modal, BuiltinTool::Write, &write()),
-        ApprovalDecision::Allow
-    );
-
-    let bash = serde_json::json!({ "command": "ls" });
-    let _ = ask(&mut modal, BuiltinTool::Bash, &bash);
-    let asked = log.borrow().len();
-
-    let verdict = ask(&mut modal, BuiltinTool::Write, &write());
-
-    match verdict {
-        ApprovalDecision::Abort { reason } => {
-            assert!(reason.contains("terminal is closed"), "{reason}");
-        }
-        other => panic!("a covered call ran past a hangup: {other:?}"),
+        assert_eq!(modal.stopped(), Some(expected), "{reply:?}");
+        assert_eq!(log.borrow().len(), asked, "a question was put");
     }
-    assert_eq!(log.borrow().len(), asked, "a gone terminal was asked again");
 }
 
 /// The write question as drawn.
@@ -502,7 +434,7 @@ fn an_early_key_puts_the_hint_up_and_keeps_waiting() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(verdict, Answer::Yes);
     assert_eq!(
         *log.borrow(),
         [SHOWN, ARMED, "wait", &hinted(), "wait", "clear"]
@@ -543,7 +475,7 @@ fn a_hint_that_cannot_be_drawn_aborts() {
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
     match verdict {
-        ApprovalDecision::Abort { reason } => {
+        Answer::Lost { reason } => {
             assert!(reason.contains("could not be drawn"), "{reason}");
         }
         other => panic!("waited under a hint nobody could see: {other:?}"),
@@ -560,7 +492,7 @@ fn a_yes_is_not_taken_before_the_end_was_shown() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(verdict, Answer::Yes);
     assert_eq!(
         *log.borrow(),
         [
@@ -585,7 +517,7 @@ fn a_yes_is_taken_after_scrolling_back_from_the_end() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert_eq!(verdict, ApprovalDecision::Allow);
+    assert_eq!(verdict, Answer::Yes);
     assert_eq!(
         *log.borrow(),
         [
@@ -635,7 +567,7 @@ fn a_no_is_taken_before_the_end_was_shown() {
 
     let verdict = ask(&mut modal, BuiltinTool::Write, &write());
 
-    assert!(refusal(&verdict).contains("refused"), "{verdict:?}");
+    assert_eq!(verdict, Answer::No);
 }
 
 /// What the screen is handed is the whole argument, a command as much as a write's content.

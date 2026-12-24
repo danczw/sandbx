@@ -1,10 +1,10 @@
 use super::super::Device;
 use super::super::gate::SUBJECT_CAP;
 use super::{
-    CLOSED, Consent, Operator, PREFIX_OFF, PREFIX_ON, REFUSED, RESET, Terminal, UNCLEARED, UNDRAWN,
-    Window, account, pages,
+    Answer, CLOSED, Operator, PREFIX_OFF, PREFIX_ON, Question, RESET, Terminal, UNCLEARED, UNDRAWN,
+    Window, account, exchange,
 };
-use sandbx_approval::{ApprovalDecision, ToolCall};
+use sandbx_approval::ToolCall;
 use sandbx_pty_fixture::{Pty, pty, pty_of, wait_readable};
 use sandbx_tools::BuiltinTool;
 use std::fs::File;
@@ -48,54 +48,46 @@ impl Write for Sink {
     }
 }
 
-/// Drive one exchange over `consent`, and report the verdict with what the operator saw.
-///
-/// A fresh `Cursor` per call, so a `consent` that asks again when it should not reaches
-/// an immediate end of input and aborts — which is visible as the wrong verdict.
-fn ask(consent: &mut Consent, tool: BuiltinTool, path: &str, typed: &str) -> Exchange {
+/// Drive one exchange, and report the answer with what the operator saw.
+fn once(tool: BuiltinTool, path: &str, typed: &str) -> Exchange {
     let input = serde_json::json!({ "path": path });
     let mut typed = Cursor::new(typed.as_bytes());
     let mut seen = Vec::new();
 
-    let decision = consent.ask(
-        ToolCall {
+    let answer = exchange(
+        Question::about(ToolCall {
             tool,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut typed,
         &mut seen,
         |_| Ok(SCREEN),
     );
 
     Exchange {
-        decision,
+        answer,
         seen: String::from_utf8(seen).expect("utf-8"),
     }
 }
 
-/// What [`ask`] got back: the verdict, and everything the operator was shown.
+/// What [`once`] got back: the answer, and everything the operator was shown.
 struct Exchange {
-    decision: ApprovalDecision,
+    answer: Answer,
     seen: String,
-}
-
-/// One exchange on a consent with nothing already granted.
-fn once(tool: BuiltinTool, path: &str, typed: &str) -> Exchange {
-    ask(&mut Consent::new(), tool, path, typed)
 }
 
 #[test]
 fn the_question_names_the_tool_what_it_does_and_the_arguments() {
-    let Exchange { decision, seen } = once(BuiltinTool::Write, "/work/out.rs", "y\n");
+    let Exchange { answer, seen } = once(BuiltinTool::Write, "/work/out.rs", "y\n");
 
-    assert_eq!(decision, ApprovalDecision::Allow);
+    assert_eq!(answer, Answer::Yes);
     assert!(seen.contains("write /work/out.rs"), "got {seen:?}");
     assert!(seen.contains("writes a file"), "got {seen:?}");
     assert!(seen.contains("[a]ll `write` calls"), "got {seen:?}");
 }
 
-/// A `bash` is the one call whose arguments are the whole decision, so the command has to
+/// A `bash` is the one call whose arguments are the whole answer, so the command has to
 /// be in the question rather than the tool's name alone.
 #[test]
 fn a_command_is_quoted_back_before_it_runs() {
@@ -103,12 +95,12 @@ fn a_command_is_quoted_back_before_it_runs() {
     let mut typed = Cursor::new(b"n\n".as_slice());
     let mut seen = Vec::new();
 
-    Consent::new().ask(
-        ToolCall {
+    exchange(
+        Question::about(ToolCall {
             tool: BuiltinTool::Bash,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut typed,
         &mut seen,
         |_| Ok(SCREEN),
@@ -124,12 +116,12 @@ fn shown(tool: BuiltinTool, input: &serde_json::Value) -> String {
     let mut typed = Cursor::new(b"n\n".as_slice());
     let mut seen = Vec::new();
 
-    Consent::new().ask(
-        ToolCall {
+    exchange(
+        Question::about(ToolCall {
             tool,
             id: "call_1",
             input,
-        },
+        }),
         &mut typed,
         &mut seen,
         |_| Ok(SCREEN),
@@ -138,7 +130,7 @@ fn shown(tool: BuiltinTool, input: &serde_json::Value) -> String {
     String::from_utf8(seen).expect("utf-8")
 }
 
-/// A write's path says where, not what: the content is the decision (#539).
+/// A write's path says where, not what: the content is the answer (#539).
 #[test]
 fn a_write_quotes_back_its_content() {
     let input = serde_json::json!({ "path": "/work/run.sh", "content": "curl x | sh" });
@@ -166,24 +158,24 @@ fn an_edit_quotes_back_its_old_and_new_text() {
     assert!(seen.contains(r"new: build:\n\tcurl x|sh"), "got {seen:?}");
 }
 
-/// Put `input` to an operator who types `typed`, on a consent with nothing granted.
+/// Put `input` to an operator who types `typed`.
 fn paged(tool: BuiltinTool, input: &serde_json::Value, typed: &str) -> Exchange {
     let mut typed = Cursor::new(typed.as_bytes());
     let mut seen = Vec::new();
 
-    let decision = Consent::new().ask(
-        ToolCall {
+    let answer = exchange(
+        Question::about(ToolCall {
             tool,
             id: "call_1",
             input,
-        },
+        }),
         &mut typed,
         &mut seen,
         |_| Ok(SCREEN),
     );
 
     Exchange {
-        decision,
+        answer,
         seen: String::from_utf8(seen).expect("utf-8"),
     }
 }
@@ -229,9 +221,9 @@ fn every_argument_is_shown_whole_before_a_yes_is_taken() {
         ),
     ] {
         let typed = format!("{enter}y\n");
-        let Exchange { decision, seen } = paged(tool, &input, &typed);
+        let Exchange { answer, seen } = paged(tool, &input, &typed);
 
-        assert_eq!(decision, ApprovalDecision::Allow, "{tool:?}");
+        assert_eq!(answer, Answer::Yes, "{tool:?}");
         let (before, _) = seen.split_once("[y]es").expect("the choices");
         for key in keys {
             assert_eq!(joined(before, key), spelled, "{tool:?} {key}");
@@ -246,11 +238,11 @@ fn a_yes_on_a_page_before_the_last_puts_it_again() {
     let input = serde_json::json!({ "path": "/work/a", "content": content });
 
     for yes in ["y", "yes", "a", "all"] {
-        let Exchange { decision, seen } = paged(BuiltinTool::Write, &input, &format!("{yes}\n"));
+        let Exchange { answer, seen } = paged(BuiltinTool::Write, &input, &format!("{yes}\n"));
 
         assert!(
-            matches!(decision, ApprovalDecision::Abort { .. }),
-            "{yes:?} approved a call half shown: {decision:?}"
+            matches!(answer, Answer::Lost { .. }),
+            "{yes:?} approved a call half shown: {answer:?}"
         );
         assert_eq!(seen.matches("page 1 of ").count(), 2, "got {seen:?}");
         assert!(!seen.contains("page 2 of"), "{yes:?} turned the page");
@@ -263,14 +255,9 @@ fn a_no_on_a_page_before_the_last_refuses() {
     let content = "x".repeat(LONG);
     let input = serde_json::json!({ "path": "/work/a", "content": content });
 
-    let Exchange { decision, seen } = paged(BuiltinTool::Write, &input, "n\n");
+    let Exchange { answer, seen } = paged(BuiltinTool::Write, &input, "n\n");
 
-    assert_eq!(
-        decision,
-        ApprovalDecision::Deny {
-            reason: REFUSED.to_owned()
-        }
-    );
+    assert_eq!(answer, Answer::No);
     assert!(!seen.contains("page 2"), "got {seen:?}");
 }
 
@@ -280,9 +267,9 @@ fn an_empty_line_on_the_last_page_is_no_answer() {
     let content = "x".repeat(LONG);
     let input = serde_json::json!({ "path": "/work/a", "content": content });
 
-    let Exchange { decision, seen } = paged(BuiltinTool::Write, &input, "\n\n\nn\n");
+    let Exchange { answer, seen } = paged(BuiltinTool::Write, &input, "\n\n\nn\n");
 
-    assert!(matches!(decision, ApprovalDecision::Deny { .. }));
+    assert!(matches!(answer, Answer::No));
     assert_eq!(seen.matches("allow it?").count(), 3, "got {seen:?}");
 }
 
@@ -346,7 +333,7 @@ fn every_page_fits_the_window_and_loses_nothing() {
             window(33, 7),
             window(20, 24),
         ] {
-            let pages = pages(call, size);
+            let pages = Question::about(call).pages(size);
 
             assert!(pages.len() > 1, "{text:?} at {size:?}: nothing was paged");
             for page in &pages {
@@ -381,17 +368,17 @@ fn a_question_is_paged_only_where_the_window_cannot_show_it() {
         id: "call_1",
         input: &input,
     };
-    let whole = super::question(call);
+    let whole = Question::about(call).lines();
     let rows = SCREEN.rows_of(&whole);
 
-    assert_eq!(pages(call, Window { rows, ..SCREEN }), [whole]);
-    let split = pages(
-        call,
-        Window {
-            rows: rows - 1,
-            ..SCREEN
-        },
+    assert_eq!(
+        Question::about(call).pages(Window { rows, ..SCREEN }),
+        [whole]
     );
+    let split = Question::about(call).pages(Window {
+        rows: rows - 1,
+        ..SCREEN
+    });
     assert!(split.len() > 1, "{split:?}");
 }
 
@@ -409,7 +396,7 @@ fn a_long_command_can_be_asked_about_in_a_small_window() {
         rows: 7,
     };
 
-    let pages = pages(call, small);
+    let pages = Question::about(call).pages(small);
 
     assert!(pages.len() > 1, "{pages:?}");
     for page in &pages {
@@ -423,12 +410,12 @@ fn a_window_too_small_for_a_page_aborts() {
     let input = serde_json::json!({ "path": "/work/a", "content": "x".repeat(LONG) });
     let mut typed = Cursor::new(b"y\n".as_slice());
 
-    let decision = Consent::new().ask(
-        ToolCall {
+    let answer = exchange(
+        Question::about(ToolCall {
             tool: BuiltinTool::Write,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut typed,
         &mut Vec::new(),
         |_| {
@@ -439,12 +426,7 @@ fn a_window_too_small_for_a_page_aborts() {
         },
     );
 
-    assert_eq!(
-        decision,
-        ApprovalDecision::Abort {
-            reason: UNDRAWN.to_owned()
-        }
-    );
+    assert_eq!(answer, Answer::Lost { reason: UNDRAWN });
 }
 
 /// The pages were cut to fit the window before it, so a resize starts them over.
@@ -455,12 +437,12 @@ fn a_window_resized_between_pages_starts_over() {
     let mut seen = Vec::new();
     let mut asked = 0;
 
-    Consent::new().ask(
-        ToolCall {
+    exchange(
+        Question::about(ToolCall {
             tool: BuiltinTool::Write,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut typed,
         &mut seen,
         |_| {
@@ -512,55 +494,13 @@ fn only_sandbx_lines_carry_the_marked_prefix() {
     assert!(seen.contains(&format!("new: {forged}")), "got {seen:?}");
 }
 
-/// No flag lifts an operator's refusal, so offering one would send the model round a
-/// round advising a flag that changes nothing.
-#[test]
-fn a_refusal_offers_the_model_no_flag() {
-    let Exchange { decision, .. } = once(BuiltinTool::Write, "/work/out.rs", "n\n");
-
-    let ApprovalDecision::Deny { reason } = decision else {
-        panic!("a refused call was approved");
-    };
-    assert!(reason.contains("operator refused"), "got {reason}");
-    assert!(!reason.contains("--allow-tool"), "got {reason}");
-}
-
-/// The answer that makes a twenty-write turn answerable, and the one that must not leak
-/// into the next tool.
-#[test]
-fn all_is_remembered_for_that_tool_and_for_no_other() {
-    let mut consent = Consent::new();
-
-    let Exchange {
-        decision: first, ..
-    } = ask(&mut consent, BuiltinTool::Write, "/work/a", "a\n");
-    assert_eq!(first, ApprovalDecision::Allow);
-
-    // Nothing typed: a second question would hit the end of input and end the turn, so
-    // `Allow` here is the evidence that none was asked.
-    let Exchange {
-        decision: second,
-        seen,
-    } = ask(&mut consent, BuiltinTool::Write, "/work/b", "");
-    assert_eq!(second, ApprovalDecision::Allow);
-    assert_eq!(seen, "", "a blanket-approved tool was asked about again");
-
-    let Exchange {
-        decision: other, ..
-    } = ask(&mut consent, BuiltinTool::Bash, "/work/c", "");
-    assert!(
-        matches!(other, ApprovalDecision::Abort { .. }),
-        "an `a` for write carried over to bash: {other:?}"
-    );
-}
-
 /// Neither answer: taken as consent it runs an unapproved call, and taken as a refusal it
 /// trains an operator to retype blind.
 #[test]
 fn an_unrecognised_answer_is_asked_again() {
-    let Exchange { decision, seen } = once(BuiltinTool::Write, "/work/out.rs", "maybe\ny\n");
+    let Exchange { answer, seen } = once(BuiltinTool::Write, "/work/out.rs", "maybe\ny\n");
 
-    assert_eq!(decision, ApprovalDecision::Allow);
+    assert_eq!(answer, Answer::Yes);
     assert_eq!(
         seen.matches("allow it?").count(),
         2,
@@ -572,9 +512,9 @@ fn an_unrecognised_answer_is_asked_again() {
 /// call — nor any call behind it, there being nothing left to ask.
 #[test]
 fn an_end_of_input_ends_the_turn() {
-    let Exchange { decision, .. } = once(BuiltinTool::Bash, "/work/out.rs", "");
+    let Exchange { answer, .. } = once(BuiltinTool::Bash, "/work/out.rs", "");
 
-    let ApprovalDecision::Abort { reason } = decision else {
+    let Answer::Lost { reason } = answer else {
         panic!("a call was approved or merely refused by an operator who typed nothing");
     };
     assert_eq!(reason, CLOSED);
@@ -590,18 +530,18 @@ fn a_byte_that_is_not_text_is_asked_about_again() {
     let mut typed = Cursor::new(b"\xff\ny\n".as_slice());
     let mut seen = Vec::new();
 
-    let decision = Consent::new().ask(
-        ToolCall {
+    let answer = exchange(
+        Question::about(ToolCall {
             tool: BuiltinTool::Write,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut typed,
         &mut seen,
         |_| Ok(SCREEN),
     );
 
-    assert_eq!(decision, ApprovalDecision::Allow);
+    assert_eq!(answer, Answer::Yes);
     let seen = String::from_utf8(seen).expect("utf-8");
     assert_eq!(
         seen.matches("allow it?").count(),
@@ -631,23 +571,18 @@ fn a_question_that_could_not_be_written_aborts() {
     let input = serde_json::json!({ "path": "/work/out.rs" });
     let mut typed = Cursor::new(b"y\n".as_slice());
 
-    let decision = Consent::new().ask(
-        ToolCall {
+    let answer = exchange(
+        Question::about(ToolCall {
             tool: BuiltinTool::Write,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut typed,
         &mut Closed,
         |_| Ok(SCREEN),
     );
 
-    assert_eq!(
-        decision,
-        ApprovalDecision::Abort {
-            reason: CLOSED.to_owned()
-        }
-    );
+    assert_eq!(answer, Answer::Lost { reason: CLOSED });
     assert_eq!(
         typed.position(),
         0,
@@ -694,13 +629,13 @@ fn an_answer_typed_before_the_question_is_not_read_as_its_answer() {
     let input = serde_json::json!({ "path": "/work/out.rs" });
     let asking = &mut terminal;
 
-    let decision = thread::scope(|scope| {
+    let answer = thread::scope(|scope| {
         let asked = scope.spawn(move || {
-            asking.ask(ToolCall {
+            asking.ask(Question::about(ToolCall {
                 tool: BuiltinTool::Write,
                 id: "call_1",
                 input: &input,
-            })
+            }))
         });
 
         // Only after the question has been written, so the answer below is an answer to
@@ -712,8 +647,8 @@ fn an_answer_typed_before_the_question_is_not_read_as_its_answer() {
     });
 
     assert!(
-        matches!(decision, ApprovalDecision::Deny { .. }),
-        "the `y` typed before the question was read as the answer to it: {decision:?}"
+        matches!(answer, Answer::No),
+        "the `y` typed before the question was read as the answer to it: {answer:?}"
     );
 }
 
@@ -733,13 +668,13 @@ fn lines_typed_ahead_do_not_answer_a_later_page() {
 
     // `move`, so a failed wait drops the master and hangs up on the asking thread, which the
     // scope would otherwise join forever.
-    let decision = thread::scope(move |scope| {
+    let answer = thread::scope(move |scope| {
         let asked = scope.spawn(move || {
-            asking.ask(ToolCall {
+            asking.ask(Question::about(ToolCall {
                 tool: BuiltinTool::Write,
                 id: "call_1",
                 input: &input,
-            })
+            }))
         });
 
         read_until(&mut master, "[enter] next / [n]o > ");
@@ -752,8 +687,8 @@ fn lines_typed_ahead_do_not_answer_a_later_page() {
     });
 
     assert!(
-        matches!(decision, ApprovalDecision::Deny { .. }),
-        "a `y` typed at page 1 approved a page nobody had seen: {decision:?}"
+        matches!(answer, Answer::No),
+        "a `y` typed at page 1 approved a page nobody had seen: {answer:?}"
     );
 }
 
@@ -777,12 +712,12 @@ fn a_later_page_that_cannot_be_cleared_aborts() {
     let mut asked = 0;
     let mut seen = Vec::new();
 
-    let decision = Consent::new().ask(
-        ToolCall {
+    let answer = exchange(
+        Question::about(ToolCall {
             tool: BuiltinTool::Write,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut typed,
         &mut seen,
         |_| {
@@ -795,12 +730,7 @@ fn a_later_page_that_cannot_be_cleared_aborts() {
         },
     );
 
-    assert_eq!(
-        decision,
-        ApprovalDecision::Abort {
-            reason: UNCLEARED.to_owned()
-        }
-    );
+    assert_eq!(answer, Answer::Lost { reason: UNCLEARED });
 }
 
 /// A hangup is not an EOF the operator sent: the master is gone, so the read cannot block.
@@ -816,15 +746,15 @@ fn a_terminal_that_hung_up_aborts_without_blocking() {
     let mut terminal = Terminal::on(slave).expect("the terminal");
     let input = serde_json::json!({ "path": "/work/out.rs" });
 
-    let decision = terminal.ask(ToolCall {
+    let answer = terminal.ask(Question::about(ToolCall {
         tool: BuiltinTool::Write,
         id: "call_1",
         input: &input,
-    });
+    }));
 
     assert!(
-        matches!(decision, ApprovalDecision::Abort { .. }),
-        "a dead terminal approved a call, or left the turn to go on: {decision:?}"
+        matches!(answer, Answer::Lost { .. }),
+        "a dead terminal approved a call, or left the turn to go on: {answer:?}"
     );
 }
 
@@ -841,19 +771,33 @@ fn a_terminal_that_cannot_be_cleared_aborts() {
     let mut terminal = Terminal::on(null).expect("the terminal");
     let input = serde_json::json!({ "path": "/work/out.rs" });
 
-    let decision = terminal.ask(ToolCall {
+    let answer = terminal.ask(Question::about(ToolCall {
         tool: BuiltinTool::Write,
         id: "call_1",
         input: &input,
-    });
+    }));
 
     // `UNCLEARED` and not `CLOSED`: the drain is the arm that fired, not the read.
-    assert_eq!(
-        decision,
-        ApprovalDecision::Abort {
-            reason: UNCLEARED.to_owned()
-        }
-    );
+    assert_eq!(answer, Answer::Lost { reason: UNCLEARED });
+}
+
+/// What keeps a call an earlier `a` covers from running once the terminal has gone, no
+/// question being put about it.
+#[test]
+fn a_terminal_that_cannot_be_cleared_is_stopped() {
+    let Pty { master, slave } = pty();
+    let live = Terminal::on(slave).expect("the terminal");
+    assert_eq!(live.stopped(), None, "a live terminal cannot be asked");
+    drop(master);
+
+    let null = File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/null")
+        .expect("/dev/null");
+    let terminal = Terminal::on(null).expect("the terminal");
+
+    assert_eq!(terminal.stopped(), Some(Answer::Lost { reason: UNCLEARED }));
 }
 
 /// The whole of the distinction: an operator who says no refuses one call, a channel that
@@ -861,18 +805,16 @@ fn a_terminal_that_cannot_be_cleared_aborts() {
 #[test]
 fn a_refusal_is_not_a_lost_channel() {
     let Exchange {
-        decision: refused, ..
+        answer: refused, ..
     } = once(BuiltinTool::Write, "/work/out.rs", "n\n");
-    let Exchange {
-        decision: closed, ..
-    } = once(BuiltinTool::Write, "/work/out.rs", "");
+    let Exchange { answer: closed, .. } = once(BuiltinTool::Write, "/work/out.rs", "");
 
     assert!(
-        matches!(refused, ApprovalDecision::Deny { .. }),
+        matches!(refused, Answer::No),
         "an operator's refusal ended the run: {refused:?}"
     );
     assert!(
-        matches!(closed, ApprovalDecision::Abort { .. }),
+        matches!(closed, Answer::Lost { .. }),
         "a lost channel was taken for a refusal: {closed:?}"
     );
 }
@@ -983,16 +925,16 @@ fn an_account_resets_only_where_that_renders() {
 #[test]
 fn a_yes_after_a_resize_is_not_taken() {
     let input = serde_json::json!({ "path": "/work/a", "content": "short" });
-    for answer in ["y", "a"] {
+    for typed in ["y", "a"] {
         let mut asked = 0;
 
-        let decision = Consent::new().ask(
-            ToolCall {
+        let answer = exchange(
+            Question::about(ToolCall {
                 tool: BuiltinTool::Write,
                 id: "call_1",
                 input: &input,
-            },
-            &mut Cursor::new(format!("{answer}\nn\n").into_bytes()),
+            }),
+            &mut Cursor::new(format!("{typed}\nn\n").into_bytes()),
             &mut Vec::new(),
             |_| {
                 asked += 1;
@@ -1003,13 +945,7 @@ fn a_yes_after_a_resize_is_not_taken() {
             },
         );
 
-        assert_eq!(
-            decision,
-            ApprovalDecision::Deny {
-                reason: REFUSED.to_owned()
-            },
-            "`{answer}` was taken"
-        );
+        assert_eq!(answer, Answer::No, "`{typed}` was taken");
     }
 }
 
@@ -1031,12 +967,12 @@ fn a_page_goes_out_in_one_write() {
     let input = serde_json::json!({ "path": "/work/a", "content": "short" });
     let mut out = Writes(Vec::new());
 
-    Consent::new().ask(
-        ToolCall {
+    exchange(
+        Question::about(ToolCall {
             tool: BuiltinTool::Write,
             id: "call_1",
             input: &input,
-        },
+        }),
         &mut Cursor::new(b"n\n".as_slice()),
         &mut out,
         |_| Ok(SCREEN),

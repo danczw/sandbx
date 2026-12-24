@@ -1,5 +1,5 @@
-//! Which tools this run approved, what the model is told about the rest, and the one line
-//! per call an operator reads.
+//! Which calls may run: the tools this run approved, what the operator has consented to so
+//! far, what the model is told about the rest, and the one line per call an operator reads.
 //!
 //! The report is here and not in `agent_render.rs` because only the gate knows what
 //! became of a call.
@@ -8,13 +8,27 @@ use sandbx_approval::{ApprovalDecision, CallGate, Outcome, Settled, ToolCall};
 use sandbx_text::{invisible, line_separator};
 use sandbx_tools::{BuiltinTool, RiskLevel, ToolError};
 
-use super::prompt::{APPROVE_CALL, Operator, to_stderr};
+use super::prompt::{APPROVE_CALL, Answer, Operator, Question, to_stderr};
 
 /// The flag that lifts the default refusal.
 ///
 /// Named once because a refusal is read twice — on stderr and in the `tool_result` — and
 /// the two accounts must not advise differently.
 pub(super) const ALLOW_TOOL: &str = "--allow-tool";
+
+/// What the model is told when the operator says no.
+///
+/// Says no flag lifts it, so a model told its tools were approved does not spend a round
+/// advising the operator to pass one.
+const REFUSED: &str = "the operator refused this call; no flag lifts a refusal, though a \
+                       later call may still be approved";
+
+/// What the model is told when the operator has interrupted the turn.
+///
+/// A refusal and not a lost channel: the interrupt is the operator speaking, and ends the
+/// turn on its own account. Not "at this question": one latched earlier refuses every call
+/// behind it, whether or not its question was ever up.
+const INTERRUPTED: &str = "the operator interrupted the turn, so the call was not approved";
 
 /// How much of one model-chosen field a line that *names* a call carries: the account of it,
 /// and the head of the question about it.
@@ -106,11 +120,17 @@ impl ToolSet {
 pub(super) struct ArgvGate<'a, T> {
     tools: &'a ToolSet,
     terminal: Option<T>,
+    /// The tools an `a` approved for every later call this gate is put.
+    covered: Vec<BuiltinTool>,
 }
 
 impl<'a, T> ArgvGate<'a, T> {
     pub(super) fn new(tools: &'a ToolSet, terminal: Option<T>) -> Self {
-        Self { tools, terminal }
+        Self {
+            tools,
+            terminal,
+            covered: Vec::new(),
+        }
     }
 }
 
@@ -134,10 +154,24 @@ impl<T: Operator> CallGate for ArgvGate<'_, T> {
             return ApprovalDecision::Allow;
         }
 
-        match &mut self.terminal {
-            Some(terminal) => terminal.ask(call),
-            None => ApprovalDecision::Allow,
+        let Some(terminal) = &mut self.terminal else {
+            return ApprovalDecision::Allow;
+        };
+        // Before the `a` that covers a tool: that was the operator's word about the tool,
+        // not a way past a stop they gave since, or a terminal that has gone. A covered
+        // call would otherwise run, and a `write` or `edit` cannot be cancelled (#26).
+        if let Some(stop) = terminal.stopped() {
+            return decided(stop);
         }
+        if self.covered.contains(&call.tool) {
+            return ApprovalDecision::Allow;
+        }
+
+        let answer = terminal.ask(Question::about(call));
+        if answer == Answer::All {
+            self.covered.push(call.tool);
+        }
+        decided(answer)
     }
 
     fn settled(&mut self, call: Settled<'_>) {
@@ -149,6 +183,25 @@ impl<T: Operator> CallGate for ArgvGate<'_, T> {
             Some(terminal) => terminal.report(&line),
             None => to_stderr(&line),
         }
+    }
+}
+
+/// What `answer` means for the call it was given to.
+///
+/// A lost operator ends the turn where a no does not: the channel is gone, so there is no
+/// later call to ask about either.
+fn decided(answer: Answer) -> ApprovalDecision {
+    let deny = |reason: &str| ApprovalDecision::Deny {
+        reason: reason.to_owned(),
+    };
+
+    match answer {
+        Answer::Yes | Answer::All => ApprovalDecision::Allow,
+        Answer::No => deny(REFUSED),
+        Answer::Interrupted => deny(INTERRUPTED),
+        Answer::Lost { reason } => ApprovalDecision::Abort {
+            reason: reason.to_owned(),
+        },
     }
 }
 

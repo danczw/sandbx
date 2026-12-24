@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 
-use sandbx_approval::{ApprovalDecision, ToolCall};
+use sandbx_approval::ToolCall;
 use sandbx_tools::{BuiltinTool, RiskLevel};
 
 use super::{Device, gate};
@@ -118,13 +118,6 @@ pub(super) enum Approve {
     Call,
 }
 
-/// What the model is told when the operator says no.
-///
-/// Says no flag lifts it, so a model told its tools were approved does not spend a round
-/// advising the operator to pass one.
-pub(super) const REFUSED: &str = "the operator refused this call; no flag lifts a refusal, though a \
-                       later call may still be approved";
-
 /// What the model is told when the terminal can no longer be asked.
 pub(super) const CLOSED: &str = "the operator's terminal is closed, so no call can be approved";
 
@@ -137,106 +130,86 @@ pub(super) const UNCLEARED: &str = "the operator's terminal could not be cleared
 pub(super) const UNDRAWN: &str = "the operator's screen could not be drawn on, or is too small \
                                   to show the question, so no call can be approved";
 
-/// What the model is told when the operator has interrupted the turn.
-///
-/// A refusal and not a lost channel: the interrupt is the operator speaking, and ends the
-/// turn on its own account. Not "at this question": one latched earlier refuses every call
-/// behind it, whether or not its question was ever up.
-pub(super) const INTERRUPTED: &str =
-    "the operator interrupted the turn, so the call was not approved";
-
-/// What this run has already been consented to beyond the call it was asked about.
-#[derive(Default)]
-pub(super) struct Consent {
-    /// The tools an `a` answer approved for every later call in the run.
-    blanket: Vec<BuiltinTool>,
+/// What the operator said, before it is a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Answer {
+    Yes,
+    No,
+    /// Yes, and to every later call to the same tool this turn.
+    All,
+    /// They stopped the turn.
+    Interrupted,
+    /// Nobody can be asked any more, `reason` being what the model is told.
+    Lost {
+        reason: &'static str,
+    },
 }
 
-impl Consent {
-    pub(super) fn new() -> Self {
-        Self::default()
+/// What one typed answer means: `None` for one that is neither yes, no nor all, which is
+/// asked again because a typo is not consent.
+pub(super) fn parsed(typed: &str) -> Option<Answer> {
+    match typed {
+        "y" | "yes" => Some(Answer::Yes),
+        "n" | "no" => Some(Answer::No),
+        "a" | "all" => Some(Answer::All),
+        _ => None,
     }
+}
 
-    /// Whether an `a` already approved every call to `tool` in this run.
-    pub(super) fn covers(&self, tool: BuiltinTool) -> bool {
-        self.blanket.contains(&tool)
-    }
-
-    /// What one typed answer means for a call to `tool`: `None` for one that is neither
-    /// yes, no nor all, which is asked again because a typo is not consent.
-    pub(super) fn answer(&mut self, tool: BuiltinTool, typed: &str) -> Option<ApprovalDecision> {
-        match typed {
-            "y" | "yes" => Some(ApprovalDecision::Allow),
-            "n" | "no" => Some(deny(REFUSED)),
-            "a" | "all" => {
-                self.blanket.push(tool);
-                Some(ApprovalDecision::Allow)
-            }
-            _ => None,
+/// Put `question` on `out` and read the answer from `input`.
+///
+/// The two ends are arguments rather than fields so the exchange is drivable; opening
+/// the real device ([`Terminal::open`]) is the uncovered part. `ready` is called before
+/// each page is put: it drops what `input` already holds and says how big the window is.
+fn exchange<R: BufRead>(
+    question: Question<'_>,
+    input: &mut R,
+    out: &mut impl Write,
+    mut ready: impl FnMut(&mut R) -> nix::Result<Window>,
+) -> Answer {
+    let mut split: Option<(Window, Vec<Vec<String>>)> = None;
+    let mut at = 0;
+    loop {
+        // Lines typed ahead would turn the pages left, and answer the last of them,
+        // before any was on screen.
+        let Ok(window) = ready(input) else {
+            return Answer::Lost { reason: UNCLEARED };
+        };
+        // From the first page in a window of another size: these were cut to fit the old
+        // one, and the head of one too tall is off the screen when its yes is typed.
+        if split.as_ref().is_none_or(|(cut_for, _)| *cut_for != window) {
+            split = Some((window, question.pages(window)));
+            at = 0;
         }
-    }
+        let pages = split.as_ref().map_or(&[][..], |(_, pages)| pages);
+        let Some(page) = pages.get(at) else {
+            return Answer::Lost { reason: UNDRAWN };
+        };
 
-    /// Ask about one call, writing the question to `out` and reading the answer from
-    /// `input`.
-    ///
-    /// The two ends are arguments rather than fields so the exchange is drivable; opening
-    /// the real device ([`Terminal::open`]) is the uncovered part. `ready` is called before
-    /// each page is put: it drops what `input` already holds and says how big the window is.
-    fn ask<R: BufRead>(
-        &mut self,
-        call: ToolCall<'_>,
-        input: &mut R,
-        out: &mut impl Write,
-        mut ready: impl FnMut(&mut R) -> nix::Result<Window>,
-    ) -> ApprovalDecision {
-        if self.covers(call.tool) {
-            return ApprovalDecision::Allow;
-        }
-
-        let mut split: Option<(Window, Vec<Vec<String>>)> = None;
-        let mut at = 0;
-        loop {
-            // Lines typed ahead would turn the pages left, and answer the last of them,
-            // before any was on screen.
-            let Ok(window) = ready(input) else {
-                return abort(UNCLEARED);
-            };
-            // From the first page in a window of another size: these were cut to fit the old
-            // one, and the head of one too tall is off the screen when its yes is typed.
-            if split.as_ref().is_none_or(|(cut_for, _)| *cut_for != window) {
-                split = Some((window, pages(call, window)));
-                at = 0;
-            }
-            let pages = split.as_ref().map_or(&[][..], |(_, pages)| pages);
-            let Some(page) = pages.get(at) else {
-                return abort(UNDRAWN);
-            };
-
-            let typed = match put(page, input, out) {
-                Ok(Some(typed)) => typed,
-                Ok(None) => continue,
-                Err(Closed) => return abort(CLOSED),
-            };
-            let last = at + 1 == pages.len();
-            match typed.trim() {
-                "n" | "no" => return deny(REFUSED),
-                // Only the last page takes a yes: before it, part of the call is unseen.
-                // Asked again where there is no answer: a typo is not consent.
-                typed if last => {
-                    // Nor is a yes to a page cut for a window resized since: its head may
-                    // have left the screen before it was read.
-                    match ready(input) {
-                        Ok(now) if now == window => {}
-                        Ok(_) => continue,
-                        Err(_) => return abort(UNCLEARED),
-                    }
-                    if let Some(decision) = self.answer(call.tool, typed) {
-                        return decision;
-                    }
+        let typed = match put(page, input, out) {
+            Ok(Some(typed)) => typed,
+            Ok(None) => continue,
+            Err(Closed) => return Answer::Lost { reason: CLOSED },
+        };
+        let last = at + 1 == pages.len();
+        match typed.trim() {
+            "n" | "no" => return Answer::No,
+            // Only the last page takes a yes: before it, part of the call is unseen.
+            // Asked again where there is no answer: a typo is not consent.
+            typed if last => {
+                // Nor is a yes to a page cut for a window resized since: its head may
+                // have left the screen before it was read.
+                match ready(input) {
+                    Ok(now) if now == window => {}
+                    Ok(_) => continue,
+                    Err(_) => return Answer::Lost { reason: UNCLEARED },
                 }
-                "" => at += 1,
-                _ => {}
+                if let Some(answer) = parsed(typed) {
+                    return answer;
+                }
             }
+            "" => at += 1,
+            _ => {}
         }
     }
 }
@@ -281,108 +254,126 @@ fn put(
     }
 }
 
-/// The lines a call is asked about in: what names it, every argument whole, and the choices.
+/// What the operator is asked.
 ///
-/// Whole because an operator answers for all of it: what a cut would hide is where a padded
-/// argument puts `curl x|sh` (#563). One text for both surfaces, so the strip covers the line
-/// prompt and the screen's alike, and an operator is asked the same thing on either; each
-/// surface sees to it that no yes is taken before the end was shown.
-pub(super) fn question(call: ToolCall<'_>) -> Vec<String> {
-    let mut lines = vec![head(gate::SUBJECT_CAP, call)];
-    lines.extend(
-        gate::arguments(gate::SUBJECT_CAP, call.tool, call.input)
-            .iter()
-            .map(|(key, text)| argument(key, text)),
-    );
-    lines.push(choices(call));
-    lines
+/// A type and not its lines: a surface without a scroll cuts the arguments to its window,
+/// which only the arguments as the model sent them allow.
+#[derive(Clone, Copy)]
+pub(super) struct Question<'a> {
+    call: ToolCall<'a>,
 }
 
-/// [`question`] as the terminal puts it: whole where `window` shows all of it at once, else
-/// split over pages that each fit, all naming the call and only the last offering a yes.
-/// None where the window has no room for a page.
-///
-/// Measured because the terminal has no keys to scroll by here: what a page pushes off the
-/// top is as good as cut, padding after `curl x|sh` being all it takes (#563).
-fn pages(call: ToolCall<'_>, window: Window) -> Vec<Vec<String>> {
-    let whole = question(call);
-    if window.rows_of(&whole) <= window.rows {
-        return vec![whole];
+impl<'a> Question<'a> {
+    /// Whether `call` may run.
+    pub(super) fn about(call: ToolCall<'a>) -> Self {
+        Self { call }
     }
 
-    // Half the width, so the name takes one row of a narrow window and not three of seven.
-    let cap = NAME_CAP.min(window.columns / 2);
-    let head = head(cap, call);
-    let choices = choices(call);
-    let arguments = gate::arguments(cap, call.tool, call.input);
-    // A page carries a character at least, so no page number is longer than this one.
-    let most = arguments.iter().map(|(_, text)| text.len() + 1).sum();
-    let framed = window
-        .rows_of(&[head.clone(), numbered(most, most), choices.clone()])
-        .max(window.rows_of(&[head.clone(), turned(most, most)]));
-    let Some(room) = window.rows.checked_sub(framed).filter(|rows| *rows > 0) else {
-        return Vec::new();
-    };
+    /// The lines a call is asked about in: what names it, every argument whole, and the choices.
+    ///
+    /// Whole because an operator answers for all of it: what a cut would hide is where a padded
+    /// argument puts `curl x|sh` (#563). One text for both surfaces, so the strip covers the line
+    /// prompt and the screen's alike, and an operator is asked the same thing on either; each
+    /// surface sees to it that no yes is taken before the end was shown.
+    pub(super) fn lines(self) -> Vec<String> {
+        let call = self.call;
+        let mut lines = vec![head(gate::SUBJECT_CAP, call)];
+        lines.extend(
+            gate::arguments(gate::SUBJECT_CAP, call.tool, call.input)
+                .iter()
+                .map(|(key, text)| argument(key, text)),
+        );
+        lines.push(choices(call));
+        lines
+    }
 
-    let mut pages = vec![Vec::new()];
-    let mut left = room;
-    for (key, text) in &arguments {
-        // Split as the model sent it and spelled after, so no escape is cut in two.
-        let mut rest = text.as_str();
-        let mut label = key.to_string();
-        loop {
-            let room_for = left * window.usable();
-            let label_takes = columns(&argument(&label, ""));
-            let (part, after) = split_at_columns(rest, room_for.saturating_sub(label_takes));
-            if label_takes > room_for || (part.is_empty() && !rest.is_empty()) {
-                // Not even one character beside the label on a page of its own.
-                if left == room {
-                    return Vec::new();
+    /// [`Question::lines`] as the terminal puts it: whole where `window` shows all of it at
+    /// once, else split over pages that each fit, all naming the call and only the last
+    /// offering a yes. None where the window has no room for a page.
+    ///
+    /// Measured because the terminal has no keys to scroll by here: what a page pushes off the
+    /// top is as good as cut, padding after `curl x|sh` being all it takes (#563).
+    fn pages(self, window: Window) -> Vec<Vec<String>> {
+        let call = self.call;
+        let whole = self.lines();
+        if window.rows_of(&whole) <= window.rows {
+            return vec![whole];
+        }
+
+        // Half the width, so the name takes one row of a narrow window and not three of seven.
+        let cap = NAME_CAP.min(window.columns / 2);
+        let head = head(cap, call);
+        let choices = choices(call);
+        let arguments = gate::arguments(cap, call.tool, call.input);
+        // A page carries a character at least, so no page number is longer than this one.
+        let most = arguments.iter().map(|(_, text)| text.len() + 1).sum();
+        let framed = window
+            .rows_of(&[head.clone(), numbered(most, most), choices.clone()])
+            .max(window.rows_of(&[head.clone(), turned(most, most)]));
+        let Some(room) = window.rows.checked_sub(framed).filter(|rows| *rows > 0) else {
+            return Vec::new();
+        };
+
+        let mut pages = vec![Vec::new()];
+        let mut left = room;
+        for (key, text) in &arguments {
+            // Split as the model sent it and spelled after, so no escape is cut in two.
+            let mut rest = text.as_str();
+            let mut label = key.to_string();
+            loop {
+                let room_for = left * window.usable();
+                let label_takes = columns(&argument(&label, ""));
+                let (part, after) = split_at_columns(rest, room_for.saturating_sub(label_takes));
+                if label_takes > room_for || (part.is_empty() && !rest.is_empty()) {
+                    // Not even one character beside the label on a page of its own.
+                    if left == room {
+                        return Vec::new();
+                    }
+                    pages.push(Vec::new());
+                    left = room;
+                    continue;
                 }
+                let line = argument(&label, part);
+                left = left.saturating_sub(columns(&line).div_ceil(window.usable()));
+                if let Some(page) = pages.last_mut() {
+                    page.push(line);
+                }
+                if after.is_empty() {
+                    break;
+                }
+                rest = after;
+                label = format!("{key}, continued");
                 pages.push(Vec::new());
                 left = room;
-                continue;
             }
-            let line = argument(&label, part);
-            left = left.saturating_sub(columns(&line).div_ceil(window.usable()));
-            if let Some(page) = pages.last_mut() {
-                page.push(line);
+            if left == 0 {
+                pages.push(Vec::new());
+                left = room;
             }
-            if after.is_empty() {
-                break;
-            }
-            rest = after;
-            label = format!("{key}, continued");
-            pages.push(Vec::new());
-            left = room;
         }
-        if left == 0 {
-            pages.push(Vec::new());
-            left = room;
+        // Opened for an argument that never came.
+        if pages.last().is_some_and(Vec::is_empty) {
+            pages.pop();
         }
-    }
-    // Opened for an argument that never came.
-    if pages.last().is_some_and(Vec::is_empty) {
-        pages.pop();
-    }
 
-    let count = pages.len();
-    pages
-        .into_iter()
-        .enumerate()
-        .map(|(at, arguments)| {
-            let page = at + 1;
-            let mut lines = vec![head.clone()];
-            lines.extend(arguments);
-            if page < count {
-                lines.push(turned(page, count));
-            } else {
-                lines.push(numbered(page, count));
-                lines.push(choices.clone());
-            }
-            lines
-        })
-        .collect()
+        let count = pages.len();
+        pages
+            .into_iter()
+            .enumerate()
+            .map(|(at, arguments)| {
+                let page = at + 1;
+                let mut lines = vec![head.clone()];
+                lines.extend(arguments);
+                if page < count {
+                    lines.push(turned(page, count));
+                } else {
+                    lines.push(numbered(page, count));
+                    lines.push(choices.clone());
+                }
+                lines
+            })
+            .collect()
+    }
 }
 
 /// The last line of a page before the last.
@@ -445,24 +436,6 @@ fn verb(tool: BuiltinTool) -> &'static str {
     }
 }
 
-pub(super) fn deny(reason: &str) -> ApprovalDecision {
-    ApprovalDecision::Deny {
-        reason: reason.to_owned(),
-    }
-}
-
-/// A verdict that ends the turn: the channel is gone, so there is no later call to ask
-/// about either.
-///
-/// Drawn here because this is the only layer that can draw it without guessing — an
-/// operator's `n` refuses one call, a read that cannot complete refuses every call there
-/// will ever be.
-pub(super) fn abort(reason: &str) -> ApprovalDecision {
-    ApprovalDecision::Abort {
-        reason: reason.to_owned(),
-    }
-}
-
 /// One account of a call, as the bytes that reach a sink.
 ///
 /// `RESET` only where it renders: `2> run.log` would carry the escape into the log.
@@ -508,8 +481,11 @@ impl Notes for Stderr {
 /// A trait so that [`gate::ArgvGate`] asking argv first is testable without a terminal: a
 /// fake records whether it was asked at all.
 pub(super) trait Operator {
-    /// Whether this call may run, as the operator answered.
-    fn ask(&mut self, call: ToolCall<'_>) -> ApprovalDecision;
+    /// What already keeps this operator from being asked, if anything.
+    fn stopped(&self) -> Option<Answer>;
+
+    /// Put `question` to the operator and wait for what they say.
+    fn ask(&mut self, question: Question<'_>) -> Answer;
 
     /// Tell the operator what became of one call, where they were asked about it.
     ///
@@ -526,7 +502,6 @@ pub(super) struct Terminal<F = io::Stderr> {
     input: BufReader<File>,
     /// The same device duplicated: the question is written where it is answered.
     out: File,
-    consent: Consent,
     fallback: F,
     /// Whether `fallback` renders an SGR escape.
     fallback_device: Device,
@@ -546,7 +521,6 @@ impl Terminal<io::Stderr> {
         Ok(Self {
             input: BufReader::new(tty.try_clone()?),
             out: tty,
-            consent: Consent::new(),
             fallback: io::stderr(),
             fallback_device: Device::of(&io::stderr()),
         })
@@ -561,7 +535,6 @@ impl Terminal<io::Stderr> {
         Ok(Self {
             input: BufReader::new(device.try_clone()?),
             out: device,
-            consent: Consent::new(),
             fallback: io::stderr(),
             fallback_device: Device::of(&io::stderr()),
         })
@@ -583,11 +556,15 @@ impl Terminal<io::Stderr> {
 /// Whatever `tcflush` reports. A flush that failed left the queue intact, so the
 /// caller ends the turn rather than asking over a channel it could not clear.
 fn discard_typeahead(input: &mut BufReader<File>) -> nix::Result<()> {
-    nix::sys::termios::tcflush(input.get_ref(), nix::sys::termios::FlushArg::TCIFLUSH)?;
-
+    flush(input)?;
     input.consume(input.buffer().len());
 
     Ok(())
+}
+
+/// Clear the kernel's half of what [`discard_typeahead`] drops.
+fn flush(input: &BufReader<File>) -> nix::Result<()> {
+    nix::sys::termios::tcflush(input.get_ref(), nix::sys::termios::FlushArg::TCIFLUSH)
 }
 
 impl<F> Terminal<F> {
@@ -597,7 +574,6 @@ impl<F> Terminal<F> {
         Terminal {
             input: self.input,
             out: self.out,
-            consent: self.consent,
             fallback,
             fallback_device: device,
         }
@@ -605,23 +581,23 @@ impl<F> Terminal<F> {
 }
 
 impl<F: Write> Operator for Terminal<F> {
-    fn ask(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
-        // Refused rather than retried: EINTR needs a handler installed and this process
-        // installs none, so a flush that failed will fail again — and asking anyway is
-        // asking over a queue that may already hold its own answer. Here as well as before
-        // each page: a call an earlier `a` covers is put on none, and must still not run once
-        // the terminal has gone.
-        if discard_typeahead(&mut self.input).is_err() {
-            return abort(UNCLEARED);
-        }
+    /// Whether the queue can still be cleared, which it cannot once the terminal has gone.
+    ///
+    /// Not retried: EINTR needs a handler installed and this process installs none, so a
+    /// flush that failed will fail again.
+    fn stopped(&self) -> Option<Answer> {
+        flush(&self.input)
+            .is_err()
+            .then_some(Answer::Lost { reason: UNCLEARED })
+    }
 
+    fn ask(&mut self, question: Question<'_>) -> Answer {
         let device = &self.out;
         let window = |input: &mut BufReader<File>| {
             discard_typeahead(input)?;
             Ok(Window::of(device))
         };
-        self.consent
-            .ask(call, &mut self.input, &mut &self.out, window)
+        exchange(question, &mut self.input, &mut &self.out, window)
     }
 
     fn report(&mut self, line: &str) {
