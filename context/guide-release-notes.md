@@ -26,6 +26,11 @@ the manifest, so a bump that forgets its notes fails at review time rather than
 with the tag already pushed. It is a required check on `main`, so a red `notes`
 blocks the merge and the tag cannot get ahead of the prose.
 
+The file is hard-wrapped, and GitHub renders every newline in a release body as
+a line break. So the `notes` job hands `publish` the output of
+`.github/scripts/join-paragraphs.sh`, which puts each paragraph on one line. The
+budget below counts the lines of the file, before that.
+
 ## When several branches converge on one release
 
 One release holds one notes file, so concurrent branches cannot each commit their
@@ -98,6 +103,8 @@ not in the committed file. Exercise the archive, then amend the published body:
 ```sh
 gh release edit <tag> --notes-file notes.md
 ```
+
+Text added there is not wrapped, because nothing joins it.
 
 Within the same budget still. A verification note that pushes the prose over it
 is a sign it belongs on an issue.
