@@ -1,4 +1,4 @@
-use super::super::gate;
+use super::super::gate::{self, ToolSet};
 use super::{system_prompt, tools_line};
 use sandbx_core::{SandboxPolicy, VettedPath};
 use sandbx_tools::BuiltinTool;
@@ -36,7 +36,8 @@ struct Work {
 /// The prompt a default run sends. Never `None`: four of the seven tools are always
 /// approved, so there is always a set to name.
 fn granted(policy: SandboxPolicy) -> String {
-    system_prompt(&policy, None, None).expect("the approved tools are always named")
+    system_prompt(&policy, &ToolSet::from_flag(None), None)
+        .expect("the approved tools are always named")
 }
 
 /// The prompt a real invocation produces.
@@ -51,7 +52,7 @@ fn derived(argv: &[&str]) -> String {
 
     system_prompt(
         &args.policy().expect("a derived policy"),
-        args.allow_tool.as_deref(),
+        &args.tool_set(),
         None,
     )
     .expect("a root to name")
@@ -203,7 +204,7 @@ fn a_grant_that_resolves_to_nothing_is_not_named() {
 
     assert_eq!(
         prompt,
-        tools_line(&gate::approved_tools(None)),
+        tools_line(&ToolSet::from_flag(None).names()),
         "a name that holds nothing grants nothing, so the prompt must not claim it"
     );
 }
@@ -225,7 +226,7 @@ fn a_grant_that_became_a_symlink_is_not_named() {
 
     assert_eq!(
         prompt,
-        tools_line(&gate::approved_tools(None)),
+        tools_line(&ToolSet::from_flag(None).names()),
         "a root that resolves elsewhere grants nothing, so the prompt must not claim it"
     );
 }
@@ -247,7 +248,7 @@ fn a_grant_renamed_over_is_not_named() {
 
     assert_eq!(
         prompt,
-        tools_line(&gate::approved_tools(None)),
+        tools_line(&ToolSet::from_flag(None).names()),
         "a root holding another object grants nothing, so the prompt must not claim it"
     );
 }
@@ -270,7 +271,7 @@ fn the_system_binaries_stay_out_of_the_prompt() {
 
     assert_eq!(
         prompt,
-        tools_line(&gate::approved_tools(None)),
+        tools_line(&ToolSet::from_flag(None).names()),
         "a run granted nothing of its own has no roots to name"
     );
 }
@@ -303,8 +304,12 @@ fn the_prompt_names_the_tools_a_run_approved() {
 /// The tool the model reached for second, having spent a round on `write` first (#197).
 #[test]
 fn an_approved_tool_joins_the_named_set() {
-    let prompt = system_prompt(&SandboxPolicy::default(), Some(&[BuiltinTool::Edit]), None)
-        .expect("the approved tools are named");
+    let prompt = system_prompt(
+        &SandboxPolicy::default(),
+        &ToolSet::from_flag(Some(&[BuiltinTool::Edit])),
+        None,
+    )
+    .expect("the approved tools are named");
 
     assert!(
         prompt.contains("read, edit, ls, grep, find"),
@@ -319,7 +324,7 @@ fn no_tool_is_named_when_every_tool_is_approved() {
     let Work { dir: work, named } = work();
     let prompt = system_prompt(
         &SandboxPolicy::default().allow_read(vetted(work.path())),
-        Some(&[]),
+        &ToolSet::from_flag(Some(&[])),
         None,
     )
     .expect("a root to name");
@@ -333,7 +338,11 @@ fn no_tool_is_named_when_every_tool_is_approved() {
 #[test]
 fn nothing_is_sent_when_there_is_nothing_to_say() {
     assert_eq!(
-        system_prompt(&SandboxPolicy::default(), Some(&[]), None),
+        system_prompt(
+            &SandboxPolicy::default(),
+            &ToolSet::from_flag(Some(&[])),
+            None
+        ),
         None
     );
 }
@@ -352,7 +361,7 @@ fn the_roots_sit_between_the_tools_and_the_operator() {
     let Work { dir: work, named } = work();
     let prompt = system_prompt(
         &SandboxPolicy::default().allow_read(vetted(work.path())),
-        None,
+        &ToolSet::from_flag(None),
         Some("be terse"),
     )
     .expect("all three sections");
@@ -367,7 +376,12 @@ fn the_roots_sit_between_the_tools_and_the_operator() {
 #[test]
 fn an_operator_prompt_can_be_the_whole_prompt() {
     assert_eq!(
-        system_prompt(&SandboxPolicy::default(), Some(&[]), Some("be terse")).as_deref(),
+        system_prompt(
+            &SandboxPolicy::default(),
+            &ToolSet::from_flag(Some(&[])),
+            Some("be terse")
+        )
+        .as_deref(),
         Some("be terse")
     );
 }

@@ -1,6 +1,7 @@
+use super::super::gate::{self, ToolSet};
 use super::super::prompt::{Notes, Terminal};
 use super::super::render::tests::{stop, text};
-use super::super::{AgentRun, gate, orientation};
+use super::super::{AgentRun, orientation};
 use super::{Front, drive};
 use crate::AgentError;
 use clap::Parser;
@@ -13,7 +14,7 @@ use sandbx_session_bridge::{Conversation, SessionChoice};
 use sandbx_session_id::SessionId;
 use sandbx_session_message::TurnStop as StoredStop;
 use sandbx_session_store::SessionStore;
-use sandbx_tools::{BuiltinTool, ExecutionContext};
+use sandbx_tools::ExecutionContext;
 use sandbx_tui_input::Stopped;
 use sandbx_turn::TurnError;
 use std::cell::Cell;
@@ -79,7 +80,7 @@ pub(crate) fn driven<F: Front>(
     conversation: Conversation,
     front: impl FnOnce(Stop) -> F,
 ) -> Driven {
-    let system = orientation::system_prompt(&policy, args.allow_tool.as_deref(), args.system());
+    let system = orientation::system_prompt(&policy, &args.tool_set(), args.system());
     let ctx = ExecutionContext::new(policy);
     let stop = Stop::default();
     let front = front(stop.clone());
@@ -248,7 +249,7 @@ impl<G: CallGate> CallGate for Reporting<'_, G> {
 impl Front for Recording<'_> {
     fn split<'a>(
         &'a mut self,
-        allowed: Option<&'a [BuiltinTool]>,
+        tools: &'a ToolSet,
     ) -> (
         impl FnMut(&AgentEvent),
         impl CallGate,
@@ -262,7 +263,7 @@ impl Front for Recording<'_> {
                 }
             },
             Reporting {
-                argv: gate::ArgvGate::new(allowed, None::<Terminal>),
+                argv: gate::ArgvGate::new(tools, None::<Terminal>),
                 said,
             },
             self.stop.stopped(),

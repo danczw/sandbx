@@ -1,8 +1,5 @@
 use super::super::prompt::Operator;
-use super::{
-    ArgvGate, SUBJECT_CAP, approved_tools, approves, asking_line, asks_about_anything, line,
-    printable, report, stripped, tool_name,
-};
+use super::{ArgvGate, SUBJECT_CAP, ToolSet, line, printable, report, stripped, tool_name};
 use sandbx_approval::{ApprovalDecision, CallGate, Outcome, Settled, ToolCall};
 use sandbx_tools::{BuiltinTool, ToolError};
 
@@ -10,47 +7,55 @@ use clap::Parser;
 
 /// Driven through argv rather than a hand-built list: the three states are clap's
 /// reading of the flag, and that reading is half of what these tests pin.
-fn allowed(argv: &[&str]) -> Option<Vec<BuiltinTool>> {
+fn tools(argv: &[&str]) -> ToolSet {
     match crate::Cli::parse_from(argv).command {
-        crate::Command::AgentRun(args) => args.allow_tool,
+        crate::Command::AgentRun(args) => args.tool_set(),
         other => panic!("{other:?} is not agent-run"),
     }
 }
 
-/// Spelled out rather than compared against `risk()`, the table `approves` itself
+/// The opposite of what an empty list means on the flag, where it is every tool.
+#[test]
+fn an_empty_tool_set_holds_not_even_a_read() {
+    let none = ToolSet(Vec::new());
+
+    for tool in BuiltinTool::ALL {
+        assert!(!none.contains(tool), "{tool:?} runs under an empty set");
+    }
+}
+
+/// Spelled out rather than compared against `risk()`, the table `from_flag` itself
 /// reads: derived, a `bash` reclassified as read-only would pass while running.
 #[test]
 fn the_read_only_tools_need_no_flag() {
-    let allowed = allowed(&["sandbx", "agent-run", "--", "hello"]);
-    let allowed = allowed.as_deref();
+    let tools = tools(&["sandbx", "agent-run", "--", "hello"]);
 
-    assert!(approves(allowed, BuiltinTool::Read));
-    assert!(approves(allowed, BuiltinTool::Ls));
-    assert!(approves(allowed, BuiltinTool::Grep));
-    assert!(approves(allowed, BuiltinTool::Find));
-    assert!(!approves(allowed, BuiltinTool::Write));
-    assert!(!approves(allowed, BuiltinTool::Edit));
-    assert!(!approves(allowed, BuiltinTool::Bash));
+    assert!(tools.contains(BuiltinTool::Read));
+    assert!(tools.contains(BuiltinTool::Ls));
+    assert!(tools.contains(BuiltinTool::Grep));
+    assert!(tools.contains(BuiltinTool::Find));
+    assert!(!tools.contains(BuiltinTool::Write));
+    assert!(!tools.contains(BuiltinTool::Edit));
+    assert!(!tools.contains(BuiltinTool::Bash));
 }
 
 #[test]
 fn a_named_tool_is_the_only_one_lifted() {
-    let allowed = allowed(&["sandbx", "agent-run", "--allow-tool", "write", "--", "go"]);
-    let allowed = allowed.as_deref();
+    let tools = tools(&["sandbx", "agent-run", "--allow-tool", "write", "--", "go"]);
 
-    assert!(approves(allowed, BuiltinTool::Write));
-    assert!(!approves(allowed, BuiltinTool::Edit));
-    assert!(!approves(allowed, BuiltinTool::Bash));
-    assert!(approves(allowed, BuiltinTool::Read), "a read was withdrawn");
+    assert!(tools.contains(BuiltinTool::Write));
+    assert!(!tools.contains(BuiltinTool::Edit));
+    assert!(!tools.contains(BuiltinTool::Bash));
+    assert!(tools.contains(BuiltinTool::Read), "a read was withdrawn");
 }
 
 #[test]
 fn a_bare_allow_tool_approves_every_tool() {
-    let allowed = allowed(&["sandbx", "agent-run", "--allow-tool", "--", "go"]);
+    let tools = tools(&["sandbx", "agent-run", "--allow-tool", "--", "go"]);
 
     for tool in BuiltinTool::ALL {
         assert!(
-            approves(allowed.as_deref(), tool),
+            tools.contains(tool),
             "{tool:?} is refused under the bare flag"
         );
     }
@@ -59,7 +64,7 @@ fn a_bare_allow_tool_approves_every_tool() {
 /// The broader spelling yields the narrower set, as `--allow-network` does.
 #[test]
 fn mixing_a_bare_flag_with_a_tool_narrows_to_the_tool() {
-    let allowed = allowed(&[
+    let tools = tools(&[
         "sandbx",
         "agent-run",
         "--allow-tool",
@@ -68,20 +73,19 @@ fn mixing_a_bare_flag_with_a_tool_narrows_to_the_tool() {
         "--",
         "go",
     ]);
-    let allowed = allowed.as_deref();
 
-    assert!(approves(allowed, BuiltinTool::Write));
-    assert!(!approves(allowed, BuiltinTool::Bash));
+    assert!(tools.contains(BuiltinTool::Write));
+    assert!(!tools.contains(BuiltinTool::Bash));
 }
 
 /// A misplaced `--` turns `--allow-tool write -- "…"` into the bare flag plus a
 /// prompt, approving all seven — which the announced set shows before a `bash` runs.
 #[test]
 fn a_bare_flag_from_a_misplaced_separator_announces_all_seven() {
-    let allowed = allowed(&["sandbx", "agent-run", "--allow-tool", "--", "write", "it"]);
+    let tools = tools(&["sandbx", "agent-run", "--allow-tool", "--", "write", "it"]);
 
     assert_eq!(
-        approved_tools(allowed.as_deref()),
+        tools.names(),
         ["read", "write", "bash", "edit", "ls", "grep", "find"],
         "the bare flag approved something other than every tool"
     );
@@ -90,12 +94,9 @@ fn a_bare_flag_from_a_misplaced_separator_announces_all_seven() {
 /// The line a default run prints: the four that need no flag, and nothing else.
 #[test]
 fn the_announced_set_is_the_read_only_four_by_default() {
-    let allowed = allowed(&["sandbx", "agent-run", "--", "go"]);
+    let tools = tools(&["sandbx", "agent-run", "--", "go"]);
 
-    assert_eq!(
-        approved_tools(allowed.as_deref()),
-        ["read", "ls", "grep", "find"]
-    );
+    assert_eq!(tools.names(), ["read", "ls", "grep", "find"]);
 }
 
 /// A consent channel that answers whatever it is told to, counts being asked, and keeps
@@ -129,8 +130,8 @@ impl Operator for Asked {
 
 /// The verdict for one call under one argv, with arguments the model might have sent.
 fn verdict(argv: &[&str], tool: BuiltinTool, input: &serde_json::Value) -> ApprovalDecision {
-    let allowed = allowed(argv);
-    ArgvGate::<Asked>::new(allowed.as_deref(), None).approve(ToolCall {
+    let tools = tools(argv);
+    ArgvGate::<Asked>::new(&tools, None).approve(ToolCall {
         tool,
         id: "call_1",
         input,
@@ -140,9 +141,9 @@ fn verdict(argv: &[&str], tool: BuiltinTool, input: &serde_json::Value) -> Appro
 /// The verdict for one call under one argv, with an operator giving `answer`, and how
 /// many times that operator was asked.
 fn asked(argv: &[&str], tool: BuiltinTool, answer: ApprovalDecision) -> Verdict {
-    let allowed = allowed(argv);
+    let tools = tools(argv);
     let input = serde_json::json!({ "path": "/work/out.rs" });
-    let mut gate = ArgvGate::new(allowed.as_deref(), Some(Asked::new(answer)));
+    let mut gate = ArgvGate::new(&tools, Some(Asked::new(answer)));
 
     let decision = gate.approve(ToolCall {
         tool,
@@ -166,12 +167,9 @@ struct Verdict {
 /// account there means answering call N+1 blind to what call N did.
 #[test]
 fn a_run_that_asks_on_a_terminal_reports_there_too() {
-    let allowed = allowed(&["sandbx", "agent-run", "--allow-tool", "write", "--", "go"]);
+    let tools = tools(&["sandbx", "agent-run", "--allow-tool", "write", "--", "go"]);
     let input = serde_json::json!({ "path": "/work/out.rs" });
-    let mut gate = ArgvGate::new(
-        allowed.as_deref(),
-        Some(Asked::new(ApprovalDecision::Allow)),
-    );
+    let mut gate = ArgvGate::new(&tools, Some(Asked::new(ApprovalDecision::Allow)));
 
     gate.settled(Settled {
         name: "write",
@@ -192,14 +190,14 @@ fn a_run_that_asks_on_a_terminal_reports_there_too() {
 /// checked first — so the line announcing a question per write would be false for it.
 #[test]
 fn the_flag_asks_about_nothing_until_argv_approves_something() {
-    let none = allowed(&["sandbx", "agent-run", "--", "go"]);
+    let none = tools(&["sandbx", "agent-run", "--", "go"]);
     assert!(
-        !asks_about_anything(none.as_deref()),
+        !none.asks_about_anything(),
         "a run whose every write is refused at the ceiling claimed it would ask"
     );
 
-    let one = allowed(&["sandbx", "agent-run", "--allow-tool", "write", "--", "go"]);
-    assert!(asks_about_anything(one.as_deref()));
+    let one = tools(&["sandbx", "agent-run", "--allow-tool", "write", "--", "go"]);
+    assert!(one.asks_about_anything());
 }
 
 /// A prompt that could only ever be refused is fatigue with no decision in it, and it
@@ -650,15 +648,15 @@ fn an_argument_too_long_to_read_is_marked_as_cut() {
 /// one that was consented to call by call.
 #[test]
 fn the_announcement_says_where_a_call_is_asked_or_that_none_is() {
-    let some = allowed(&["sandbx", "agent-run", "--allow-tool", "write", "--", "hi"]);
+    let some = tools(&["sandbx", "agent-run", "--allow-tool", "write", "--", "hi"]);
     assert_eq!(
-        asking_line(some.as_deref(), "on this screen"),
+        some.asking_line("on this screen"),
         "sandbx: each call that writes or runs a program will be asked for on this screen"
     );
 
-    let none = allowed(&["sandbx", "agent-run", "--", "hi"]);
+    let none = tools(&["sandbx", "agent-run", "--", "hi"]);
     assert_eq!(
-        asking_line(none.as_deref(), "on this screen"),
+        none.asking_line("on this screen"),
         "sandbx: nothing in this run will be asked for: `--approve call` asks only about the \
          tools `--allow-tool` approved, and none was"
     );

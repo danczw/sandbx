@@ -19,6 +19,7 @@ use sandbx_tui_input::Stopped;
 use sandbx_turn::{Turn, TurnError, TurnStop, run_turn_until};
 
 use super::ending::{self, Ending, Unfinished};
+use super::gate::ToolSet;
 use super::prompt::Notes;
 use super::{AgentRun, orientation, wrapup};
 use crate::AgentError;
@@ -30,11 +31,11 @@ pub(super) trait Front: Notes {
     /// goes, the gate every call is put to, and the stop it is raced against.
     ///
     /// Called once per turn: `agent-run`'s gate takes the terminal it asks on, and a second
-    /// one would allow every argv-approved call unasked. `allowed` is the driver's to pass,
+    /// one would allow every argv-approved call unasked. `tools` is the driver's to pass,
     /// so one `--allow-tool` cannot be read twice.
     fn split<'a>(
         &'a mut self,
-        allowed: Option<&'a [BuiltinTool]>,
+        tools: &'a ToolSet,
     ) -> (
         impl FnMut(&AgentEvent),
         impl CallGate,
@@ -99,7 +100,7 @@ pub(super) async fn run<F: Front>(
     let policy = args.policy()?;
     // Read off once: a second `args.policy()?` re-reads `getcwd`, and a cwd that moved
     // meanwhile would name the model a root the sandbox did not grant.
-    let system = orientation::system_prompt(&policy, args.allow_tool.as_deref(), args.system());
+    let system = orientation::system_prompt(&policy, &args.tool_set(), args.system());
     // Vetted above, pinned here, adjacent on purpose. `system_prompt` between them re-vets
     // each granted path, but that is a bounded number of lookups on operator-named paths,
     // nothing that blocks and no model-chosen input. What may not come between is anything
@@ -138,7 +139,7 @@ pub(super) async fn drive<F: Front>(
     mut front: F,
     mut conversation: Conversation,
 ) -> Result<i32, AgentError> {
-    let allowed = args.allow_tool.as_deref();
+    let tools = args.tool_set();
     let turn = Turn {
         model: args.model().to_owned(),
         max_output_tokens: args.max_tokens(),
@@ -157,7 +158,7 @@ pub(super) async fn drive<F: Front>(
     // back to be stored, and the call it stood on settles before the turn returns (#26).
     let mut seen = None;
     let first = {
-        let (observe, gate, stop) = front.split(allowed);
+        let (observe, gate, stop) = front.split(&tools);
         run_turn_until(&mut open, turn.clone(), ctx, observe, gate, async {
             seen = Some(stop.await);
         })

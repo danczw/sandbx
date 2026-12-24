@@ -22,15 +22,15 @@ use std::sync::Mutex;
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
 use sandbx_event::AgentEvent;
 use sandbx_screen::{Page, Reasoning, Screen, Shown, Transcript};
-use sandbx_tools::BuiltinTool;
 use sandbx_tui_input::{Answers, Keys, Stopped};
 use sandbx_turn::TurnError;
 
 use super::drive::{self, Front};
 use super::ending::counted;
+use super::gate::{self, ToolSet};
 use super::modal::{Modal, Shows};
 use super::prompt::{Notes, Stderr, account};
-use super::{AgentRun, Approve, Device, gate};
+use super::{AgentRun, Approve, Device};
 use crate::AgentError;
 
 /// `sandbx tui [--allow-…] -- <prompt>`
@@ -60,14 +60,11 @@ impl Tui {
         // read a credential on the way to finding that out.
         self.drawable(Device::of(&io::stdout()))?;
 
-        let mut approved = vec![gate::approved_line(self.run.allow_tool.as_deref())];
+        let mut approved = vec![self.run.tool_set().approved_line()];
         if matches!(self.run.approve, Approve::Call) {
             // Said as `agent-run` says it, where the question will be: an inert flag
             // announced as active would be false, and silence would read as consent.
-            approved.push(gate::asking_line(
-                self.run.allow_tool.as_deref(),
-                "on this screen",
-            ));
+            approved.push(self.run.tool_set().asking_line("on this screen"));
         }
         // Before the screen as well as on it, so a redirected log has them ahead of every call
         // they approved. Not on a terminal stderr, where the reprint already carries them.
@@ -193,7 +190,7 @@ impl Drawn {
 impl Front for Drawn {
     fn split<'a>(
         &'a mut self,
-        allowed: Option<&'a [BuiltinTool]>,
+        tools: &'a ToolSet,
     ) -> (
         impl FnMut(&AgentEvent),
         impl CallGate,
@@ -207,7 +204,7 @@ impl Front for Drawn {
         (
             move |event: &AgentEvent| paint(pane, |transcript| transcript.event(event)),
             Gate {
-                argv: gate::ArgvGate::new(allowed, modal),
+                argv: gate::ArgvGate::new(tools, modal),
                 pane,
             },
             keys.stop(),

@@ -8,7 +8,7 @@ use sandbx_screen::{Page, Shown};
 use sandbx_tools::BuiltinTool;
 use sandbx_tui_input::Reply;
 
-use super::super::gate::ArgvGate;
+use super::super::gate::{ArgvGate, ToolSet};
 use super::super::prompt::{Consent, Notes, Operator};
 use super::{ANSWERS, Modal, Replies, Shows, TOO_SOON};
 
@@ -362,7 +362,8 @@ fn the_question_carries_the_prompts_strip() {
 #[test]
 fn argv_is_asked_first_and_a_read_is_never_asked() {
     let (modal, log) = modal(&[]);
-    let mut gate = ArgvGate::new(None, Some(modal));
+    let tools = ToolSet::from_flag(None);
+    let mut gate = ArgvGate::new(&tools, Some(modal));
 
     let verdict = gate.approve(ToolCall {
         tool: BuiltinTool::Write,

@@ -29,7 +29,7 @@ use crate::{AgentError, Grants, PolicyError};
 
 use super::Device;
 use super::drive::{self, Front};
-use super::gate::{self, tool_name};
+use super::gate::{self, ToolSet, tool_name};
 use super::prompt::{Approve, Notes, Stderr, Terminal, to_stderr};
 use super::render::Render;
 
@@ -275,7 +275,7 @@ impl AgentRun {
         // refused, so neither is opened for a turn that will not happen.
         let terminal = self.terminal()?;
 
-        Stderr.note(&gate::approved_line(self.allow_tool.as_deref()));
+        Stderr.note(&self.tool_set().approved_line());
 
         drive::run(self, prompt, || {
             let render = Render::with(io::stdout(), io::stderr())
@@ -284,6 +284,11 @@ impl AgentRun {
             Ok(Lines::new(render, terminal))
         })
         .await
+    }
+
+    /// The tools this run may use.
+    pub(super) fn tool_set(&self) -> ToolSet {
+        ToolSet::from_flag(self.allow_tool.as_deref())
     }
 
     /// The terminal this run will ask on, or `None` where it asks nobody.
@@ -300,10 +305,7 @@ impl AgentRun {
                 let terminal =
                     Terminal::open().map_err(|source| AgentError::NoTerminal { source })?;
                 // After the open: claiming the run will ask would be false for one that couldn't.
-                Stderr.note(&gate::asking_line(
-                    self.allow_tool.as_deref(),
-                    "on this terminal",
-                ));
+                Stderr.note(&self.tool_set().asking_line("on this terminal"));
                 Ok(Some(terminal))
             }
         }
@@ -382,7 +384,7 @@ impl<W: Write, E: Write> Lines<W, E> {
 impl<W: Write, E: Write> Front for Lines<W, E> {
     fn split<'a>(
         &'a mut self,
-        allowed: Option<&'a [BuiltinTool]>,
+        tools: &'a ToolSet,
     ) -> (
         impl FnMut(&AgentEvent),
         impl CallGate,
@@ -393,7 +395,7 @@ impl<W: Write, E: Write> Front for Lines<W, E> {
         } = self;
         (
             move |event: &AgentEvent| render.event(event),
-            gate::ArgvGate::new(allowed, terminal.take()),
+            gate::ArgvGate::new(tools, terminal.take()),
             future::pending(),
         )
     }

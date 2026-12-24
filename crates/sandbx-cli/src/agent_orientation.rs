@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use sandbx_core::{Axis, GrantedPath, SandboxPolicy, VettedPath};
 use sandbx_tools::BuiltinTool;
 
-use super::gate;
+use super::gate::ToolSet;
 
 /// The system prompt one run sends: its approved tools, its roots, then the operator's.
 ///
@@ -23,10 +23,10 @@ use super::gate;
 /// all seven tools describes a boundary the run does not have.
 pub(super) fn system_prompt(
     policy: &SandboxPolicy,
-    allowed: Option<&[BuiltinTool]>,
+    tools: &ToolSet,
     operator: Option<&str>,
 ) -> Option<String> {
-    let approved = gate::approved_tools(allowed);
+    let approved = tools.names();
     let roots = work_roots(policy);
     let start = start_root(policy, &roots);
 
