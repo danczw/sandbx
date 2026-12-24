@@ -11,7 +11,7 @@ use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
 use sandbx_owned_files::{OwnedDir, OwnedFileError, mode_of};
 use tempfile::TempDir;
 
-/// A uid no test runs as: `nobody`'s on every mainstream distribution.
+/// Who [`foreign`] gives files to, which it does only as root: `nobody`, on most systems.
 const SOMEBODY_ELSE: u32 = 65534;
 
 fn mode_at(path: &Path) -> u32 {

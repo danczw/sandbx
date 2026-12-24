@@ -9,7 +9,7 @@ use std::{fmt, io};
 /// Why a file or directory was refused, or could not be opened.
 #[derive(Debug)]
 pub enum OwnedFileError {
-    /// A symbolic link: following one checks a different file than it names.
+    /// A symbolic link: following one opens a file other than the one named.
     Symlink {
         /// The link that was refused.
         path: PathBuf,
