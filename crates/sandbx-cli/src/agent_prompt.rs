@@ -99,7 +99,14 @@ const ANSWER: usize = 6;
 /// The most columns a terminal draws `text` in. Two for whatever is not ASCII: an estimate
 /// that is never short, where a width table is one the terminal need not share.
 fn columns(text: &str) -> usize {
-    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+    text.chars()
+        .map(|c| match c {
+            // Three wide by Unicode's table, and up to two more left empty at a row's edge.
+            '\u{17d8}' => 5,
+            c if c.is_ascii() => 1,
+            _ => 2,
+        })
+        .sum()
 }
 
 /// When the operator is asked whether a call may run.
@@ -212,15 +219,22 @@ impl Consent {
             };
             let last = at + 1 == pages.len();
             match typed.trim() {
+                "n" | "no" => return deny(REFUSED),
                 // Only the last page takes a yes: before it, part of the call is unseen.
                 // Asked again where there is no answer: a typo is not consent.
                 typed if last => {
+                    // Nor is a yes to a page cut for a window resized since: its head may
+                    // have left the screen before it was read.
+                    match ready(input) {
+                        Ok(now) if now == window => {}
+                        Ok(_) => continue,
+                        Err(_) => return abort(UNCLEARED),
+                    }
                     if let Some(decision) = self.answer(call.tool, typed) {
                         return decision;
                     }
                 }
                 "" => at += 1,
-                "n" | "no" => return deny(REFUSED),
                 _ => {}
             }
         }
@@ -243,10 +257,11 @@ fn put(
         .collect::<Vec<_>>()
         .join("\n");
     // `RESET` with each page and not once a question: a piped answer still draining onto
-    // this terminal can turn autowrap off, or conceal, while an earlier one is read. Flushed
-    // before the read: a question still in a buffer is an operator staring at nothing, and
-    // the deadlock has no timeout to end it.
-    write!(out, "{RESET}\n{text} > ")
+    // this terminal can turn autowrap off, or conceal, while an earlier one is read. In one
+    // write with the page, or that answer can land between the two. Flushed before the read:
+    // a question still in a buffer is an operator staring at nothing, and the deadlock has no
+    // timeout to end it.
+    out.write_all(format!("{RESET}\n{text} > ").as_bytes())
         .and_then(|()| out.flush())
         .map_err(|_| Closed)?;
 

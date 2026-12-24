@@ -39,7 +39,7 @@ nothing before it, and `n` refuses from the first row.
 - **A page fits the window.** `agent-run` measures the terminal before each page
   and counts two columns for every character that is not ASCII. A page taller
   than the window would have its first rows off the screen when its yes is
-  typed. A resize between pages starts them over.
+  typed. A resize, between pages or before the yes, starts them over.
 - **No character is left out.** The screen library skips a cluster wider than
   the pane, or of no width, so `tui` spells those as escapes. A tool call whose
   arguments are not a JSON object is refused: the tools would read a list by
