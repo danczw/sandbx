@@ -5,6 +5,7 @@
 //! rather than on a running terminal.
 
 use ratatui::Frame;
+use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
@@ -112,8 +113,9 @@ pub(crate) fn drawable(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
 
     for cluster in span.styled_graphemes(Style::new()) {
-        let width = Span::raw(cluster.symbol).width();
-        if (1..=usize::from(WIDEST)).contains(&width) {
+        // The wrapper's own measure: `Span::width` gives some marks none that it counts.
+        let width = cluster.symbol.cell_width();
+        if (1..=WIDEST).contains(&width) {
             out.push_str(cluster.symbol);
             continue;
         }
