@@ -24,69 +24,77 @@ pub(super) const ALLOW_TOOL: &str = "--allow-tool";
 /// consented to: [`arguments`] has whatever a head cuts, whole (#169, #563).
 pub(super) const SUBJECT_CAP: usize = 512;
 
-/// Whether the model may call `tool` in this run.
+/// The tools a run may use. Empty means none.
 ///
-/// `allowed` is `--allow-tool` as clap parsed it: absent, bare, or a list. Fail-closed,
-/// there being no operator to ask: a tool that does more than read runs only when a flag
-/// named it, or when the bare flag approved every tool.
-pub(super) fn approves(allowed: Option<&[BuiltinTool]>, tool: BuiltinTool) -> bool {
-    if tool.risk() == RiskLevel::ReadOnly {
-        return true;
-    }
+/// A type and not the list `--allow-tool` parses to, where empty is every tool: the two
+/// would otherwise pass for each other, and the mistake widens the run.
+#[derive(Debug)]
+pub(super) struct ToolSet(Vec<BuiltinTool>);
 
-    match allowed {
-        None => false,
-        // An empty `Vec` is the bare flag, so `--allow-tool --allow-tool write` approves
-        // `write` alone: the broader spelling yields the narrower set.
-        Some([]) => true,
-        Some(named) => named.contains(&tool),
-    }
-}
+impl ToolSet {
+    /// The read-only tools, and what `--allow-tool` adds.
+    ///
+    /// `allowed` is the flag as clap parsed it: absent, bare, or a list. Fail-closed: a tool
+    /// that does more than read is in the set only when the flag named it, or when the bare
+    /// flag approved every tool.
+    pub(super) fn from_flag(allowed: Option<&[BuiltinTool]>) -> Self {
+        let approved = |tool: BuiltinTool| match allowed {
+            None => false,
+            // An empty `Vec` is the bare flag, so `--allow-tool --allow-tool write` approves
+            // `write` alone: the broader spelling yields the narrower set.
+            Some([]) => true,
+            Some(named) => named.contains(&tool),
+        };
 
-/// The tools this run approved, in `BuiltinTool::ALL` order.
-///
-/// Reported before the first request, the fail-open spelling being a typo away: clap
-/// reads `--allow-tool -- write the file` as the bare flag plus a prompt, which the
-/// per-call lines would not show until a `bash` ran.
-pub(super) fn approved_tools(allowed: Option<&[BuiltinTool]>) -> Vec<&'static str> {
-    BuiltinTool::ALL
-        .iter()
-        .filter(|tool| approves(allowed, **tool))
-        .map(|tool| tool.name())
-        .collect()
-}
-
-/// [`approved_tools`] as the line both subcommands report it in.
-pub(super) fn approved_line(allowed: Option<&[BuiltinTool]>) -> String {
-    format!(
-        "sandbx: tools approved: {}",
-        approved_tools(allowed).join(", ")
-    )
-}
-
-/// Whether `--approve call` will put anything to the operator in this run.
-///
-/// Argv is checked first and a read-only call is never asked about, so with no
-/// `--allow-tool` the flag asks about nothing — and announcing otherwise would be false.
-pub(super) fn asks_about_anything(allowed: Option<&[BuiltinTool]>) -> bool {
-    BuiltinTool::ALL
-        .iter()
-        .any(|tool| tool.risk() != RiskLevel::ReadOnly && approves(allowed, *tool))
-}
-
-/// What `--approve call` will do in this run, said before the first request: where each
-/// call is asked about, or that none is.
-///
-/// Said either way. Silence for a run that asks nothing would read as one consented to call
-/// by call, and the flag being inert there is argv's doing, not a failure to ask.
-pub(super) fn asking_line(allowed: Option<&[BuiltinTool]>, place: &str) -> String {
-    if asks_about_anything(allowed) {
-        format!("sandbx: each call that writes or runs a program will be asked for {place}")
-    } else {
-        format!(
-            "sandbx: nothing in this run will be asked for: `{APPROVE_CALL}` \
-             asks only about the tools `{ALLOW_TOOL}` approved, and none was"
+        Self(
+            BuiltinTool::ALL
+                .into_iter()
+                .filter(|&tool| tool.risk() == RiskLevel::ReadOnly || approved(tool))
+                .collect(),
         )
+    }
+
+    /// Whether the model may call `tool` in this run.
+    pub(super) fn contains(&self, tool: BuiltinTool) -> bool {
+        self.0.contains(&tool)
+    }
+
+    /// The tools by name, in `BuiltinTool::ALL` order.
+    pub(super) fn names(&self) -> Vec<&'static str> {
+        self.0.iter().map(BuiltinTool::name).collect()
+    }
+
+    /// [`ToolSet::names`] as the line both subcommands report it in.
+    ///
+    /// Reported before the first request, the fail-open spelling being a typo away: clap
+    /// reads `--allow-tool -- write the file` as the bare flag plus a prompt, which the
+    /// per-call lines would not show until a `bash` ran.
+    pub(super) fn approved_line(&self) -> String {
+        format!("sandbx: tools approved: {}", self.names().join(", "))
+    }
+
+    /// Whether `--approve call` will put anything to the operator in this run.
+    ///
+    /// The set is checked first and a read-only call is never asked about, so with no
+    /// `--allow-tool` the flag asks about nothing — and announcing otherwise would be false.
+    pub(super) fn asks_about_anything(&self) -> bool {
+        self.0.iter().any(|tool| tool.risk() != RiskLevel::ReadOnly)
+    }
+
+    /// What `--approve call` will do in this run, said before the first request: where each
+    /// call is asked about, or that none is.
+    ///
+    /// Said either way. Silence for a run that asks nothing would read as one consented to
+    /// call by call, and the flag being inert there is argv's doing, not a failure to ask.
+    pub(super) fn asking_line(&self, place: &str) -> String {
+        if self.asks_about_anything() {
+            format!("sandbx: each call that writes or runs a program will be asked for {place}")
+        } else {
+            format!(
+                "sandbx: nothing in this run will be asked for: `{APPROVE_CALL}` \
+                 asks only about the tools `{ALLOW_TOOL}` approved, and none was"
+            )
+        }
     }
 }
 
@@ -96,13 +104,13 @@ pub(super) fn asking_line(allowed: Option<&[BuiltinTool]>, place: &str) -> Strin
 /// `terminal` is `Some` under `--approve call` alone. Absent, argv is the whole answer and
 /// the run asks nobody, which is what makes it usable from a script.
 pub(super) struct ArgvGate<'a, T> {
-    allowed: Option<&'a [BuiltinTool]>,
+    tools: &'a ToolSet,
     terminal: Option<T>,
 }
 
 impl<'a, T> ArgvGate<'a, T> {
-    pub(super) fn new(allowed: Option<&'a [BuiltinTool]>, terminal: Option<T>) -> Self {
-        Self { allowed, terminal }
+    pub(super) fn new(tools: &'a ToolSet, terminal: Option<T>) -> Self {
+        Self { tools, terminal }
     }
 }
 
@@ -110,7 +118,7 @@ impl<T: Operator> CallGate for ArgvGate<'_, T> {
     fn approve(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
         // Argv is the ceiling, asked first: a prompt that could only ever be refused
         // teaches an operator to answer `y`.
-        if !approves(self.allowed, call.tool) {
+        if !self.tools.contains(call.tool) {
             let name = call.tool.name();
             return ApprovalDecision::Deny {
                 reason: format!(
