@@ -103,6 +103,10 @@ pub(crate) fn scrolled(transcript: &Transcript, page: Page, width: u16, height: 
 /// be asked in. Two would do for CJK and emoji; four leaves Indic conjuncts as written.
 const WIDEST: u16 = 4;
 
+/// The most characters one cluster of a question may hold: past any written letter, and far
+/// short of the 65,536 columns that wrap a `u16`.
+const LONGEST: usize = 16;
+
 /// `line` with every cluster ratatui would leave out of a question spelled instead.
 ///
 /// It skips a cluster of no width, and one wider than the pane, without a trace: a `;` under
@@ -115,7 +119,9 @@ pub(crate) fn drawable(line: &str) -> String {
     for cluster in span.styled_graphemes(Style::new()) {
         // The wrapper's own measure: `Span::width` gives some marks none that it counts.
         let width = cluster.symbol.cell_width();
-        if (1..=WIDEST).contains(&width) {
+        // Counted as well, that measure being a `u16`: enough marks wrap it round to one.
+        let short = cluster.symbol.chars().nth(LONGEST).is_none();
+        if short && (1..=WIDEST).contains(&width) {
             out.push_str(cluster.symbol);
             continue;
         }
