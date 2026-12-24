@@ -85,8 +85,8 @@ impl OwnedDir {
 
     /// Open `name` in it, `0600` where `flags` create it.
     ///
-    /// Neither the file's owner nor its mode is checked: read [`mode_of`] what this
-    /// returns before trusting a file that was already there.
+    /// Neither the file's owner nor its mode is checked, so pass what this returns to
+    /// [`mode_of`] before trusting a file that was already there.
     ///
     /// By descriptor, so a rename of the directory or an ancestor after the check cannot
     /// swap the one read (#317); `O_NOFOLLOW`, since a link's mode and owner are its
