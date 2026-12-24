@@ -10,4 +10,8 @@ __pycache__/
 # Agent scratch: worktrees, and the throwaway scripts written beside them. Narrowed to
 # `/.claude/` and not `.claude/` so a crate of that name would still be tracked. A bare
 # `git add -A` swept a local tool in here twice during #333 before this line existed.
-/.claude/
+#
+# `/*` and not a bare `/`: git cannot re-include a file whose parent directory is ignored.
+# The settings are shared, so a cloud session's fresh clone picks them up.
+/.claude/*
+!/.claude/settings.json
