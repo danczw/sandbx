@@ -26,6 +26,7 @@ impl sandbx_owned_files::OwnedDir
 pub fn sandbx_owned_files::OwnedDir::create(&std::path::Path) -> core::result::Result<Self, sandbx_owned_files::OwnedFileError>
 pub fn sandbx_owned_files::OwnedDir::file(&self, &str, nix::fcntl::OFlag) -> core::result::Result<std::fs::File, sandbx_owned_files::OwnedFileError>
 pub fn sandbx_owned_files::OwnedDir::mode(&self) -> core::result::Result<u32, sandbx_owned_files::OwnedFileError>
+pub fn sandbx_owned_files::OwnedDir::names(&self) -> core::result::Result<alloc::vec::Vec<std::ffi::os_str::OsString>, sandbx_owned_files::OwnedFileError>
 pub fn sandbx_owned_files::OwnedDir::open(&std::path::Path) -> core::result::Result<Self, sandbx_owned_files::OwnedFileError>
 impl core::fmt::Debug for sandbx_owned_files::OwnedDir
 pub fn sandbx_owned_files::OwnedDir::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
