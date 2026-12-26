@@ -540,9 +540,9 @@ fn a_refusal_names_the_flags_to_type_instead() {
     }
 }
 
-/// Both roots, since one rule covers them and naming one would pass with the other unguarded.
+/// Every root, since one rule covers them and naming one would pass with another unguarded.
 #[test]
-fn both_owned_roots_are_derived_from_home() {
+fn every_owned_root_is_derived_from_home() {
     let owned: Vec<PathBuf> = owned_under("/home/u")
         .into_iter()
         .map(|owned| owned.path)
@@ -553,12 +553,13 @@ fn both_owned_roots_are_derived_from_home() {
         [
             PathBuf::from("/home/u/.local/state/sandbx/sessions"),
             PathBuf::from("/home/u/.config/sandbx/credentials.toml"),
+            PathBuf::from("/home/u/.config/sandbx/agents"),
         ],
-        "the owned roots are not the two sandbx writes"
+        "the owned roots are not what sandbx writes and what it is told by"
     );
 }
 
-/// No `$HOME` leaves sandbx nowhere to keep either root, so an ordinary run still derives.
+/// No `$HOME` leaves sandbx nowhere to keep any root, so an ordinary run still derives.
 #[test]
 fn a_host_with_no_home_owns_no_path() {
     assert!(
@@ -763,8 +764,10 @@ fn an_xdg_override_still_owns_the_default_roots() {
     for path in [
         "/srv/p/state/sandbx/sessions",
         "/srv/p/config/sandbx/credentials.toml",
+        "/srv/p/config/sandbx/agents",
         "/home/u/.local/state/sandbx/sessions",
         "/home/u/.config/sandbx/credentials.toml",
+        "/home/u/.config/sandbx/agents",
     ] {
         assert!(
             owned.contains(&PathBuf::from(path)),
@@ -778,7 +781,7 @@ fn an_xdg_override_still_owns_the_default_roots() {
 fn the_default_environment_adds_no_duplicate() {
     assert_eq!(
         owned_under("/home/u").len(),
-        2,
+        3,
         "the default environment repeated a root"
     );
 }

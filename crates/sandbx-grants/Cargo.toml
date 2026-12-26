@@ -11,8 +11,8 @@ publish.workspace = true
 clap = { version = "4.5.51", features = ["derive"] }
 sandbx-auth = { path = "../sandbx-auth" }
 sandbx-core = { path = "../sandbx-core" }
-# `sessions_directory` alone, to refuse a grant covering the transcript directory. Nothing
-# here reaches the store that writes into it.
+# To refuse a grant covering the transcripts or the agent files. Nothing here reaches the
+# crates that open either.
 sandbx-session-paths = { path = "../sandbx-session-paths" }
 
 [lints]

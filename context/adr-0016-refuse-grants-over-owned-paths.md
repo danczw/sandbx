@@ -30,8 +30,8 @@ subcommand.
 ## Decision
 
 `Grants::policy` refuses any run whose grants reach a path sandbx owns: the
-session directory, the credential file, and the file stderr is written to when
-it is a regular file.
+session directory, the credential file, the agent files' directory (#605), and
+the file stderr is written to when it is a regular file.
 
 - **Every axis, every subcommand, every route.** Read is refused with write. The
   check covers each path flag, the working-directory default, and the system
@@ -84,7 +84,7 @@ it is a regular file.
 ## Consequences
 
 - `--allow-read ~` and `--allow-read /` are refused wherever `HOME` is set, with
-  nothing stored, because both roots derive under `$HOME`. This is the refusal
+  nothing stored, because every root derives under `$HOME`. This is the refusal
   most likely to be met as a regression. The message names the grant, the owned
   path and what sandbx keeps there; the answer is to grant the trees the command
   needs.
@@ -114,6 +114,8 @@ it is a regular file.
   `a_home_under_the_system_floor_refuses_every_run` if the system paths do.
 - `an_xdg_override_still_refuses_the_default_store` holds the `$HOME` rule, and
   `a_grant_reaching_the_log_refuses_the_run` the stderr file.
+- `a_grant_reaching_the_agent_files_is_refused` holds the agent files, under
+  `tui` as well.
 - `a_bind_mounted_home_is_refused_in_both_directions` and
   `a_bound_parent_of_a_mounted_home_is_refused` skip on CI, whose runners
   withhold the bind mount. There the `spellings` unit tests and

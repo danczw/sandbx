@@ -309,8 +309,11 @@ fn derive_owned(
     let credentials = sandbx_auth::config_file(lookup)
         .ok()
         .map(|path| (path, "the provider key it spends"));
+    // Whoever can write an agent file writes the next run's instructions.
+    let agents = sandbx_session_paths::agents_directory(lookup)
+        .map(|path| (path, "the agent files a run takes its instructions from"));
 
-    for (path, holds) in [sessions, credentials].into_iter().flatten() {
+    for (path, holds) in [sessions, credentials, agents].into_iter().flatten() {
         if !found.iter().any(|(known, _)| *known == path) {
             found.push((path, holds));
         }
