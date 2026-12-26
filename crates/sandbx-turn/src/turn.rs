@@ -370,7 +370,6 @@ where
     let mut sent_cut: Option<usize> = None;
     // The cut of the last request that finished streaming, which an interrupt hands back.
     let mut streamed_cut = turn.withheld;
-    // Rounds in a row the output limit cut a call in.
     let mut cut_rounds = 0usize;
 
     for _ in 0..turn.limits.max_rounds {
