@@ -1,5 +1,8 @@
 use super::super::prompt::{Answer, Operator, Question};
-use super::{ArgvGate, SUBJECT_CAP, ToolSet, line, printable, report, stripped, tool_name};
+use super::{
+    ArgvGate, SUBJECT_CAP, ToolSet, agent_line, line, printable, report, stripped, tool_name,
+};
+use sandbx_agent_files::Agent;
 use sandbx_approval::{ApprovalDecision, CallGate, Outcome, Settled, ToolCall};
 use sandbx_tools::{BuiltinTool, ToolError};
 
@@ -9,19 +12,100 @@ use clap::Parser;
 /// reading of the flag, and that reading is half of what these tests pin.
 fn tools(argv: &[&str]) -> ToolSet {
     match crate::Cli::parse_from(argv).command {
-        crate::Command::AgentRun(args) => args.tool_set(),
+        crate::Command::AgentRun(args) => args.tool_set(&Agent::default()),
         other => panic!("{other:?} is not agent-run"),
     }
 }
 
+/// An agent called `review`, listing `tools`.
+fn agent(tools: Option<&[BuiltinTool]>) -> Agent {
+    Agent {
+        name: "review".parse().expect("a valid name"),
+        tools: tools.map(<[BuiltinTool]>::to_vec),
+        ..Agent::default()
+    }
+}
+
+/// What the gate says to a call to `tool` where the flag is `allowed` and `agent` answers.
+fn put_to(allowed: Option<&[BuiltinTool]>, agent: &Agent, tool: BuiltinTool) -> ApprovalDecision {
+    let tools = ToolSet::from_flag(allowed).narrowed_by(agent);
+    ArgvGate::<Asked>::new(&tools, None).approve(ToolCall {
+        tool,
+        id: "call_1",
+        input: &serde_json::json!({ "path": "/work/a" }),
+    })
+}
+
 /// The opposite of what an empty list means on the flag, where it is every tool.
 #[test]
-fn an_empty_tool_set_holds_not_even_a_read() {
-    let none = ToolSet(Vec::new());
-
+fn an_agent_with_an_empty_list_can_call_nothing() {
     for tool in BuiltinTool::ALL {
-        assert!(!none.contains(tool), "{tool:?} runs under an empty set");
+        // The flag approves every tool, so the refusal is the agent's.
+        let ApprovalDecision::Deny { reason } = put_to(Some(&[]), &agent(Some(&[])), tool) else {
+            panic!("{tool:?} runs for an agent that lists none");
+        };
+        assert!(reason.contains("agent `review`"), "{tool:?}: {reason}");
+        assert_eq!(
+            put_to(Some(&[]), &agent(None), tool),
+            ApprovalDecision::Allow,
+            "{tool:?} is refused for an agent that lists nothing at all"
+        );
     }
+}
+
+/// Every pair of what the run offers and the agent lists: only both together run.
+#[test]
+fn a_tool_runs_only_if_offered_and_listed() {
+    let flag = [BuiltinTool::Write];
+    let listed = [BuiltinTool::Read, BuiltinTool::Write, BuiltinTool::Bash];
+
+    for (tool, expected) in [
+        (BuiltinTool::Read, None),
+        (BuiltinTool::Write, None),
+        (BuiltinTool::Bash, Some("`--allow-tool bash`")),
+        (BuiltinTool::Ls, Some("agent `review`")),
+        (BuiltinTool::Grep, Some("agent `review`")),
+        (BuiltinTool::Find, Some("agent `review`")),
+        // Neither offers it, and the flag would not be enough.
+        (BuiltinTool::Edit, Some("agent `review`")),
+    ] {
+        match (put_to(Some(&flag), &agent(Some(&listed)), tool), expected) {
+            (ApprovalDecision::Allow, None) => {}
+            (ApprovalDecision::Deny { reason }, Some(why)) => {
+                assert!(reason.contains(why), "{tool:?} refused with {reason}");
+            }
+            (decision, _) => panic!("{tool:?} came to {decision:?}, not {expected:?}"),
+        }
+    }
+}
+
+#[test]
+fn an_agent_is_announced_with_the_model_it_sets() {
+    let mut review = agent(None);
+    assert_eq!(
+        agent_line(&review).as_deref(),
+        Some("sandbx: agent `review`")
+    );
+
+    review.model = Some("m\u{1b}[2J".to_owned());
+    assert_eq!(
+        agent_line(&review).as_deref(),
+        Some("sandbx: agent `review`, which asks the model m\u{fffd}[2J")
+    );
+    assert_eq!(agent_line(&Agent::default()), None);
+}
+
+/// Neither line may blame the flag, which approved every tool here.
+#[test]
+fn the_opening_lines_follow_the_agents_tools() {
+    let none = ToolSet::from_flag(Some(&[])).narrowed_by(&agent(Some(&[])));
+
+    assert_eq!(none.approved_line(), "sandbx: tools approved: none");
+    let asking = none.asking_line("on this screen");
+    assert!(
+        asking.contains("nothing in this run") && asking.contains("agent `review`"),
+        "got {asking}"
+    );
 }
 
 /// Spelled out rather than compared against `risk()`, the table `from_flag` itself

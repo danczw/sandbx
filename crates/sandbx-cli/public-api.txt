@@ -3,6 +3,7 @@ pub use sandbx_cli::Grants
 pub use sandbx_cli::PolicyError
 pub use sandbx_cli::SessionChoice
 pub enum sandbx_cli::AgentError
+pub sandbx_cli::AgentError::AgentFile(sandbx_agent_files::agent_file_error::AgentFileError)
 pub sandbx_cli::AgentError::Credential(sandbx_auth::auth_error::AuthError)
 pub sandbx_cli::AgentError::EmptyPrompt
 pub sandbx_cli::AgentError::NoTerminal
@@ -15,6 +16,8 @@ pub sandbx_cli::AgentError::Runtime(core::io::error::Error)
 pub sandbx_cli::AgentError::Screen(core::io::error::Error)
 pub sandbx_cli::AgentError::Session(sandbx_session_error::SessionError)
 pub sandbx_cli::AgentError::Turn(sandbx_turn::turn_error::TurnError)
+impl core::convert::From<sandbx_agent_files::agent_file_error::AgentFileError> for sandbx_cli::AgentError
+pub fn sandbx_cli::AgentError::from(sandbx_agent_files::agent_file_error::AgentFileError) -> Self
 impl core::convert::From<sandbx_auth::auth_error::AuthError> for sandbx_cli::AgentError
 pub fn sandbx_cli::AgentError::from(sandbx_auth::auth_error::AuthError) -> Self
 impl core::convert::From<sandbx_grants::policy_error::PolicyError> for sandbx_cli::AgentError

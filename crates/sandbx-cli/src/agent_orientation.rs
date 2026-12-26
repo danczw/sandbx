@@ -11,20 +11,24 @@
 
 use std::path::{Path, PathBuf};
 
+use sandbx_agent_files::Agent;
 use sandbx_core::{Axis, GrantedPath, SandboxPolicy, VettedPath};
 use sandbx_tools::BuiltinTool;
 
 use super::gate::ToolSet;
 
-/// The system prompt one run sends: its approved tools, its roots, then the operator's.
+/// The system prompt one run sends: its approved tools, its roots, then the operator's and
+/// the agent's.
 ///
-/// `--system` is appended rather than replacing: an operator who overrode the roots by
-/// accident would be back to probing. A section with nothing to say is left out — naming
-/// all seven tools describes a boundary the run does not have.
+/// `--system` and the agent's prompt are appended rather than replacing: an operator who
+/// overrode the roots by accident would be back to probing. A section with nothing to say is
+/// left out — naming all seven tools describes a boundary the run does not have, and roots
+/// mean nothing to a model with no tool to reach them with.
 pub(super) fn system_prompt(
     policy: &SandboxPolicy,
     tools: &ToolSet,
     operator: Option<&str>,
+    agent: &Agent,
 ) -> Option<String> {
     let approved = tools.names();
     let roots = work_roots(policy);
@@ -32,8 +36,10 @@ pub(super) fn system_prompt(
 
     let said = [
         (approved.len() < BuiltinTool::ALL.len()).then(|| tools_line(&approved)),
-        (!roots.is_empty()).then(|| roots_line(&named(&roots), start.as_deref())),
+        (!roots.is_empty() && !approved.is_empty())
+            .then(|| roots_line(&named(&roots), start.as_deref())),
         operator.map(ToString::to_string),
+        agent.prompt.clone(),
     ];
 
     let prompt = said.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
@@ -46,6 +52,12 @@ pub(super) fn system_prompt(
 /// Says the rest are offered rather than absent: the request carries all seven schemas,
 /// so a model told these are its only tools would distrust the list in front of it.
 fn tools_line(approved: &[&str]) -> String {
+    if approved.is_empty() {
+        return "No tool may be called in this run. The tools are offered but refused, and a \
+                call to one comes back without running; answer without one."
+            .to_owned();
+    }
+
     format!(
         "Only these tools are approved for this run: {}. The others are offered but \
          refused, and a call to one comes back without running; do not reach for one.",

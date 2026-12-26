@@ -88,7 +88,7 @@ Beyond the network calls a port allowlist must shut, seccomp-bpf denies:
 A foreign architecture (i386 on `x86_64`, AArch32 on `aarch64`) is killed
 outright; the x32 ABI is refused wholesale.
 
-### Five properties that matter as much as the list
+### Six properties that matter as much as the list
 
 - **It fails closed.** A kernel that cannot enforce the ABI 5 baseline is
   refused, and so is a ruleset only *partly* applied.
@@ -106,11 +106,11 @@ outright; the x32 ABI is refused wholesale.
   ([ADR-0003](context/adr-0003-one-axis-table.md),
   [context/guide-ci.md](context/guide-ci.md)).
 - **What sandbx keeps for itself is out of a grant's reach.** The CLI refuses a
-  path grant reaching the session transcripts, the credential file, or the
-  regular file stderr is written to, which holds the audit trail, above or
-  below, on every axis, with no override: `--allow-read ~` and `--allow-read /`
-  are refused, and so is a no-flag run with `2> run.log` in the working
-  directory. The system paths every run grants count, so a `HOME`,
+  path grant reaching the session transcripts, the credential file, the agent
+  files, or the regular file stderr is written to, which holds the audit trail,
+  above or below, on every axis, with no override: `--allow-read ~` and
+  `--allow-read /` are refused, and so is a no-flag run with `2> run.log` in the
+  working directory. The system paths every run grants count, so a `HOME`,
   `XDG_STATE_HOME` or `XDG_CONFIG_HOME` under `/usr` refuses every run; an XDG
   override leaves the default under `HOME` refused too. Reaching is judged on
   every spelling the mount table gives an owned path and on the `(dev, ino)` of
@@ -120,6 +120,15 @@ outright; the x32 ABI is refused wholesale.
   dumpable flag, so `/proc/<harness-pid>/environ` is refused even to your uid
   ([ADR-0016](context/adr-0016-refuse-grants-over-owned-paths.md),
   [ADR-0017](context/adr-0017-conceal-harness-process.md)).
+- **An agent file cannot widen a run.** A tool runs if the agent lists it and
+  the run offers it, so a file listing `bash` runs none without `--allow-tool
+  bash`, and an empty list runs nothing, reads included. No key names a path,
+  the network or the environment. Files are read from
+  `$XDG_CONFIG_HOME/sandbx/agents`, else `~/.config/sandbx/agents`, never from
+  the working directory, once and before the first request. A file sandbx cannot
+  parse, one another user can write or owns, and a symbolic link are refused,
+  and so is the directory on the last two counts
+  ([ADR-0025](context/adr-0025-agents-only-narrow.md)).
 - **The path a grant was vetted as is the path the kernel is told about.** Each
   grant carries the `(dev, ino)` the harness vetted. The helper refuses the run
   unless each rule's descriptor reads back as the granted spelling and that
@@ -218,6 +227,9 @@ outright; the x32 ABI is refused wholesale.
   ([ADR-0010](context/adr-0010-approval-gate-before-spawn.md),
   [ADR-0019](context/adr-0019-per-call-consent-on-terminal.md),
   [ADR-0021](context/adr-0021-lost-operator-ends-turn.md)).
+- **An agent's tool list bounds which tools run, not what one does.** An agent
+  with `bash` and no `read` still reads files through `bash`, within the grants.
+  Its prompt is instructions to a model, which can ignore them.
 - **A saved session is a plaintext transcript on your disk.** `--session` stores
   prompts, replies, and every tool call's arguments and output as JSON lines
   under `$XDG_STATE_HOME/sandbx/sessions`, else

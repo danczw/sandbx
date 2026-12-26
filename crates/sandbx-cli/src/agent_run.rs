@@ -9,9 +9,10 @@
 //! `tui` and `wrapup`. `AgentRun`'s doc comments are rendered `--help` text, not
 //! commentary.
 
-use std::future;
 use std::io::{self, Write};
+use std::{env, future};
 
+use sandbx_agent_files::{Agent, AgentFileError, AgentName};
 use sandbx_approval::{CallGate, Settled};
 use sandbx_core::SandboxPolicy;
 use sandbx_event::AgentEvent;
@@ -56,7 +57,22 @@ pub struct AgentRun {
     #[command(flatten)]
     grants: Grants,
 
-    /// The model to ask.
+    /// Let a named agent answer.
+    ///
+    /// An agent is a file, `$XDG_CONFIG_HOME/sandbx/agents/NAME.md` or
+    /// `~/.config/sandbx/agents/NAME.md`: a prompt, under an optional header between
+    /// `+++` lines that takes `description`, `model` and `tools` as TOML.
+    ///
+    /// It can only narrow the run. A tool runs if the agent lists it and the run
+    /// offers it: `write`, `edit` and `bash` still need `--allow-tool`. An agent
+    /// without `tools` has every tool the run offers, and one with an empty list has
+    /// none. Its prompt is sent after `--system`, and its model wins over `--model`.
+    ///
+    /// `default` is the agent without a file, which adds nothing.
+    #[arg(long, value_name = "NAME", default_value_t)]
+    agent: AgentName,
+
+    /// The model to ask, unless `--agent` names one that sets its own.
     #[arg(long, value_name = "NAME", default_value = DEFAULT_MODEL)]
     model: String,
 
@@ -209,7 +225,7 @@ impl AgentRun {
         self.grants.policy()
     }
 
-    /// The model to ask.
+    /// What `--model` said, which an agent's own model wins over.
     pub fn model(&self) -> &str {
         &self.model
     }
@@ -265,7 +281,7 @@ impl AgentRun {
     /// # Errors
     ///
     /// [`AgentError::EmptyPrompt`], [`AgentError::Policy`] and [`AgentError::Provider`]
-    /// all land before any request goes out. A tool the policy refuses is not an error
+    /// all land before any request goes out, and so does [`AgentError::AgentFile`]. A tool the policy refuses is not an error
     /// ([`AgentError`] says why).
     pub async fn execute(&self) -> Result<i32, AgentError> {
         let prompt = self.to_prompt();
@@ -275,13 +291,17 @@ impl AgentRun {
             return Err(AgentError::EmptyPrompt);
         }
 
-        // Before the credential and the session: a run with no channel to ask on is
-        // refused, so neither is opened for a turn that will not happen.
-        let terminal = self.terminal()?;
+        // Both before the credential and the session: a run with an agent to refuse or no
+        // channel to ask on opens neither for a turn that will not happen.
+        let agent = sandbx_agent_files::load(&self.agent, &|name| env::var_os(name))?;
+        let terminal = self.terminal(&agent)?;
 
-        Stderr.note(&self.tool_set().approved_line());
+        Stderr.note(&self.tool_set(&agent).approved_line());
+        if let Some(line) = gate::agent_line(&agent) {
+            Stderr.note(&line);
+        }
 
-        drive::run(self, prompt, || {
+        drive::run(self, &agent, prompt, || {
             let render = Render::with(io::stdout(), io::stderr())
                 .showing_thinking(self.reasoning())
                 .rendering(Device::of(&io::stdout()), Device::of(&io::stderr()));
@@ -290,8 +310,25 @@ impl AgentRun {
         .await
     }
 
-    pub(super) fn tool_set(&self) -> ToolSet {
-        ToolSet::from_flag(self.allow_tool.as_deref())
+    /// The tools `agent` may use in this run. It takes the agent so that no caller can have
+    /// the run's own set by leaving the agent out.
+    pub(super) fn tool_set(&self, agent: &Agent) -> ToolSet {
+        ToolSet::from_flag(self.allow_tool.as_deref()).narrowed_by(agent)
+    }
+
+    /// The agent `--agent` names, once every agent file has been read and checked.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentFileError`] for any of them, not only the one named.
+    pub(super) fn agent_among_all(&self) -> Result<Agent, AgentFileError> {
+        let lookup = |name: &str| env::var_os(name);
+        let named = sandbx_agent_files::load_all(&lookup)?
+            .into_iter()
+            .find(|agent| agent.name == self.agent);
+
+        // The default agent, which has no file, or the refusal of a name with none.
+        named.map_or_else(|| sandbx_agent_files::load(&self.agent, &lookup), Ok)
     }
 
     /// The terminal this run will ask on, or `None` where it asks nobody.
@@ -301,14 +338,14 @@ impl AgentRun {
     /// [`AgentError::NoTerminal`] when `--approve call` was passed and there is no
     /// controlling terminal. Refused rather than served the argv answer, which would be
     /// fail-open against the request (`context/adr-0019-per-call-consent-on-terminal.md`).
-    fn terminal(&self) -> Result<Option<Terminal>, AgentError> {
+    fn terminal(&self, agent: &Agent) -> Result<Option<Terminal>, AgentError> {
         match self.approve {
             Approve::Run => Ok(None),
             Approve::Call => {
                 let terminal =
                     Terminal::open().map_err(|source| AgentError::NoTerminal { source })?;
                 // After the open: claiming the run will ask would be false for one that couldn't.
-                Stderr.note(&self.tool_set().asking_line("on this terminal"));
+                Stderr.note(&self.tool_set(agent).asking_line("on this terminal"));
                 Ok(Some(terminal))
             }
         }

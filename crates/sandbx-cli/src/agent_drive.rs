@@ -7,6 +7,7 @@
 
 use std::env;
 
+use sandbx_agent_files::Agent;
 use sandbx_anthropic::AnthropicClient;
 use sandbx_approval::{CallGate, Settled};
 use sandbx_event::AgentEvent;
@@ -69,7 +70,7 @@ pub(super) trait Front: Notes {
 }
 
 /// Open `args`' session, vet and pin its policy, connect, start the front, and drive the
-/// turn.
+/// turn `agent` answers.
 ///
 /// # Errors
 ///
@@ -77,6 +78,7 @@ pub(super) trait Front: Notes {
 /// [`AgentRun::execute`] lists them, `start`'s own, and [`drive`]'s.
 pub(super) async fn run<F: Front>(
     args: &AgentRun,
+    agent: &Agent,
     prompt: String,
     start: impl FnOnce() -> Result<F, AgentError>,
 ) -> Result<i32, AgentError> {
@@ -100,7 +102,7 @@ pub(super) async fn run<F: Front>(
     let policy = args.policy()?;
     // Read off once: a second `args.policy()?` re-reads `getcwd`, and a cwd that moved
     // meanwhile would name the model a root the sandbox did not grant.
-    let system = orientation::system_prompt(&policy, &args.tool_set(), args.system());
+    let system = orientation::system_prompt(&policy, &args.tool_set(agent), args.system(), agent);
     // Vetted above, pinned here, adjacent on purpose. `system_prompt` between them re-vets
     // each granted path, but that is a bounded number of lookups on operator-named paths,
     // nothing that blocks and no model-chosen input. What may not come between is anything
@@ -118,6 +120,7 @@ pub(super) async fn run<F: Front>(
 
     drive(
         args,
+        agent,
         |request| client.stream_chat(request),
         &ctx,
         system,
@@ -133,15 +136,19 @@ pub(super) async fn run<F: Front>(
 /// the only way to check either without a key.
 pub(super) async fn drive<F: Front>(
     args: &AgentRun,
+    agent: &Agent,
     mut open: impl AsyncFnMut(Prompt) -> Result<EventStream, ProviderError>,
     ctx: &ExecutionContext,
     system: Option<String>,
     mut front: F,
     mut conversation: Conversation,
 ) -> Result<i32, AgentError> {
-    let tools = args.tool_set();
+    let tools = args.tool_set(agent);
     let turn = Turn {
-        model: args.model().to_owned(),
+        model: agent
+            .model
+            .clone()
+            .unwrap_or_else(|| args.model().to_owned()),
         max_output_tokens: args.max_tokens(),
         system,
         tools: &BuiltinTool::ALL,

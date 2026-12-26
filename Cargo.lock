@@ -1700,6 +1700,7 @@ dependencies = [
  "futures-util",
  "nix",
  "rustix",
+ "sandbx-agent-files",
  "sandbx-anthropic",
  "sandbx-approval",
  "sandbx-auth",

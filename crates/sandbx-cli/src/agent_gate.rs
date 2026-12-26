@@ -1,9 +1,10 @@
-//! Which calls may run: the tools this run approved, what the operator has consented to so
+//! Which calls may run: the tools this run approved and its agent lists, what the operator has consented to so
 //! far, what the model is told about the rest, and the one line per call an operator reads.
 //!
 //! The report is here and not in `agent_render.rs` because only the gate knows what
 //! became of a call.
 
+use sandbx_agent_files::{Agent, AgentName};
 use sandbx_approval::{ApprovalDecision, CallGate, Outcome, Settled, ToolCall};
 use sandbx_text::{invisible, line_separator};
 use sandbx_tools::{BuiltinTool, RiskLevel, ToolError};
@@ -42,8 +43,15 @@ pub(super) const SUBJECT_CAP: usize = 512;
 ///
 /// A type and not the list `--allow-tool` parses to, where empty is every tool: the two
 /// would otherwise pass for each other, and the mistake widens the run.
+///
+/// Two lists and not their intersection, so a refusal can say which one left the tool out.
 #[derive(Debug)]
-pub(super) struct ToolSet(Vec<BuiltinTool>);
+pub(super) struct ToolSet {
+    /// What the run offers, whoever the agent is.
+    offered: Vec<BuiltinTool>,
+    /// The agent that lists its tools, and the list; `None` where none does.
+    agent: Option<(AgentName, Vec<BuiltinTool>)>,
+}
 
 impl ToolSet {
     /// The read-only tools, and what `--allow-tool` adds.
@@ -60,21 +68,59 @@ impl ToolSet {
             Some(named) => named.contains(&tool),
         };
 
-        Self(
-            BuiltinTool::ALL
+        Self {
+            offered: BuiltinTool::ALL
                 .into_iter()
                 .filter(|&tool| tool.risk() == RiskLevel::ReadOnly || approved(tool))
                 .collect(),
-        )
+            agent: None,
+        }
+    }
+
+    /// The tools in this set that `agent` lists too, or all of them where it lists none.
+    pub(super) fn narrowed_by(self, agent: &Agent) -> Self {
+        let tools = agent.tools.clone();
+
+        Self {
+            agent: tools.map(|tools| (agent.name.clone(), tools)),
+            ..self
+        }
     }
 
     pub(super) fn contains(&self, tool: BuiltinTool) -> bool {
-        self.0.contains(&tool)
+        self.refusal(tool).is_none()
+    }
+
+    /// Why `tool` may not run, as the model and the operator read it, or `None` if it may.
+    ///
+    /// The agent first: where both leave a tool out, the flag alone would lift nothing.
+    fn refusal(&self, tool: BuiltinTool) -> Option<String> {
+        let name = tool.name();
+        if let Some((agent, listed)) = &self.agent
+            && !listed.contains(&tool)
+        {
+            return Some(format!(
+                "the agent `{agent}` does not list the `{name}` tool, and no flag adds one to it"
+            ));
+        }
+
+        (!self.offered.contains(&tool)).then(|| {
+            format!(
+                "the `{name}` tool is not approved for this run: \
+                 it runs only when sandbx is started with `{ALLOW_TOOL} {name}`"
+            )
+        })
+    }
+
+    fn tools(&self) -> impl Iterator<Item = BuiltinTool> {
+        BuiltinTool::ALL
+            .into_iter()
+            .filter(|&tool| self.contains(tool))
     }
 
     /// The tools by name, in `BuiltinTool::ALL` order.
     pub(super) fn names(&self) -> Vec<&'static str> {
-        self.0.iter().map(BuiltinTool::name).collect()
+        self.tools().map(|tool| tool.name()).collect()
     }
 
     /// [`ToolSet::names`] as the line both subcommands report it in.
@@ -83,7 +129,13 @@ impl ToolSet {
     /// reads `--allow-tool -- write the file` as the bare flag plus a prompt, which the
     /// per-call lines would not show until a `bash` ran.
     pub(super) fn approved_line(&self) -> String {
-        format!("sandbx: tools approved: {}", self.names().join(", "))
+        let names = self.names();
+        let named = if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        };
+        format!("sandbx: tools approved: {named}")
     }
 
     /// Whether `--approve call` will put anything to the operator in this run.
@@ -91,7 +143,7 @@ impl ToolSet {
     /// The set is checked first and a read-only call is never asked about, so with no
     /// `--allow-tool` the flag asks about nothing — and announcing otherwise would be false.
     pub(super) fn asks_about_anything(&self) -> bool {
-        self.0.iter().any(|tool| tool.risk() != RiskLevel::ReadOnly)
+        self.tools().any(|tool| tool.risk() != RiskLevel::ReadOnly)
     }
 
     /// What `--approve call` will do in this run, said before the first request: where each
@@ -102,6 +154,14 @@ impl ToolSet {
     pub(super) fn asking_line(&self, place: &str) -> String {
         if self.asks_about_anything() {
             format!("sandbx: each call that writes or runs a program will be asked for {place}")
+        } else if let Some((agent, _)) = &self.agent
+            && self.offered.iter().any(|t| t.risk() != RiskLevel::ReadOnly)
+        {
+            format!(
+                "sandbx: nothing in this run will be asked for: `{APPROVE_CALL}` asks only \
+                 about tools that write or run a program, and the agent `{agent}` lists none \
+                 that `{ALLOW_TOOL}` approved"
+            )
         } else {
             format!(
                 "sandbx: nothing in this run will be asked for: `{APPROVE_CALL}` \
@@ -135,16 +195,10 @@ impl<'a, T> ArgvGate<'a, T> {
 
 impl<T: Operator> CallGate for ArgvGate<'_, T> {
     fn approve(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
-        // Argv is the ceiling, asked first: a prompt that could only ever be refused
-        // teaches an operator to answer `y`.
-        if !self.tools.contains(call.tool) {
-            let name = call.tool.name();
-            return ApprovalDecision::Deny {
-                reason: format!(
-                    "the `{name}` tool is not approved for this run: \
-                     it runs only when sandbx is started with `{ALLOW_TOOL} {name}`"
-                ),
-            };
+        // Argv and the agent are the ceiling, asked first: a prompt that could only ever be
+        // refused teaches an operator to answer `y`.
+        if let Some(reason) = self.tools.refusal(call.tool) {
+            return ApprovalDecision::Deny { reason };
         }
 
         // Never asked about: a `read` has no answer worth taking, and asking would be
@@ -380,6 +434,19 @@ fn replaced(c: char) -> char {
     } else {
         c
     }
+}
+
+/// Who answers, and what they ask where that is not `--model`'s, or `None` for the default
+/// agent, which is what a run without `--agent` already is.
+pub(super) fn agent_line(agent: &Agent) -> Option<String> {
+    if agent.name.is_default() {
+        return None;
+    }
+
+    let model = agent.model.as_deref().map_or_else(String::new, |model| {
+        format!(", which asks the model {}", printable(model))
+    });
+    Some(format!("sandbx: agent `{}`{model}", agent.name))
 }
 
 /// Accept a tool `--allow-tool` can actually approve, and refuse anything else.
