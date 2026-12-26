@@ -371,3 +371,20 @@ fn a_broken_stdout_outranks_the_lost_operator() {
     );
     assert!(told.ends_with('\n'), "got {told:?}");
 }
+
+/// No gate sees a cut call, so this line is all that says it did not run. The name is the
+/// model's: an escape or a line break in it must not reach the terminal.
+#[test]
+fn a_cut_call_is_named_on_stderr() {
+    let mut render = captured();
+    render.event(&AgentEvent::ToolCallCut {
+        id: "call_1".to_string(),
+        name: "wr\u{1b}[2Jite\nsandbx: bash".to_string(),
+    });
+
+    assert!(render.out.is_empty(), "the answer's channel took it");
+    let said = String::from_utf8(render.err).expect("utf-8");
+    assert!(said.contains("not run: `--max-tokens`"), "{said:?}");
+    assert!(!said.contains('\u{1b}'), "an escape survived: {said:?}");
+    assert_eq!(said.lines().count(), 1, "the name broke the line: {said:?}");
+}

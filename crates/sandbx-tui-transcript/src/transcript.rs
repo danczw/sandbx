@@ -105,7 +105,7 @@ impl Transcript {
     }
 
     /// Fold one event in. A reasoning block and a redacted one are dropped, both carrying
-    /// replay material that must not render.
+    /// replay material that must not render. A call is the caller's to [`note`](Self::note).
     pub fn event(&mut self, event: &AgentEvent) {
         match event {
             AgentEvent::Text { delta } => self.append(delta, Kind::Answer),
