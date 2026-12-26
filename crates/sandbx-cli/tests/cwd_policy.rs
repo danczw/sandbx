@@ -14,6 +14,7 @@
 //! the check in Grants::policy's per-flag loop deleted
 //!    ──► a_grant_reaching_an_owned_path_is_refused_on_both   fails
 //!        naming_the_credential_file_itself_is_refused        fails
+//!        a_grant_reaching_the_agent_files_is_refused         fails
 //!        a_grant_above_an_owned_root_is_refused              passes  ◄── asks the predicate
 //!        a_grant_inside_an_owned_root_is_refused             passes  ◄── asks the predicate
 //!        a_root_inside_an_owned_path_is_refused              passes  ◄── the other arm
@@ -44,6 +45,8 @@
 
 use std::process::Command;
 
+use sandbx_pty_fixture::{Pty, pty};
+
 /// The package root: cargo's own cwd for a test, and what the home cases pretend is `$HOME`.
 const PACKAGE: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -53,6 +56,10 @@ const SANDBOX_RUN: Subcommand = Subcommand {
 };
 const AGENT_RUN: Subcommand = Subcommand {
     name: "agent-run",
+    tail: "hello",
+};
+const TUI: Subcommand = Subcommand {
+    name: "tui",
     tail: "hello",
 };
 
@@ -82,21 +89,26 @@ fn run_without_home(cwd: &str, flags: &[&str]) -> Ran {
 }
 
 fn spawn(
-    Subcommand { name, tail }: Subcommand,
+    subcommand: Subcommand,
     cwd: &str,
     flags: &[&str],
     environment: impl FnOnce(&mut Command) -> &mut Command,
 ) -> Ran {
+    ran(environment(&mut command(subcommand, cwd, flags)))
+}
+
+fn command(Subcommand { name, tail }: Subcommand, cwd: &str, flags: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sandbx"));
     command
         .arg(name)
         .args(flags)
         .args(["--", tail])
         .current_dir(cwd);
+    command
+}
 
-    let output = environment(&mut command)
-        .output()
-        .expect("sandbx should start");
+fn ran(command: &mut Command) -> Ran {
+    let output = command.output().expect("sandbx should start");
 
     Ran {
         ok: output.status.success(),
@@ -268,6 +280,40 @@ fn naming_the_credential_file_itself_is_refused() {
         stderr.contains("credentials.toml") && stderr.contains("grant the tree the command needs"),
         "{stderr} does not name the file, or what to grant instead"
     );
+}
+
+/// #605: whoever can write an agent file writes the next run's instructions. `tui` too, its
+/// stdout a terminal so that it gets as far as the policy.
+#[test]
+fn a_grant_reaching_the_agent_files_is_refused() {
+    let home = unstored_home();
+    let agents = format!("{home}/.config/sandbx/agents");
+    let Pty {
+        master: _master,
+        slave,
+    } = pty();
+
+    for subcommand in [SANDBOX_RUN, AGENT_RUN, TUI] {
+        let name = subcommand.name;
+        for (flag, granted) in [
+            ("--allow-write", agents.clone()),
+            ("--allow-read", format!("{agents}/review.md")),
+        ] {
+            let mut command = command(subcommand, PACKAGE, &[flag, &granted]);
+            under(&home)(&mut command);
+            if name == TUI.name {
+                command.stdout(slave.try_clone().expect("a second handle on the terminal"));
+            }
+            let Ran { ok, stderr } = ran(&mut command);
+
+            assert!(!ok, "{name} {flag} {granted} was honoured: {stderr}");
+            assert!(
+                stderr.contains(&format!("refusing to grant {granted}"))
+                    && stderr.contains("the agent files a run takes its instructions from"),
+                "{name}: {stderr} does not name the grant and what it reaches"
+            );
+        }
+    }
 }
 
 /// An exported key changes nothing, and the message naming the variable must not quote it.
