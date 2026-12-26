@@ -304,7 +304,8 @@ one call blind.
 |------|--|
 | `--allow-tool [TOOL]` | approve a tool that does more than read. Repeatable; bare approves all seven |
 | `--approve WHEN`  | `run` (default) takes the answer from `--allow-tool` alone; `call` asks on your terminal per write and per command |
-| `--model NAME`    | which model to ask. Default `claude-sonnet-5` |
+| `--agent NAME`    | let a named agent answer: a prompt, model and tool list from a file, as below |
+| `--model NAME`    | which model to ask, unless the agent sets its own. Default `claude-sonnet-5` |
 | `--max-tokens N`  | cap what the model may produce in one round, reasoning included. Default 64000. A tool call cut at the cap does not run and the model is asked for smaller steps; three such rounds in a row end the turn |
 | `--max-rounds N`  | cap how many rounds of tool calls one turn may spend. Default 8, plus the wrap-up round below |
 | `--no-wrap-up`    | do not spend one more request answering a turn that hit `--max-rounds` |
@@ -312,6 +313,30 @@ one call blind.
 | `--session [ID]`  | save the conversation; bare starts one and prints its id, an id resumes it |
 | `--system TEXT`   | a system prompt, sent after whatever lines name the run's approved tools and roots |
 | `--show-thinking` | print a summary of the model's reasoning on stderr as it arrives. Stored nowhere, and a 400 on models before Claude 4.6 |
+
+An agent is a Markdown file in `~/.config/sandbx/agents/` (or
+`$XDG_CONFIG_HOME/sandbx/agents/`), named in lowercase letters, digits and
+hyphens. This is `review.md`:
+
+```
++++
+description = "Checks changes, never edits"
+model = "claude-opus-5-5"
+tools = ["read", "ls", "grep", "find"]
++++
+You review changes in this repository. Name the file and line of each finding.
+```
+
+```sh
+sandbx agent-run --agent review -- "what does the last commit break?"
+```
+
+Every key is optional, and so is the header. An agent can only narrow a run: a
+tool runs if the agent lists it *and* the run offers it, so one listing `bash`
+still needs `--allow-tool bash`. Without `tools` it has every tool the run
+offers; with an empty list it has none. A file with an unknown key, one another
+user can write, and a symbolic link are refused, and none is ever read from the
+directory you run in.
 
 One question, one answer, then the process ends. `sandbx tui` takes the same
 flags and draws that turn on a screen instead of streaming it, with the

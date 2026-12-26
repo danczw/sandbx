@@ -1,5 +1,6 @@
 use super::super::gate::{self, ToolSet};
 use super::{system_prompt, tools_line};
+use sandbx_agent_files::Agent;
 use sandbx_core::{SandboxPolicy, VettedPath};
 use sandbx_tools::BuiltinTool;
 use std::fs;
@@ -36,7 +37,7 @@ struct Work {
 /// The prompt a default run sends. Never `None`: four of the seven tools are always
 /// approved, so there is always a set to name.
 fn granted(policy: SandboxPolicy) -> String {
-    system_prompt(&policy, &ToolSet::from_flag(None), None)
+    system_prompt(&policy, &ToolSet::from_flag(None), None, &Agent::default())
         .expect("the approved tools are always named")
 }
 
@@ -52,8 +53,9 @@ fn derived(argv: &[&str]) -> String {
 
     system_prompt(
         &args.policy().expect("a derived policy"),
-        &args.tool_set(),
+        &args.tool_set(&Agent::default()),
         None,
+        &Agent::default(),
     )
     .expect("a root to name")
 }
@@ -308,6 +310,7 @@ fn an_approved_tool_joins_the_named_set() {
         &SandboxPolicy::default(),
         &ToolSet::from_flag(Some(&[BuiltinTool::Edit])),
         None,
+        &Agent::default(),
     )
     .expect("the approved tools are named");
 
@@ -326,6 +329,7 @@ fn no_tool_is_named_when_every_tool_is_approved() {
         &SandboxPolicy::default().allow_read(vetted(work.path())),
         &ToolSet::from_flag(Some(&[])),
         None,
+        &Agent::default(),
     )
     .expect("a root to name");
 
@@ -341,7 +345,8 @@ fn nothing_is_sent_when_there_is_nothing_to_say() {
         system_prompt(
             &SandboxPolicy::default(),
             &ToolSet::from_flag(Some(&[])),
-            None
+            None,
+            &Agent::default(),
         ),
         None
     );
@@ -363,6 +368,7 @@ fn the_roots_sit_between_the_tools_and_the_operator() {
         &SandboxPolicy::default().allow_read(vetted(work.path())),
         &ToolSet::from_flag(None),
         Some("be terse"),
+        &Agent::default(),
     )
     .expect("all three sections");
 
@@ -379,9 +385,78 @@ fn an_operator_prompt_can_be_the_whole_prompt() {
         system_prompt(
             &SandboxPolicy::default(),
             &ToolSet::from_flag(Some(&[])),
-            Some("be terse")
+            Some("be terse"),
+            &Agent::default(),
         )
         .as_deref(),
         Some("be terse")
     );
+}
+
+/// An agent called `review` that says `prompt` and lists `tools`.
+fn agent(prompt: &str, tools: Option<&[BuiltinTool]>) -> Agent {
+    Agent {
+        name: "review".parse().expect("a valid name"),
+        prompt: Some(prompt.to_owned()),
+        tools: tools.map(<[BuiltinTool]>::to_vec),
+        ..Agent::default()
+    }
+}
+
+/// Last, so nothing sandbx or the operator says about the run reads as the agent's.
+#[test]
+fn the_agents_prompt_follows_the_operators() {
+    let Work { dir: work, named } = work();
+    let prompt = system_prompt(
+        &SandboxPolicy::default().allow_read(vetted(work.path())),
+        &ToolSet::from_flag(None),
+        Some("be terse"),
+        &agent("you review", None),
+    )
+    .expect("all four sections");
+
+    let at = |part: &str| prompt.find(part).unwrap_or_else(|| panic!("no {part}"));
+    assert!(at("grep") < at(&named), "got {prompt:?}");
+    assert!(at(&named) < at("be terse"), "got {prompt:?}");
+    assert!(prompt.ends_with("be terse\n\nyou review"), "got {prompt:?}");
+}
+
+/// What the agent can run and not what the command line allows, which here is every tool.
+#[test]
+fn the_tools_named_are_the_agents() {
+    let agent = agent("you review", Some(&[BuiltinTool::Grep, BuiltinTool::Read]));
+    let prompt = system_prompt(
+        &SandboxPolicy::default(),
+        &ToolSet::from_flag(Some(&[])).narrowed_by(&agent),
+        None,
+        &agent,
+    )
+    .expect("the tools are named");
+
+    assert!(
+        prompt.contains("for this run: read, grep."),
+        "got {prompt:?}"
+    );
+    for other in ["write", "bash", "edit", "find"] {
+        assert!(!prompt.contains(other), "{other} is named in {prompt:?}");
+    }
+}
+
+#[test]
+fn an_agent_with_no_tool_is_told_so_and_no_root() {
+    let Work { dir: work, named } = work();
+    let agent = agent("you plan", Some(&[]));
+    let prompt = system_prompt(
+        &SandboxPolicy::default().allow_read(vetted(work.path())),
+        &ToolSet::from_flag(None).narrowed_by(&agent),
+        None,
+        &agent,
+    )
+    .expect("it is told");
+
+    assert!(
+        prompt.starts_with("No tool may be called"),
+        "got {prompt:?}"
+    );
+    assert!(!prompt.contains(&named), "got {prompt:?}");
 }

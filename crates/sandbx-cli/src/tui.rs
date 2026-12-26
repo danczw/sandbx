@@ -48,7 +48,7 @@ impl Tui {
     /// # Errors
     ///
     /// [`AgentError::NotATerminal`] lands after only [`AgentError::EmptyPrompt`], before the
-    /// policy and the credential. The rest are [`AgentRun::execute`]'s, plus
+    /// agent files, the policy and the credential. The rest are [`AgentRun::execute`]'s, plus
     /// [`AgentError::Screen`].
     pub async fn execute(&self) -> Result<i32, AgentError> {
         let prompt = self.run.to_prompt();
@@ -60,11 +60,16 @@ impl Tui {
         // read a credential on the way to finding that out.
         self.drawable(Device::of(&io::stdout()))?;
 
-        let mut approved = vec![self.run.tool_set().approved_line()];
+        // Every file and not the named one alone, so a broken one is met at startup.
+        let agent = self.run.agent_among_all()?;
+        let tools = self.run.tool_set(&agent);
+
+        let mut approved = vec![tools.approved_line()];
+        approved.extend(gate::agent_line(&agent));
         if matches!(self.run.approve, Approve::Call) {
             // Said as `agent-run` says it, where the question will be: an inert flag
             // announced as active would be false, and silence would read as consent.
-            approved.push(self.run.tool_set().asking_line("on this screen"));
+            approved.push(tools.asking_line("on this screen"));
         }
         // Before the screen as well as on it, so a redirected log has them ahead of every call
         // they approved. Not on a terminal stderr, where the reprint already carries them.
@@ -78,7 +83,7 @@ impl Tui {
         // The session is opened ahead of the policy for `drive::run`'s reason; the pane being
         // the only place a command's text was drawn is why this path in particular needs the
         // id on the trail.
-        drive::run(&self.run, prompt.clone(), || {
+        drive::run(&self.run, &agent, prompt.clone(), || {
             Drawn::enter(
                 &prompt,
                 &approved,

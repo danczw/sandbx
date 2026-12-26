@@ -293,6 +293,12 @@ name = "sandbx-session-bridge"
 wrappers = ["sandbx-cli"]
 
 [[bans.deny]]
+name = "sandbx-agent-files"
+# Not `sandbx-grants`, which refuses a grant over the directory and takes its path from
+# `sandbx-session-paths`: what vets a grant needs no parser of what is in it (#605).
+wrappers = ["sandbx-cli"]
+
+[[bans.deny]]
 name = "sandbx-grants"
 # One parent, and it stays one: every subcommand that confines something flattens `Grants`,
 # and all of them are `sandbx-cli`'s (#350).

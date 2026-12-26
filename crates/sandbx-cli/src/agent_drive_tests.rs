@@ -5,8 +5,9 @@ use super::super::{AgentRun, orientation};
 use super::{Front, drive};
 use crate::AgentError;
 use clap::Parser;
+use sandbx_agent_files::Agent;
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
-use sandbx_core::SandboxPolicy;
+use sandbx_core::{SandboxPolicy, VettedPath};
 use sandbx_event::{AgentEvent, StopReason};
 use sandbx_prompt::Prompt;
 use sandbx_provider::{EventStream, ProviderError};
@@ -14,7 +15,7 @@ use sandbx_session_bridge::{Conversation, SessionChoice};
 use sandbx_session_id::SessionId;
 use sandbx_session_message::TurnStop as StoredStop;
 use sandbx_session_store::SessionStore;
-use sandbx_tools::ExecutionContext;
+use sandbx_tools::{BuiltinTool, ExecutionContext};
 use sandbx_tui_input::Stopped;
 use sandbx_turn::TurnError;
 use std::cell::Cell;
@@ -80,7 +81,19 @@ pub(crate) fn driven<F: Front>(
     conversation: Conversation,
     front: impl FnOnce(Stop) -> F,
 ) -> Driven {
-    let system = orientation::system_prompt(&policy, &args.tool_set(), args.system());
+    driven_as(&Agent::default(), args, policy, rounds, conversation, front)
+}
+
+/// [`driven`], with `agent` answering.
+fn driven_as<F: Front>(
+    agent: &Agent,
+    args: &AgentRun,
+    policy: SandboxPolicy,
+    rounds: Vec<Round>,
+    conversation: Conversation,
+    front: impl FnOnce(Stop) -> F,
+) -> Driven {
+    let system = orientation::system_prompt(&policy, &args.tool_set(agent), args.system(), agent);
     let ctx = ExecutionContext::new(policy);
     let stop = Stop::default();
     let front = front(stop.clone());
@@ -89,6 +102,7 @@ pub(crate) fn driven<F: Front>(
 
     let code = runtime().block_on(drive(
         args,
+        agent,
         |request| {
             sent.push(request);
             future::ready(match rounds.next().expect("one more round was asked for") {
@@ -579,4 +593,99 @@ fn an_unstopped_wrap_up_round_answers() {
         Some(StoredStop::Summarised),
         "the wrap-up's answer was not kept"
     );
+}
+
+/// One round calling each of `calls` in turn, then one that answers.
+fn calling(calls: &[(&str, serde_json::Value)]) -> Vec<Round> {
+    let mut events: Vec<AgentEvent> = calls
+        .iter()
+        .map(|(name, input)| AgentEvent::ToolCallRequested {
+            id: format!("call_{name}"),
+            name: (*name).to_owned(),
+            input: input.clone(),
+        })
+        .collect();
+    events.push(stop(StopReason::ToolUse));
+    vec![
+        Round::Streams(events),
+        Round::Streams(vec![text("done"), stop(StopReason::EndTurn)]),
+    ]
+}
+
+/// The gate a turn is really driven through holds both lists, and what the request offers is
+/// neither: a replayed call needs its definition.
+#[test]
+fn an_agent_narrows_the_turn_and_not_the_request() {
+    let work = tempfile::tempdir().expect("a temp dir");
+    let note = work.path().join("note");
+    fs::write(&note, "hello").expect("a file to read");
+    let args = agent_run(&["sandbx", "agent-run", "--model", "asked-for", "--", "go"]);
+    let agent = Agent {
+        name: "review".parse().expect("a valid name"),
+        model: Some("its-own".to_owned()),
+        tools: Some(vec![BuiltinTool::Read, BuiltinTool::Bash]),
+        prompt: Some("you review".to_owned()),
+        ..Agent::default()
+    };
+    let mut record = Record::default();
+
+    let Driven { sent, code } = driven_as(
+        &agent,
+        &args,
+        SandboxPolicy::default().allow_read(VettedPath::vet(work.path()).expect("it exists")),
+        calling(&[
+            ("read", serde_json::json!({ "path": note })),
+            ("bash", serde_json::json!({ "command": "true" })),
+            ("ls", serde_json::json!({ "path": work.path() })),
+        ]),
+        off("go"),
+        |stop| Recording {
+            record: &mut record,
+            stop,
+        },
+    );
+
+    assert_eq!(code.expect("a clean turn"), 0);
+    let [read, bash, ls, ..] = &record.said[..] else {
+        panic!("three calls settled as {:?}", record.said);
+    };
+    assert!(read.ends_with("— ran"), "listed and offered: {read}");
+    assert!(
+        bash.contains("refused: ") && bash.contains("--allow-tool bash"),
+        "listed and never approved: {bash}"
+    );
+    assert!(
+        ls.contains("refused: ") && ls.contains("agent `review`"),
+        "offered and not listed: {ls}"
+    );
+    for request in &sent {
+        assert_eq!(request.tools.len(), 7, "a definition was left out");
+        assert_eq!(request.model, "its-own", "--model won over the agent");
+        let system = request.system.as_deref().expect("a system prompt");
+        assert!(system.ends_with("you review"), "got {system:?}");
+    }
+}
+
+/// An agent that sets no model leaves the choice where it was.
+#[test]
+fn an_agent_without_a_model_asks_the_runs() {
+    let args = agent_run(&["sandbx", "agent-run", "--model", "asked-for", "--", "go"]);
+    let mut record = Record::default();
+
+    let Driven { sent, .. } = driven_as(
+        &Agent {
+            name: "review".parse().expect("a valid name"),
+            ..Agent::default()
+        },
+        &args,
+        SandboxPolicy::default(),
+        vec![Round::Streams(vec![text("ok"), stop(StopReason::EndTurn)])],
+        off("go"),
+        |stop| Recording {
+            record: &mut record,
+            stop,
+        },
+    );
+
+    assert_eq!(sent[0].model, "asked-for");
 }

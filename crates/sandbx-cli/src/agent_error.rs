@@ -1,5 +1,6 @@
 //! What stops a turn, under `agent-run` or `tui`.
 
+use sandbx_agent_files::AgentFileError;
 use sandbx_auth::AuthError;
 use sandbx_provider::ProviderError;
 use sandbx_session_error::SessionError;
@@ -16,6 +17,9 @@ use sandbx_grants::PolicyError;
 pub enum AgentError {
     /// The prompt was blank, which the API rejects as an empty text block.
     EmptyPrompt,
+
+    /// An agent file was missing, unsafe to trust or malformed.
+    AgentFile(AgentFileError),
 
     /// The flags described no policy, so no tool could be bounded.
     Policy(PolicyError),
@@ -54,6 +58,12 @@ pub enum AgentError {
     Turn(TurnError),
 }
 
+impl From<AgentFileError> for AgentError {
+    fn from(error: AgentFileError) -> Self {
+        Self::AgentFile(error)
+    }
+}
+
 impl From<PolicyError> for AgentError {
     fn from(error: PolicyError) -> Self {
         Self::Policy(error)
@@ -88,6 +98,7 @@ impl fmt::Display for AgentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyPrompt => write!(f, "the prompt is empty"),
+            Self::AgentFile(error) => write!(f, "{error}"),
             Self::Policy(error) => write!(f, "{error}"),
             Self::Runtime(error) => write!(f, "building the async runtime: {error}"),
             Self::Output(error) => write!(f, "writing the answer: {error}"),
@@ -119,6 +130,7 @@ impl std::error::Error for AgentError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::EmptyPrompt | Self::NotATerminal => None,
+            Self::AgentFile(error) => Some(error),
             Self::Policy(error) => Some(error),
             Self::Runtime(error) | Self::Output(error) | Self::Screen(error) => Some(error),
             Self::Credential(error) => Some(error),
