@@ -303,7 +303,7 @@ fn the_model_has_a_default_and_takes_an_override() {
 fn max_tokens_has_a_default_and_takes_an_override() {
     assert_eq!(
         agent_run(&["sandbx", "agent-run", "--", "hello"]).max_tokens(),
-        4096
+        64_000
     );
     assert_eq!(
         agent_run(&["sandbx", "agent-run", "--max-tokens", "64", "--", "hi"]).max_tokens(),

@@ -13,12 +13,14 @@ use futures_util::future::{Either, select};
 use sandbx_approval::CallGate;
 use sandbx_compact::{Compaction, PromptUsage, over_budget, plan_cut, window};
 use sandbx_event::{AgentEvent, StopReason};
-use sandbx_prompt::{Prompt, RequestMessage, Role, Thinking, ToolChoice, ToolDefinition};
+use sandbx_prompt::{
+    ContentBlock, Prompt, RequestMessage, Role, Thinking, ToolChoice, ToolDefinition,
+};
 use sandbx_provider::{EventStream, ProviderError};
 use sandbx_tools::{BuiltinTool, Cancel, ExecutionContext};
 
 use crate::accumulate::accumulate;
-use crate::tools::{Answers, answer_calls, definition};
+use crate::tools::{Answers, answer_calls, cut_short, definition};
 use crate::{TurnError, TurnFailure};
 
 /// What to ask the model for. Borrows the history, which [`run_turn`] never appends to.
@@ -109,9 +111,9 @@ pub struct TurnOutcome {
 
     /// Why the turn's last round ended, or `None` if no round completed.
     ///
-    /// The provider's word, reported and not acted on: re-entry keys off the presence of
-    /// tool calls. Orthogonal to [`stop`](Self::stop) — a turn that ran out of rounds has
-    /// a last round too.
+    /// The provider's word. Re-entry keys off the presence of tool calls and not off this,
+    /// which decides only whether the round's last call was cut. Orthogonal to
+    /// [`stop`](Self::stop) — a turn that ran out of rounds has a last round too.
     pub round_stop: Option<StopReason>,
 
     /// What the stop did to each call it found started and not settled, in the order the model
@@ -166,6 +168,16 @@ pub enum TurnStop {
     /// caller may append a user turn of its own.
     RoundLimit {
         /// The cap that was reached.
+        rounds: usize,
+    },
+
+    /// The output limit cut a tool call in this many rounds in a row.
+    ///
+    /// Each cut call was answered as not run and the model kept running into the limit. As
+    /// legal to send again as [`RoundLimit`](Self::RoundLimit)'s transcript, and no more an
+    /// answer.
+    OutputLimit {
+        /// How many rounds in a row were cut.
         rounds: usize,
     },
 
@@ -229,12 +241,16 @@ impl Default for TurnLimits {
     fn default() -> Self {
         Self {
             max_rounds: 8,
-            // The pressure point is a long extended-thinking generation.
-            stream_timeout: Duration::from_secs(300),
+            // The pressure point is a long extended-thinking generation. `sandbx` asks for up
+            // to 64000 tokens a round, which this leaves at 36 a second.
+            stream_timeout: Duration::from_secs(1800),
             compaction: None,
         }
     }
 }
+
+/// How many rounds in a row the output limit may cut a tool call in before the turn ends.
+const MAX_CUT_ROUNDS: usize = 3;
 
 /// Run one turn, accumulating its event stream into replayable messages.
 ///
@@ -245,6 +261,11 @@ impl Default for TurnLimits {
 /// Every event reaches `observe` in arrival order before being accumulated, serving both a
 /// renderer's increments and the replayable form. Re-entry keys off the *presence* of tool
 /// calls, never `StopReason::ToolUse`, which is nullable on the wire.
+///
+/// A round that stops at [`StopReason::MaxTokens`] on a tool call was cut inside it. That call
+/// is answered as not run and never reaches `gate`, even where its input parses, nothing
+/// saying the model was done with it. Three such rounds in a row end the turn as
+/// [`TurnStop::OutputLimit`].
 ///
 /// Reasoning blocks live for the length of one turn: a round replays the ones before it, which
 /// the provider requires inside a tool-use turn, and a deepening cut drops what was already
@@ -351,6 +372,8 @@ where
     let mut sent_cut: Option<usize> = None;
     // The cut of the last request that finished streaming, which an interrupt hands back.
     let mut streamed_cut = turn.withheld;
+    // Rounds in a row the output limit cut a call in.
+    let mut cut_rounds = 0usize;
 
     for _ in 0..turn.limits.max_rounds {
         if measured && let Some(policy) = turn.limits.compaction {
@@ -400,7 +423,7 @@ where
         let Some(round) = unless(stop.as_mut(), streamed).await else {
             return Ok(interrupted(produced, usage, streamed_cut, last_stop));
         };
-        let round = match round {
+        let mut round = match round {
             Ok(round) => round,
             Err(error) => return Err(failed(error, produced, usage, streamed_cut)),
         };
@@ -430,6 +453,12 @@ where
             return Ok(outcome(produced, usage, cut, TurnStop::Answered, last_stop));
         }
 
+        // Out of the round while its calls are answered, so nothing below can run it.
+        let cut_call = match last_stop {
+            Some(StopReason::MaxTokens) => take_last_call(&mut round.blocks),
+            _ => None,
+        };
+
         // Before pushing: answering borrows `round.blocks`, pushing moves them.
         let answered = answer_calls(
             &round.blocks,
@@ -440,11 +469,27 @@ where
         );
         let (answers, stopped) = unless_cancelling(stop.as_mut(), &cancel, answered).await;
         let Answers {
-            results,
+            mut results,
             aborted,
             panicked,
             stopped_calls,
         } = answers;
+
+        if let Some((id, name)) = cut_call {
+            cut_rounds += 1;
+            // Last in both, the order asked; and before any exit below, a `tool_use` with no
+            // `tool_result` being a transcript no provider takes back.
+            results.push(cut_short(&id));
+            // `{}` whatever arrived: a replayed call has to be an object, and half of one would
+            // read as what the model asked for.
+            round.blocks.push(ContentBlock::ToolUse {
+                id,
+                name,
+                input: serde_json::json!({}),
+            });
+        } else {
+            cut_rounds = 0;
+        }
 
         // No result means no call in the round, so nothing a stop could have left unsaid: it
         // is dropped as it was before calls were kept, not stored as a bare assistant turn.
@@ -503,6 +548,16 @@ where
                 last_stop,
             ));
         }
+
+        if cut_rounds >= MAX_CUT_ROUNDS {
+            return Ok(outcome(
+                produced,
+                usage,
+                cut,
+                TurnStop::OutputLimit { rounds: cut_rounds },
+                last_stop,
+            ));
+        }
     }
 
     // Returned rather than dropped: every prefix ends unanswered too, so no truncation reads
@@ -547,6 +602,18 @@ async fn unless_cancelling<T>(
             (work.await, true)
         }
         Either::Right((done, _)) => (done, false),
+    }
+}
+
+/// Remove the tool call `blocks` ends on, handing back its id and name.
+fn take_last_call(blocks: &mut Vec<ContentBlock>) -> Option<(String, String)> {
+    match blocks.pop() {
+        Some(ContentBlock::ToolUse { id, name, .. }) => Some((id, name)),
+        Some(other) => {
+            blocks.push(other);
+            None
+        }
+        None => None,
     }
 }
 

@@ -90,6 +90,16 @@ fn every_finished_turn_has_one_code_and_its_lines() {
             1,
             StoredStop::RoundLimit,
         ),
+        // `--max-tokens` ended the turn itself: named once, not again as a cut answer.
+        (
+            TurnStop::OutputLimit { rounds: 3 },
+            None,
+            None,
+            cut(),
+            2,
+            1,
+            StoredStop::Failed,
+        ),
         // A lost operator is not a bound, and only it is unrecoverable (#218).
         (
             TurnStop::GateAborted,

@@ -1199,7 +1199,143 @@ async fn a_round_whose_stream_never_opens_times_out() {
 fn the_default_stream_bound_is_the_documented_one() {
     assert_eq!(
         TurnLimits::default().stream_timeout,
-        Duration::from_secs(300)
+        Duration::from_secs(1800)
+    );
+}
+
+/// A round of `blocks` that the output limit cut.
+fn cut(mut blocks: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    blocks.push(stop(StopReason::MaxTokens));
+    blocks
+}
+
+/// Partial arguments and none both reach the loop as `{}`; the third is a cut whose input
+/// parses, which would write its file if it ran.
+#[tokio::test]
+async fn a_call_cut_at_the_output_limit_never_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("half.txt");
+    let whole = serde_json::json!({ "path": path.to_str().unwrap(), "content": "half" });
+    let ctx = ctx(SandboxPolicy::default().allow_write(vetted(root.path())));
+
+    for input in [serde_json::json!({}), whole] {
+        let mut gate = Gate::new(|_| ApprovalDecision::Allow);
+        let mut script = Script::new([
+            cut(vec![text("writing"), call("write", input.clone())]),
+            vec![text("smaller, then"), stop(StopReason::EndTurn)],
+        ]);
+
+        let outcome = run_turn(
+            async |r| script.open(r).await,
+            turn(&[], &[BuiltinTool::Write]),
+            &ctx,
+            |_| {},
+            &mut gate,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.stop, TurnStop::Answered, "{input}");
+        assert!(gate.asked.is_empty(), "{input}: {:?}", gate.asked);
+        assert!(gate.settled.is_empty(), "{input}: {:?}", gate.settled);
+        assert!(!path.exists(), "{input}: the cut call wrote its file");
+
+        let [asked, answered] = &script.sent[1].messages[..] else {
+            panic!("{input}: not one round replayed: {:?}", script.sent[1]);
+        };
+        assert!(
+            matches!(
+                &asked.content[..],
+                [ContentBlock::Text { .. }, ContentBlock::ToolUse { input, .. }]
+                    if *input == serde_json::json!({})
+            ),
+            "{input}: the call was not kept with an empty input: {asked:?}"
+        );
+        let Answered { content, is_error } = result_of(&answered.content[0]);
+        assert_eq!(is_error, Some(true), "{input}: {content}");
+        assert!(content.contains("smaller steps"), "{input}: {content}");
+    }
+}
+
+/// The calls before the cut arrived whole, so they go through the gate and run, and each
+/// result still answers its own call.
+#[tokio::test]
+async fn a_whole_call_before_a_cut_one_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let ls = serde_json::json!({ "path": root.path().to_str().unwrap() });
+    let ctx = ctx(SandboxPolicy::default().allow_read(vetted(root.path())));
+    let mut gate = Gate::new(|_| ApprovalDecision::Allow);
+    let mut script = Script::new([
+        cut(vec![
+            call_id("whole", "ls", ls.clone()),
+            call_id("cut", "ls", ls),
+        ]),
+        vec![text("done"), stop(StopReason::EndTurn)],
+    ]);
+
+    let outcome = run_turn(
+        async |r| script.open(r).await,
+        turn(&[], &[BuiltinTool::Ls]),
+        &ctx,
+        |_| {},
+        &mut gate,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(gate.settled, ["ls:ran"], "only the whole call runs");
+    assert_eq!(gate.asked[0].id, "whole");
+    let answers: Vec<_> = outcome.messages[1]
+        .content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::ToolResult {
+                tool_use_id,
+                is_error,
+                ..
+            } => (tool_use_id.as_str(), *is_error),
+            other => panic!("not a tool_result: {other:?}"),
+        })
+        .collect();
+    assert_eq!(answers, [("whole", None), ("cut", Some(true))]);
+}
+
+/// Three in a row and not three in all: a round that got its call through starts the count
+/// again. The wide round cap is what makes the third cut, and not the cap, the end.
+#[tokio::test]
+async fn three_cut_rounds_in_a_row_end_the_turn() {
+    let cut_round = || cut(vec![call("ls", serde_json::json!({}))]);
+    let whole_round = || {
+        vec![
+            call("ls", serde_json::json!({ "path": "/nowhere" })),
+            stop(StopReason::ToolUse),
+        ]
+    };
+    let mut script = Script::new([
+        cut_round(),
+        cut_round(),
+        whole_round(),
+        cut_round(),
+        cut_round(),
+        cut_round(),
+    ]);
+
+    let outcome = run_turn(
+        async |r| script.open(r).await,
+        turn(&[], &[BuiltinTool::Ls]),
+        &ctx(SandboxPolicy::default()),
+        |_| {},
+        AllowAll,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.stop, TurnStop::OutputLimit { rounds: 3 });
+    assert_eq!(script.sent.len(), 6, "the whole round did not reset it");
+    assert_eq!(
+        outcome.messages.len(),
+        12,
+        "every round is kept with its call answered"
     );
 }
 

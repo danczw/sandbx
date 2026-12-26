@@ -56,11 +56,20 @@ pub(crate) fn event_stream(
             blocks: BTreeMap::new(),
             usage: RawUsage::default(),
             stop_reason: None,
+            unparsed: None,
             pending: VecDeque::new(),
             ended: false,
         },
         next_agent_event,
     ))
+}
+
+/// A closed tool call whose input did not parse, held until the stream says whether the
+/// output limit cut it.
+struct UnparsedCall {
+    id: String,
+    name: String,
+    error: ProviderError,
 }
 
 struct WireState<S> {
@@ -74,6 +83,10 @@ struct WireState<S> {
     /// Held until `message_stop` — `message_delta` reporting a reason is not itself
     /// the end of the stream.
     stop_reason: Option<StopReason>,
+    /// Held because the stop reason arrives after the block closes. Reported by the next
+    /// block to start, since only the last one can have been cut, or at `message_stop`. A
+    /// stream that ends without either drops it, as it drops a block still open.
+    unparsed: Option<UnparsedCall>,
     pending: VecDeque<Result<AgentEvent, ProviderError>>,
     ended: bool,
 }
@@ -128,50 +141,77 @@ impl<S> WireState<S> {
     /// [`ProviderError::StreamEndedUnexpectedly`].
     fn flush_open_blocks(&mut self) {
         for (index, block) in mem::take(&mut self.blocks) {
-            if let Some(event) = closed_block_event(index, block) {
-                self.pending.push_back(event);
+            self.close(index, block);
+        }
+    }
+
+    /// Queue what a block that just closed is worth.
+    ///
+    /// Nothing for an unsigned thinking block: its signature is what makes it replayable, so
+    /// passing one on would seed a caller's history with a block the next request is rejected
+    /// for. An empty signature counts as none.
+    fn close(&mut self, index: u32, block: OpenBlock) {
+        match block {
+            OpenBlock::ToolUse {
+                id,
+                name,
+                partial_json,
+            } => match tool_input(index, &partial_json) {
+                Ok(input) => {
+                    self.pending
+                        .push_back(Ok(AgentEvent::ToolCallRequested { id, name, input }));
+                }
+                Err(error) => {
+                    self.release_unparsed();
+                    self.unparsed = Some(UnparsedCall { id, name, error });
+                }
+            },
+            OpenBlock::Thinking { text, signature } => {
+                if let Some(signature) = signature.filter(|value| !value.is_empty()) {
+                    self.pending
+                        .push_back(Ok(AgentEvent::ThinkingBlock { text, signature }));
+                }
             }
+        }
+    }
+
+    /// Report a held call as malformed: something other than the output limit broke it.
+    fn release_unparsed(&mut self) {
+        if let Some(call) = self.unparsed.take() {
+            self.pending.push_back(Err(call.error));
+        }
+    }
+
+    /// Settle a held call at `message_stop`, the first point the stop reason is final.
+    fn settle_unparsed(&mut self) {
+        if self.stop_reason != Some(StopReason::MaxTokens) {
+            self.release_unparsed();
+        } else if let Some(UnparsedCall { id, name, .. }) = self.unparsed.take() {
+            self.pending.push_back(Ok(AgentEvent::ToolCallRequested {
+                id,
+                name,
+                input: empty_input(),
+            }));
         }
     }
 }
 
-/// What a block that just closed is worth, or `None` for one worth nothing.
-///
-/// An unsigned thinking block is the `None` case: its signature is what makes it
-/// replayable, so passing one on would seed a caller's history with a block the next
-/// request is rejected for. An empty signature counts as none.
-fn closed_block_event(index: u32, block: OpenBlock) -> Option<Result<AgentEvent, ProviderError>> {
-    match block {
-        OpenBlock::ToolUse {
-            id,
-            name,
-            partial_json,
-        } => Some(tool_call_event(index, id, name, &partial_json)),
-        OpenBlock::Thinking { text, signature } => Some(Ok(AgentEvent::ThinkingBlock {
-            text,
-            signature: signature.filter(|value| !value.is_empty())?,
-        })),
-    }
-}
-
-fn tool_call_event(
-    index: u32,
-    id: String,
-    name: String,
-    partial_json: &str,
-) -> Result<AgentEvent, ProviderError> {
+/// A closed `tool_use` block's arguments.
+fn tool_input(index: u32, partial_json: &str) -> Result<serde_json::Value, ProviderError> {
     // A tool call taking no arguments sends no `input_json_delta`, or one carrying
     // `""`, so an empty buffer means `{}` and not a parse failure. Reporting it as
     // malformed would leave a `Stop { ToolUse }` the caller cannot answer, and the API
     // rejects the next request for an unanswered `tool_use`.
-    let input = if partial_json.trim().is_empty() {
-        serde_json::Value::Object(serde_json::Map::new())
-    } else {
-        serde_json::from_str(partial_json).map_err(|source| ProviderError::MalformedEvent {
-            detail: format!("tool_use input for block {index}: {source}"),
-        })?
-    };
-    Ok(AgentEvent::ToolCallRequested { id, name, input })
+    if partial_json.trim().is_empty() {
+        return Ok(empty_input());
+    }
+    serde_json::from_str(partial_json).map_err(|source| ProviderError::MalformedEvent {
+        detail: format!("tool_use input for block {index}: {source}"),
+    })
+}
+
+fn empty_input() -> serde_json::Value {
+    serde_json::Value::Object(serde_json::Map::new())
 }
 
 async fn next_agent_event<S>(
@@ -232,6 +272,7 @@ where
                 index,
                 content_block,
             } => {
+                state.release_unparsed();
                 // An unaccumulated start still clears the index: a stream that reuses
                 // one without closing it — `tool_use` at 0, then `text` at 0 — would
                 // otherwise accumulate the text deltas into the abandoned tool call
@@ -307,10 +348,8 @@ where
                 RawDelta::Unknown => {}
             },
             RawStreamEvent::ContentBlockStop { index } => {
-                if let Some(block) = state.blocks.remove(&index)
-                    && let Some(event) = closed_block_event(index, block)
-                {
-                    state.pending.push_back(event);
+                if let Some(block) = state.blocks.remove(&index) {
+                    state.close(index, block);
                 }
             }
             RawStreamEvent::MessageDelta { delta, usage } => {
@@ -324,6 +363,7 @@ where
             RawStreamEvent::MessageStop => {
                 state.ended = true;
                 state.flush_open_blocks();
+                state.settle_unparsed();
                 state.push_usage();
                 // Always a `Stop`, even when no frame named a reason: the alternative
                 // is a stream that runs out, indistinguishable from a truncation.

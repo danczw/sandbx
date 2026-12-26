@@ -59,6 +59,10 @@ pub enum AgentEvent {
         data: String,
     },
     /// A tool call whose JSON input has fully arrived and parsed, once per call.
+    ///
+    /// Except the last block of a turn that stops at [`StopReason::MaxTokens`]: that call was
+    /// cut, and must not run. Its `input` is `{}` where the arguments did not parse, and
+    /// nothing in this event says so, since the reason arrives after it.
     ToolCallRequested {
         /// The vendor's call ID, to echo in the answering `tool_result` block.
         id: String,
@@ -100,7 +104,8 @@ pub enum StopReason {
     EndTurn,
     /// The model wants a tool run (`tool_use`); answer with `tool_result` blocks.
     ToolUse,
-    /// The reply was cut off at `max_tokens`, mid-thought.
+    /// The reply was cut off at `max_tokens`, mid-thought or mid-call; see
+    /// [`AgentEvent::ToolCallRequested`].
     MaxTokens,
     /// A caller-supplied stop sequence was produced (`stop_sequence`).
     StopSequence,
