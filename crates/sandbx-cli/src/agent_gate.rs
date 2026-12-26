@@ -1,5 +1,6 @@
-//! Which calls may run: the tools this run approved and its agent lists, what the operator has consented to so
-//! far, what the model is told about the rest, and the one line per call an operator reads.
+//! Which calls may run: the tools this run approved and its agent lists, what the operator
+//! has consented to so far, what the model is told about the rest, and the one line per call
+//! an operator reads.
 //!
 //! The report is here and not in `agent_render.rs` because only the gate knows what
 //! became of a call.
