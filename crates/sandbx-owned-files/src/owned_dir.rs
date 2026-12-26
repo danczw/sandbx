@@ -1,13 +1,15 @@
 //! Opening what sandbx owns, and the one way a mode is read, which refuses a foreign
 //! owner on the way.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io;
 use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use nix::dir::Dir;
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
 use nix::sys::stat::Mode;
@@ -106,6 +108,26 @@ impl OwnedDir {
         nix::fcntl::openat(&self.directory, name, flags, mode)
             .map(File::from)
             .map_err(|errno| opening(&path, errno.into()))
+    }
+
+    /// The name of everything in it but `.` and `..`, in no order.
+    ///
+    /// By descriptor, as [`OwnedDir::file`] opens, so what is listed is what was checked. `.`
+    /// reopened and not the descriptor duplicated, a duplicate sharing one read position.
+    pub fn names(&self) -> Result<Vec<OsString>, OwnedFileError> {
+        let io = |errno: Errno| OwnedFileError::Io {
+            path: self.path.clone(),
+            source: errno.into(),
+        };
+        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+
+        Dir::openat(&self.directory, ".", flags, Mode::empty())
+            .map_err(io)?
+            .into_iter()
+            .map(|entry| entry.map(|entry| OsStr::from_bytes(entry.file_name().to_bytes()).into()))
+            .filter(|name| !matches!(name, Ok(name) if name == "." || name == ".."))
+            .collect::<Result<_, _>>()
+            .map_err(io)
     }
 
     /// Its permission bits, read from the descriptor held.

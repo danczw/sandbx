@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-nix = { version = "0.31.3", default-features = false, features = ["fs", "user"] }
+nix = { version = "0.31.3", default-features = false, features = ["dir", "fs", "user"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

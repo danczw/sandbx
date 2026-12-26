@@ -206,6 +206,28 @@ fn a_directory_swapped_after_it_was_opened_is_not_read() {
     );
 }
 
+/// The same window for the listing, which twice over must also start from the top.
+#[test]
+fn a_directory_swapped_after_it_was_opened_is_not_listed() {
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("owned");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("checked"), "").unwrap();
+    let directory = OwnedDir::open(&path).unwrap();
+
+    fs::rename(&path, work.path().join("aside")).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("planted"), "").unwrap();
+
+    for pass in ["first", "second"] {
+        assert_eq!(
+            directory.names().unwrap(),
+            ["checked"],
+            "the {pass} listing is not of the directory that was checked"
+        );
+    }
+}
+
 #[test]
 fn a_symlinked_file_is_refused() {
     let work = tempfile::tempdir().unwrap();
