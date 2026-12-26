@@ -41,7 +41,7 @@ const DEFAULT_MODEL: &str = "claude-sonnet-5";
 
 /// The output ceiling for one round when `--max-tokens` is not given.
 ///
-/// Within the maximum of every current Claude model, and a bound on one runaway reply (#598).
+/// High enough for a long file in one call, and still a bound on a runaway reply (#598).
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
 
 /// How many of the newest messages a `--compact-at` cut aims to keep.

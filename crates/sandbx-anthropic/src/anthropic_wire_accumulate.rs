@@ -146,11 +146,9 @@ impl<S> WireState<S> {
         }
     }
 
-    /// Queue what a block that just closed is worth.
-    ///
-    /// Nothing for an unsigned thinking block: its signature is what makes it replayable, so
-    /// passing one on would seed a caller's history with a block the next request is rejected
-    /// for. An empty signature counts as none.
+    /// Queue or hold what a closed block is worth: nothing for an unsigned thinking block, whose
+    /// signature is what makes it replayable, so passing one on would seed a caller's history
+    /// with a block the next request is rejected for. An empty signature counts as none.
     fn close(&mut self, index: u32, block: OpenBlock) {
         match block {
             OpenBlock::ToolUse {
@@ -192,7 +190,6 @@ impl<S> WireState<S> {
     }
 }
 
-/// A closed `tool_use` block's arguments.
 fn tool_input(index: u32, partial_json: &str) -> Result<serde_json::Value, ProviderError> {
     // A tool call taking no arguments sends no `input_json_delta`, or one carrying
     // `""`, so an empty buffer means `{}` and not a parse failure. Reporting it as
