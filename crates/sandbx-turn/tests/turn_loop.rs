@@ -1203,57 +1203,55 @@ fn the_default_stream_bound_is_the_documented_one() {
     );
 }
 
-/// A round of `blocks` that the output limit cut.
-fn cut(mut blocks: Vec<AgentEvent>) -> Vec<AgentEvent> {
+/// A round of `blocks` ending on an `ls` call, `cut`, that the output limit cut.
+fn cut_after(mut blocks: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    blocks.push(AgentEvent::ToolCallCut {
+        id: "cut".to_string(),
+        name: "ls".to_string(),
+    });
     blocks.push(stop(StopReason::MaxTokens));
     blocks
 }
 
-/// Partial arguments and none both reach the loop as `{}`; the third is a cut whose input
-/// parses, which would write its file if it ran.
+/// With text before the call and without: a round holding nothing else is not an empty one.
 #[tokio::test]
 async fn a_call_cut_at_the_output_limit_never_runs() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("half.txt");
-    let whole = serde_json::json!({ "path": path.to_str().unwrap(), "content": "half" });
-    let ctx = ctx(SandboxPolicy::default().allow_write(vetted(root.path())));
-
-    for input in [serde_json::json!({}), whole] {
+    for before in [vec![text("looking")], Vec::new()] {
+        let blocks = before.len();
         let mut gate = Gate::new(|_| ApprovalDecision::Allow);
         let mut script = Script::new([
-            cut(vec![text("writing"), call("write", input.clone())]),
+            cut_after(before),
             vec![text("smaller, then"), stop(StopReason::EndTurn)],
         ]);
 
         let outcome = run_turn(
             async |r| script.open(r).await,
-            turn(&[], &[BuiltinTool::Write]),
-            &ctx,
+            turn(&[], &[BuiltinTool::Ls]),
+            &ctx(SandboxPolicy::default()),
             |_| {},
             &mut gate,
         )
         .await
         .unwrap();
 
-        assert_eq!(outcome.stop, TurnStop::Answered, "{input}");
-        assert!(gate.asked.is_empty(), "{input}: {:?}", gate.asked);
-        assert!(gate.settled.is_empty(), "{input}: {:?}", gate.settled);
-        assert!(!path.exists(), "{input}: the cut call wrote its file");
+        assert_eq!(outcome.stop, TurnStop::Answered, "{blocks} before");
+        assert!(gate.asked.is_empty(), "{blocks} before: {:?}", gate.asked);
+        assert!(gate.settled.is_empty(), "{blocks} before: it was settled");
 
         let [asked, answered] = &script.sent[1].messages[..] else {
-            panic!("{input}: not one round replayed: {:?}", script.sent[1]);
+            panic!("{blocks} before: not one round: {:?}", script.sent[1]);
         };
+        assert_eq!(asked.content.len(), blocks + 1, "{blocks} before");
         assert!(
             matches!(
-                &asked.content[..],
-                [ContentBlock::Text { .. }, ContentBlock::ToolUse { input, .. }]
-                    if *input == serde_json::json!({})
+                asked.content.last(),
+                Some(ContentBlock::ToolUse { input, .. }) if *input == serde_json::json!({})
             ),
-            "{input}: the call was not kept with an empty input: {asked:?}"
+            "{blocks} before: not kept with an empty input: {asked:?}"
         );
         let Answered { content, is_error } = result_of(&answered.content[0]);
-        assert_eq!(is_error, Some(true), "{input}: {content}");
-        assert!(content.contains("smaller steps"), "{input}: {content}");
+        assert_eq!(is_error, Some(true), "{blocks} before: {content}");
+        assert!(content.contains("smaller steps"), "{content}");
     }
 }
 
@@ -1266,10 +1264,7 @@ async fn a_whole_call_before_a_cut_one_runs() {
     let ctx = ctx(SandboxPolicy::default().allow_read(vetted(root.path())));
     let mut gate = Gate::new(|_| ApprovalDecision::Allow);
     let mut script = Script::new([
-        cut(vec![
-            call_id("whole", "ls", ls.clone()),
-            call_id("cut", "ls", ls),
-        ]),
+        cut_after(vec![call_id("whole", "ls", ls)]),
         vec![text("done"), stop(StopReason::EndTurn)],
     ]);
 
@@ -1304,7 +1299,7 @@ async fn a_whole_call_before_a_cut_one_runs() {
 /// again. The wide round cap is what makes the third cut, and not the cap, the end.
 #[tokio::test]
 async fn three_cut_rounds_in_a_row_end_the_turn() {
-    let cut_round = || cut(vec![call("ls", serde_json::json!({}))]);
+    let cut_round = || cut_after(Vec::new());
     let whole_round = || {
         vec![
             call("ls", serde_json::json!({ "path": "/nowhere" })),
@@ -1561,7 +1556,7 @@ async fn a_later_round_overwrites_an_earlier_cut() {
                 "ls",
                 serde_json::json!({ "path": root.path().to_str().unwrap() }),
             ),
-            // Cut part-way through asking, so the round that answers follows a cut one.
+            // Cut once the call had arrived, so the round that answers follows a cut one.
             stop(StopReason::MaxTokens),
         ],
         vec![text("one file"), stop(StopReason::EndTurn)],

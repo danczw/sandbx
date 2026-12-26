@@ -19,7 +19,7 @@ use sandbx_prompt::{
 use sandbx_provider::{EventStream, ProviderError};
 use sandbx_tools::{BuiltinTool, Cancel, ExecutionContext};
 
-use crate::accumulate::accumulate;
+use crate::accumulate::{CutCall, accumulate};
 use crate::tools::{Answers, answer_calls, cut_short, definition};
 use crate::{TurnError, TurnFailure};
 
@@ -111,9 +111,9 @@ pub struct TurnOutcome {
 
     /// Why the turn's last round ended, or `None` if no round completed.
     ///
-    /// The provider's word. Re-entry keys off the presence of tool calls and not off this,
-    /// which decides only whether the round's last call was cut. Orthogonal to
-    /// [`stop`](Self::stop) — a turn that ran out of rounds has a last round too.
+    /// The provider's word, reported and not acted on: re-entry keys off the presence of
+    /// tool calls. Orthogonal to [`stop`](Self::stop) — a turn that ran out of rounds has
+    /// a last round too.
     pub round_stop: Option<StopReason>,
 
     /// What the stop did to each call it found started and not settled, in the order the model
@@ -262,10 +262,8 @@ const MAX_CUT_ROUNDS: usize = 3;
 /// renderer's increments and the replayable form. Re-entry keys off the *presence* of tool
 /// calls, never `StopReason::ToolUse`, which is nullable on the wire.
 ///
-/// A round that stops at [`StopReason::MaxTokens`] on a tool call was cut inside it. That call
-/// is answered as not run and never reaches `gate`, even where its input parses, nothing
-/// saying the model was done with it. Three such rounds in a row end the turn as
-/// [`TurnStop::OutputLimit`].
+/// An [`AgentEvent::ToolCallCut`] is answered as not run and never reaches `gate`. Three rounds
+/// in a row that end on one end the turn as [`TurnStop::OutputLimit`].
 ///
 /// Reasoning blocks live for the length of one turn: a round replays the ones before it, which
 /// the provider requires inside a tool-use turn, and a deepening cut drops what was already
@@ -439,7 +437,7 @@ where
 
         // Reasoning doesn't count: stripped on the way out, so a round producing only that
         // leaves an empty content array the API rejects.
-        if !round.blocks.iter().any(|block| !block.is_thinking()) {
+        if round.cut_call.is_none() && round.blocks.iter().all(ContentBlock::is_thinking) {
             // Unless a `tool_result` is waiting to be answered; see `EndedMidToolUse`.
             if matches!(produced.last(), Some(last) if matches!(last.role, Role::User)) {
                 return Err(failed(
@@ -452,12 +450,6 @@ where
 
             return Ok(outcome(produced, usage, cut, TurnStop::Answered, last_stop));
         }
-
-        // Out of the round while its calls are answered, so nothing below can run it.
-        let cut_call = match last_stop {
-            Some(StopReason::MaxTokens) => take_last_call(&mut round.blocks),
-            _ => None,
-        };
 
         // Before pushing: answering borrows `round.blocks`, pushing moves them.
         let answered = answer_calls(
@@ -475,13 +467,12 @@ where
             stopped_calls,
         } = answers;
 
-        if let Some((id, name)) = cut_call {
+        if let Some(CutCall { id, name }) = round.cut_call {
             cut_rounds += 1;
             // Last in both, the order asked; and before any exit below, a `tool_use` with no
             // `tool_result` being a transcript no provider takes back.
             results.push(cut_short(&id));
-            // `{}` whatever arrived: a replayed call has to be an object, and half of one would
-            // read as what the model asked for.
+            // `{}` because a replayed call's input has to be an object.
             round.blocks.push(ContentBlock::ToolUse {
                 id,
                 name,
@@ -602,18 +593,6 @@ async fn unless_cancelling<T>(
             (work.await, true)
         }
         Either::Right((done, _)) => (done, false),
-    }
-}
-
-/// Remove the tool call `blocks` ends on, handing back its id and name.
-fn take_last_call(blocks: &mut Vec<ContentBlock>) -> Option<(String, String)> {
-    match blocks.pop() {
-        Some(ContentBlock::ToolUse { id, name, .. }) => Some((id, name)),
-        Some(other) => {
-            blocks.push(other);
-            None
-        }
-        None => None,
     }
 }
 

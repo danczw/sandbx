@@ -16,8 +16,17 @@ use crate::TurnError;
 /// What one round of streaming came to.
 pub(crate) struct Round {
     pub(crate) blocks: Vec<ContentBlock>,
+    /// The call the output limit cut, which came after every block in `blocks`. Kept out of
+    /// them so that nothing walking them can run it.
+    pub(crate) cut_call: Option<CutCall>,
     pub(crate) usage: Option<PromptUsage>,
     pub(crate) reason: StopReason,
+}
+
+/// A call that never finished arriving.
+pub(crate) struct CutCall {
+    pub(crate) id: String,
+    pub(crate) name: String,
 }
 
 /// Drain one stream into the content blocks it describes, keeping its token counts.
@@ -37,6 +46,7 @@ where
     let mut blocks = Vec::new();
     let mut pending = String::new();
     let mut usage = None;
+    let mut cut_call = None;
 
     while let Some(event) = stream.next().await {
         let event = event.map_err(TurnError::Provider)?;
@@ -49,6 +59,10 @@ where
                 // text introducing a call precedes it.
                 flush(&mut pending, &mut blocks);
                 blocks.push(ContentBlock::ToolUse { id, name, input });
+            }
+            AgentEvent::ToolCallCut { id, name } => {
+                flush(&mut pending, &mut blocks);
+                cut_call = Some(CutCall { id, name });
             }
             // Each flushed before its own block, for `ToolCallRequested`'s reason.
             AgentEvent::ThinkingBlock { text, signature } => {
@@ -76,6 +90,7 @@ where
                 flush(&mut pending, &mut blocks);
                 return Ok(Round {
                     blocks,
+                    cut_call,
                     usage,
                     reason,
                 });

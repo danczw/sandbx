@@ -11,6 +11,9 @@ pub sandbx_event::AgentEvent::Thinking::delta: alloc::string::String
 pub sandbx_event::AgentEvent::ThinkingBlock
 pub sandbx_event::AgentEvent::ThinkingBlock::signature: alloc::string::String
 pub sandbx_event::AgentEvent::ThinkingBlock::text: alloc::string::String
+pub sandbx_event::AgentEvent::ToolCallCut
+pub sandbx_event::AgentEvent::ToolCallCut::id: alloc::string::String
+pub sandbx_event::AgentEvent::ToolCallCut::name: alloc::string::String
 pub sandbx_event::AgentEvent::ToolCallRequested
 pub sandbx_event::AgentEvent::ToolCallRequested::id: alloc::string::String
 pub sandbx_event::AgentEvent::ToolCallRequested::input: serde_json::value::Value

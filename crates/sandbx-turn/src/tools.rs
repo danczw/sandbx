@@ -421,8 +421,9 @@ pub(crate) struct Answers {
 
 /// A call the reply's output limit cut, never put to the gate or run.
 const CUT_AT_OUTPUT_LIMIT: &str = "not run: the reply reached its output limit before this \
-                                   call was complete, so its arguments were lost; do the work \
-                                   in smaller steps, such as writing a long file in parts";
+                                   call was complete; do the work in smaller steps. For a long \
+                                   file, `write` the first part and extend it with `edit`: a \
+                                   second `write` replaces the whole file";
 
 // What a stopped round stores in place of a call's own result. Fixed text and never a
 // path, a command or a tool's output: a resume sends these to the provider, and the
