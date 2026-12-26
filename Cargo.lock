@@ -1645,6 +1645,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sandbx-agent-files"
+version = "0.1.0-alpha.29"
+dependencies = [
+ "nix",
+ "sandbx-owned-files",
+ "sandbx-session-paths",
+ "sandbx-tools",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "sandbx-anthropic"
 version = "0.1.0-alpha.29"
 dependencies = [
