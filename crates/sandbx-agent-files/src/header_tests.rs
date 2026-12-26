@@ -39,11 +39,11 @@ fn every_key_and_the_prompt_are_read() {
 
 #[test]
 fn a_file_without_a_header_is_all_prompt() {
-    let read = agent("You review.\n+++\nnot a header\n");
+    let read = agent("You review.\n\n---\n\nUse +++ to mark an addition.\n");
 
     assert_eq!(
         read.prompt.as_deref(),
-        Some("You review.\n+++\nnot a header")
+        Some("You review.\n\n---\n\nUse +++ to mark an addition.")
     );
     assert_eq!(read.tools, None, "nothing was listed, so nothing narrows");
 }
@@ -89,6 +89,17 @@ fn a_near_miss_of_the_delimiter_is_refused() {
     }
     // The positive: a Markdown list may start with one.
     assert!(agent("+ item\n").prompt.is_some());
+}
+
+/// The first forgot the opening line and the second put a title above it.
+#[test]
+fn a_header_that_does_not_come_first_is_refused() {
+    for text in [
+        "tools = [\"read\"]\n+++\nYou review.",
+        "# Review\n+++\ntools = [\"read\"]\n+++\nYou review.",
+    ] {
+        assert_eq!(problem(text), Problem::Unopened, "{text:?}");
+    }
 }
 
 #[test]

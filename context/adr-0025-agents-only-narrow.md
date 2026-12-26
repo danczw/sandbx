@@ -31,9 +31,9 @@ from the working directory. The directory is one of the paths no grant may reach
 
 **A file that is not understood is refused, and never read as something
 wider.** Dropping a header would drop its `tools` with it, and an agent without
-`tools` has every tool the run offers. So a header that is not closed, a first
-line that nearly is `+++`, a `---` header and an unknown key all stop the run
-and name the file.
+`tools` has every tool the run offers. So a header that is not closed or does not come
+first, a first line that nearly is `+++`, a `---` header and an unknown key all
+stop the run and name the file.
 
 **The gate enforces the list, and the request does not.** All seven tools stay
 in the request, since the API wants the definition of any call it replays. One
@@ -56,8 +56,9 @@ harness's privileges.
   `cp` moves to the config home.
 - **Leave the tools an agent does not list out of the request.** A resumed
   session that called one is then refused by the API.
-- **Follow a symbolic link to an agent file**, for a dotfile repository. The
-  target can lie inside a grant, where a tool could rewrite it. A link above the
+- **Accept a link to an agent file**, for a dotfile repository. A symbolic
+  link's target and a hard link's other name can lie inside a grant, where a
+  tool could rewrite the file, so both are refused. A symbolic link above the
   directory, `~/.config` itself, is followed.
 - **YAML between `---` lines, as other tools have it.** It costs a second
   parser, and the files could not be shared: required keys, tool names and model
@@ -69,6 +70,8 @@ harness's privileges.
 - An agent that lists `bash` still needs `--allow-tool bash` on each run.
 - The list bounds which tools the model reaches, not what an approved one does.
   `bash` can read a file whether or not the agent lists `read`.
+- An agent kept in a dotfile repository is copied into place, not linked.
+- A prompt cannot hold a line that is `+++` alone unless the file has a header.
 - A project's agents have to be copied to the config home by hand.
 - A file sandbx refuses stops `tui`, which reads them all. `agent-run` reads the
   one it is told to, so a broken file costs a script nothing.
@@ -84,5 +87,6 @@ harness's privileges.
   `a_grant_reaching_the_agent_files_is_refused` in `tests/cwd_policy.rs`.
 - The refusals, in `sandbx-agent-files`: `tests/load.rs` for the file and
   `header_tests.rs` for its header, where
-  `a_near_miss_of_the_delimiter_is_refused` and
+  `a_near_miss_of_the_delimiter_is_refused`,
+  `a_header_that_does_not_come_first_is_refused` and
   `an_editors_additions_do_not_hide_a_header` hold the third rule.

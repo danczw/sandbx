@@ -335,8 +335,8 @@ Every key is optional, and so is the header. An agent can only narrow a run: a
 tool runs if the agent lists it *and* the run offers it, so one listing `bash`
 still needs `--allow-tool bash`. Without `tools` it has every tool the run
 offers; with an empty list it has none. A file with an unknown key, one another
-user can write, and a symbolic link are refused, and none is ever read from the
-directory you run in.
+user can write, and a symbolic or hard link are refused, and none is ever read
+from the directory you run in.
 
 One question, one answer, then the process ends. `sandbx tui` takes the same
 flags and draws that turn on a screen instead of streaming it, with the

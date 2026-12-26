@@ -125,9 +125,10 @@ outright; the x32 ABI is refused wholesale.
   bash`, and an empty list runs nothing, reads included. No key names a path,
   the network or the environment. Files are read from
   `$XDG_CONFIG_HOME/sandbx/agents`, else `~/.config/sandbx/agents`, never from
-  the working directory, once and before the first request. A file sandbx cannot
-  parse, one another user can write or owns, and a symbolic link are refused,
-  and so is the directory on the last two counts
+  the working directory, once and before the first request. Refused: a file
+  sandbx cannot parse, one another user can write or owns, one with a second
+  hard link, a symbolic link, and a directory that is a symbolic link or that
+  another user can write or owns
   ([ADR-0025](context/adr-0025-agents-only-narrow.md)).
 - **The path a grant was vetted as is the path the kernel is told about.** Each
   grant carries the `(dev, ino)` the harness vetted. The helper refuses the run
