@@ -35,8 +35,8 @@ pub(crate) fn parse(name: AgentName, text: &str) -> Result<Agent, Problem> {
 ///
 /// A file with a delimiter that does not start with one is refused and never read as prompt,
 /// and so is a first line that only resembles one: the header would become prose, and an
-/// agent that lost its `tools` can use every tool.
-/// A byte order mark and blank lines ahead of a delimiter are passed over for that reason.
+/// agent that lost its `tools` can use every tool. A byte order mark and blank lines ahead of
+/// a delimiter are passed over for that reason.
 fn split(text: &str) -> Result<(Table, &str), Problem> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let blank = text.len() - text.trim_start().len();

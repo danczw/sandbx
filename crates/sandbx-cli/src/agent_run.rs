@@ -280,9 +280,9 @@ impl AgentRun {
     ///
     /// # Errors
     ///
-    /// [`AgentError::EmptyPrompt`], [`AgentError::Policy`] and [`AgentError::Provider`]
-    /// all land before any request goes out, and so does [`AgentError::AgentFile`]. A tool the policy refuses is not an error
-    /// ([`AgentError`] says why).
+    /// [`AgentError::EmptyPrompt`], [`AgentError::AgentFile`], [`AgentError::Policy`] and
+    /// [`AgentError::Provider`] all land before any request goes out. A tool the policy
+    /// refuses is not an error ([`AgentError`] says why).
     pub async fn execute(&self) -> Result<i32, AgentError> {
         let prompt = self.to_prompt();
         // The API rejects an empty text block with a 400, so letting it through buys a

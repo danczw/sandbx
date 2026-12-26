@@ -17,7 +17,6 @@ fn tools(argv: &[&str]) -> ToolSet {
     }
 }
 
-/// An agent called `review`, listing `tools`.
 fn agent(tools: Option<&[BuiltinTool]>) -> Agent {
     Agent {
         name: "review".parse().expect("a valid name"),

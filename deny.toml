@@ -277,8 +277,9 @@ wrappers = ["sandbx-cli", "sandbx-session-bridge", "sandbx-session-store"]
 name = "sandbx-session-paths"
 # No parent inherits this through `sandbx-session-store`, which has no edge here:
 # `sandbx-grants` names both directories to refuse a grant covering either,
-# `sandbx-agent-files` names `agents_directory` to read from it (#605), and `sandbx-session-bridge` names it to build the store from the environment
-# `Conversation::open` is handed. `sandbx-cli` is absent: its tests open a `SessionStore`
+# `sandbx-agent-files` names `agents_directory` to read from it (#605), and
+# `sandbx-session-bridge` names `sessions_directory` to build the store from the
+# environment `Conversation::open` is handed. `sandbx-cli` is absent: its tests open a `SessionStore`
 # at a directory they spell out, never this (#361).
 wrappers = ["sandbx-agent-files", "sandbx-grants", "sandbx-session-bridge"]
 
