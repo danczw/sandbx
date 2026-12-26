@@ -82,7 +82,13 @@ pub(super) fn of(
             Some(code)
         }
         (TurnStop::RoundLimit { .. }, None)
-        | (TurnStop::Answered | TurnStop::GateAborted | TurnStop::Interrupted, _) => None,
+        | (
+            TurnStop::Answered
+            | TurnStop::OutputLimit { .. }
+            | TurnStop::GateAborted
+            | TurnStop::Interrupted,
+            _,
+        ) => None,
     };
 
     let code = match (outcome.stop, unfinished) {
@@ -110,6 +116,15 @@ pub(super) fn of(
             }
             said.push(line);
             code
+        }
+        (TurnStop::OutputLimit { rounds }, _) => {
+            said.push(format!(
+                "sandbx: `--max-tokens` cut a tool call short in {} in a row, so the turn ends \
+                 without an answer and none of those calls ran; raising it would let a longer \
+                 call through",
+                counted(rounds)
+            ));
+            INCOMPLETE
         }
         (TurnStop::Answered | TurnStop::RoundLimit { .. }, Some(Unfinished::Summarised(n))) => {
             said.push(format!(
@@ -147,10 +162,13 @@ pub(super) fn of(
     // Off the outcome's round, not the stream's: on `Discarded` that is the first turn's,
     // the wrap-up round's text not being an answer. Whatever the stop was: the round
     // carrying the reply can be cut on its own, which must not exit 0. But not of a turn
-    // stopped mid-way: there it can be an earlier round's, and no answer was cut.
+    // stopped mid-way: there it can be an earlier round's, and no answer was cut. Nor of one
+    // the limit itself ended, whose line has named it.
     let code = if outcome.round_stop == Some(StopReason::MaxTokens)
-        && outcome.stop != TurnStop::Interrupted
-    {
+        && !matches!(
+            outcome.stop,
+            TurnStop::Interrupted | TurnStop::OutputLimit { .. }
+        ) {
         said.push(
             "sandbx: the answer stops at `--max-tokens`, mid-sentence and not at the \
              model's own end of turn"
@@ -234,8 +252,9 @@ fn fates(calls: &[StoppedCall]) -> Vec<String> {
 /// the wrap-up round's or `stopped` says the terminal went away, which `stop` cannot.
 ///
 /// Exhaustive on all three, so a new kind of answer after the cap has to be given a stop
-/// here rather than falling through to a whole turn. A stopped wrap-up round is stored as
-/// the cap, the turn kept being the one before it.
+/// here rather than falling through to a whole turn. A turn the output limit ended is stored
+/// as failed, that record already meaning rounds kept with every call answered. A stopped
+/// wrap-up round is stored as the cap, the turn kept being the one before it.
 fn stored(stop: TurnStop, stopped: Option<Stopped>, unfinished: Option<Unfinished>) -> StoredStop {
     match (stop, unfinished) {
         (TurnStop::Answered, Some(Unfinished::Summarised(_))) => StoredStop::Summarised,
@@ -243,6 +262,7 @@ fn stored(stop: TurnStop, stopped: Option<Stopped>, unfinished: Option<Unfinishe
             StoredStop::Answered
         }
         (TurnStop::RoundLimit { .. }, _) => StoredStop::RoundLimit,
+        (TurnStop::OutputLimit { .. }, _) => StoredStop::Failed,
         (TurnStop::GateAborted, _) => StoredStop::GateAborted,
         (TurnStop::Interrupted, _) => match stopped.unwrap_or(UNNAMED) {
             Stopped::Pressed => StoredStop::Interrupted,

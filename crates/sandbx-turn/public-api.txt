@@ -47,6 +47,8 @@ pub enum sandbx_turn::TurnStop
 pub sandbx_turn::TurnStop::Answered
 pub sandbx_turn::TurnStop::GateAborted
 pub sandbx_turn::TurnStop::Interrupted
+pub sandbx_turn::TurnStop::OutputLimit
+pub sandbx_turn::TurnStop::OutputLimit::rounds: usize
 pub sandbx_turn::TurnStop::RoundLimit
 pub sandbx_turn::TurnStop::RoundLimit::rounds: usize
 impl core::clone::Clone for sandbx_turn::TurnStop

@@ -419,6 +419,11 @@ pub(crate) struct Answers {
     pub(crate) stopped_calls: Vec<StoppedCall>,
 }
 
+/// A call the reply's output limit cut, never put to the gate or run.
+const CUT_AT_OUTPUT_LIMIT: &str = "not run: the reply reached its output limit before this \
+                                   call was complete, so its arguments were lost; do the work \
+                                   in smaller steps, such as writing a long file in parts";
+
 // What a stopped round stores in place of a call's own result. Fixed text and never a
 // path, a command or a tool's output: a resume sends these to the provider, and the
 // operator stopped before reading any of it.
@@ -452,6 +457,11 @@ fn told(fate: CallFate) -> &'static str {
         CallFate::Finished => FINISHED_AFTER_STOP,
         CallFate::Failed => ERRORED_AFTER_STOP,
     }
+}
+
+/// The answer to a call the output limit cut, which never reaches [`answer_calls`].
+pub(crate) fn cut_short(id: &str) -> ContentBlock {
+    refused(id, CUT_AT_OUTPUT_LIMIT.to_string())
 }
 
 fn refused(id: &str, content: String) -> ContentBlock {

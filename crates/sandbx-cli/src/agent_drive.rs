@@ -199,7 +199,13 @@ pub(super) async fn drive<F: Front>(
             }
             // A lost gate skips the wrap-up with no flag to ask: that round is exactly the
             // request there is no longer anyone to have asked for (#218).
-            TurnStop::Answered | TurnStop::GateAborted | TurnStop::Interrupted => {
+            //
+            // Nor does a turn the output limit kept cutting get one: the model was told three
+            // times and ran into it each time.
+            TurnStop::Answered
+            | TurnStop::OutputLimit { .. }
+            | TurnStop::GateAborted
+            | TurnStop::Interrupted => {
                 let ending = ending::of(&first, seen, None);
                 (first, ending)
             }

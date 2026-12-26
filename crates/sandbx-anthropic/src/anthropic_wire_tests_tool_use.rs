@@ -166,3 +166,122 @@ async fn unparseable_json_is_a_malformed_event_not_a_panic() {
     // turn: the `message_stop` behind it still arrives.
     assert!(matches!(out[1], Ok(AgentEvent::Stop { .. })));
 }
+
+/// A tool call at `index` whose arguments stop part-way.
+fn half_a_call(index: u32) -> Vec<Result<String, ProviderError>> {
+    vec![
+        raw(&format!(
+            r#"{{"type":"content_block_start","index":{index},"content_block":{{"type":"tool_use","id":"toolu_X","name":"write"}}}}"#
+        )),
+        raw(&format!(
+            r#"{{"type":"content_block_delta","index":{index},"delta":{{"type":"input_json_delta","partial_json":"{{\"content\":\"hal"}}}}"#
+        )),
+    ]
+}
+
+fn block_stop(index: u32) -> Result<String, ProviderError> {
+    raw(&format!(
+        r#"{{"type":"content_block_stop","index":{index}}}"#
+    ))
+}
+
+fn ends_at(reason: &str) -> Vec<Result<String, ProviderError>> {
+    vec![
+        raw(&format!(
+            r#"{{"type":"message_delta","delta":{{"stop_reason":"{reason}"}},"usage":{{"output_tokens":8}}}}"#
+        )),
+        raw(r#"{"type":"message_stop"}"#),
+    ]
+}
+
+/// The turn loop answers the cut call, so it has to arrive as one. With its
+/// `content_block_stop` and without: a cut can lose that frame too.
+#[tokio::test]
+async fn a_call_cut_at_max_tokens_arrives_empty() {
+    for closing in [vec![block_stop(0)], Vec::new()] {
+        let closed = !closing.is_empty();
+        let out = ok_events(
+            [half_a_call(0), closing, ends_at("max_tokens")]
+                .into_iter()
+                .flatten()
+                .collect(),
+        )
+        .await;
+
+        assert_eq!(
+            out.first(),
+            Some(&AgentEvent::ToolCallRequested {
+                id: "toolu_X".to_string(),
+                name: "write".to_string(),
+                input: serde_json::json!({}),
+            }),
+            "closed: {closed}"
+        );
+        assert_eq!(
+            out.last(),
+            Some(&stop(StopReason::MaxTokens)),
+            "closed: {closed}"
+        );
+    }
+}
+
+/// Only the output limit excuses half an input.
+#[tokio::test]
+async fn half_an_input_under_another_reason_fails() {
+    for reason in ["tool_use", "end_turn", "model_context_window_exceeded"] {
+        let out = events(
+            [half_a_call(0), vec![block_stop(0)], ends_at(reason)]
+                .into_iter()
+                .flatten()
+                .collect(),
+        )
+        .await;
+
+        assert!(
+            matches!(out[0], Err(ProviderError::MalformedEvent { .. })),
+            "{reason}: {out:?}"
+        );
+    }
+}
+
+/// The limit cuts the last block, so a broken one with a block behind it was broken by
+/// something else.
+#[tokio::test]
+async fn half_an_input_before_another_block_fails() {
+    let next = raw(
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+    );
+    let out = events(
+        [
+            half_a_call(0),
+            vec![block_stop(0), next, block_stop(1)],
+            ends_at("max_tokens"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    )
+    .await;
+
+    assert!(
+        matches!(out[0], Err(ProviderError::MalformedEvent { .. })),
+        "{out:?}"
+    );
+}
+
+/// A stream that dies says that, not that the call it died in was malformed.
+#[tokio::test]
+async fn a_dead_stream_outranks_half_an_input() {
+    let out = events(
+        [half_a_call(0), vec![block_stop(0)]]
+            .into_iter()
+            .flatten()
+            .collect(),
+    )
+    .await;
+
+    assert!(
+        matches!(&out[..], [Err(ProviderError::StreamEndedUnexpectedly)]),
+        "{out:?}"
+    );
+}

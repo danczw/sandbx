@@ -82,7 +82,8 @@ pub struct Usage {
 /// cap, which would store a capped turn as a whole one; [`Summarised`](Self::Summarised) keeps it.
 /// `sandbx_turn`'s `Interrupted` is split by who stopped it, a hangup being a turn nobody
 /// watched (#271). And a turn that failed after a round's calls were answered is an `Err`
-/// there, stored here as [`Failed`](Self::Failed) so a resume knows what they did (#548).
+/// there, stored here as [`Failed`](Self::Failed) so a resume knows what they did (#548), as
+/// is its `OutputLimit` (#598).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnStop {

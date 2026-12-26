@@ -432,6 +432,34 @@ fn a_failed_turn_stores_its_answered_rounds() {
     );
 }
 
+/// A turn the output limit kept cutting exits 2 as any bound does, naming the flag, and is
+/// asked for no summary: a fourth request would find the script empty.
+#[test]
+fn a_turn_cut_three_times_exits_as_a_bound() {
+    let args = agent_run(&["sandbx", "agent-run", "--", "go"]);
+    let cut = || Round::Streams(asking_for_ls(StopReason::MaxTokens));
+
+    let (record, driven, sessions) = recorded(&args, vec![cut(), cut(), cut()]);
+
+    assert_eq!(driven.code.expect("not a failure"), 2, "{:?}", record.said);
+    assert_eq!(driven.sent.len(), 3, "no wrap-up round is asked for");
+    let [line] = &record.said[..] else {
+        panic!("not one line: {:?}", record.said)
+    };
+    assert!(line.contains("`--max-tokens`"), "{line}");
+
+    let kept = sessions
+        .store
+        .resume(&only_session(&sessions.store))
+        .expect("a resumable turn");
+    assert_eq!(
+        kept.messages().len(),
+        7,
+        "the prompt, then three rounds and their answers"
+    );
+    assert_eq!(kept.last_stop(), Some(StoredStop::Failed));
+}
+
 /// A stop in the wrap-up round keeps the turn as the cap left it (#232), says so ahead of
 /// the cap's own line, and keeps the stop's code: the cap's 2 must not lower a hangup's 3.
 #[test]

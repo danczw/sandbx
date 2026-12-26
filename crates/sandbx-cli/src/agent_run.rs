@@ -40,7 +40,9 @@ use super::render::Render;
 const DEFAULT_MODEL: &str = "claude-sonnet-5";
 
 /// The output ceiling for one round when `--max-tokens` is not given.
-const DEFAULT_MAX_TOKENS: u32 = 4096;
+///
+/// Within the maximum of every current Claude model, and a bound on one runaway reply (#598).
+const DEFAULT_MAX_TOKENS: u32 = 64_000;
 
 /// How many of the newest messages a `--compact-at` cut aims to keep.
 ///
@@ -60,8 +62,10 @@ pub struct AgentRun {
 
     /// Cap the tokens the model may produce in one round.
     ///
-    /// Bounds the answer, not the prompt. A round cut at the cap stops mid-sentence, and
-    /// stderr says so when it is the turn's last round.
+    /// Bounds the answer, reasoning included, not the prompt. A round cut at the cap stops
+    /// mid-sentence, and stderr says so when it is the turn's last round. A tool call it cuts
+    /// does not run, and the model is asked for smaller steps; three such rounds in a row end
+    /// the turn.
     #[arg(long = "max-tokens", value_name = "N", default_value_t = DEFAULT_MAX_TOKENS)]
     max_tokens: u32,
 
