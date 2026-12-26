@@ -52,12 +52,19 @@ pub enum Problem {
     ReservedName,
     /// It is a directory, a pipe or a device.
     NotAFile,
+    /// It has another hard link, which a grant can reach and nothing here can see.
+    HardLinked {
+        /// How many names it has.
+        links: u64,
+    },
     /// It is not UTF-8.
     NotText,
     /// Its header is between `---` lines, which other tools use for YAML.
     YamlHeader,
     /// Its first line is close to `+++` and is not it.
     Delimiter,
+    /// It has a `+++` line and does not start with one.
+    Unopened,
     /// Its header is never closed.
     Unclosed,
     /// Its header is not TOML.
@@ -122,6 +129,11 @@ impl fmt::Display for Problem {
                 write!(f, "`default` is the agent that answers when none is named")
             }
             Self::NotAFile => write!(f, "it is not a regular file"),
+            Self::HardLinked { links } => write!(
+                f,
+                "it has {links} hard links, and a tool that can write another of them would \
+                 write this one; keep a copy here instead"
+            ),
             Self::NotText => write!(f, "it is not UTF-8"),
             Self::YamlHeader => write!(
                 f,
@@ -130,6 +142,11 @@ impl fmt::Display for Problem {
             Self::Delimiter => write!(
                 f,
                 "its first line is neither prompt nor `+++` alone, which opens a header"
+            ),
+            Self::Unopened => write!(
+                f,
+                "it has a `+++` line and does not start with one, so what is above it would \
+                 be read as prompt and not as a header"
             ),
             Self::Unclosed => write!(f, "its header is never closed by a second `+++` line"),
             Self::Syntax { line, detail } => write!(f, "line {line}: {detail}"),

@@ -26,6 +26,8 @@ impl !core::panic::unwind_safe::RefUnwindSafe for sandbx_agent_files::AgentFileE
 impl !core::panic::unwind_safe::UnwindSafe for sandbx_agent_files::AgentFileError
 pub enum sandbx_agent_files::Problem
 pub sandbx_agent_files::Problem::Delimiter
+pub sandbx_agent_files::Problem::HardLinked
+pub sandbx_agent_files::Problem::HardLinked::links: u64
 pub sandbx_agent_files::Problem::Name(sandbx_agent_files::InvalidAgentName)
 pub sandbx_agent_files::Problem::NotAFile
 pub sandbx_agent_files::Problem::NotText
@@ -38,6 +40,7 @@ pub sandbx_agent_files::Problem::UnknownKey
 pub sandbx_agent_files::Problem::UnknownKey::key: alloc::string::String
 pub sandbx_agent_files::Problem::UnknownTool
 pub sandbx_agent_files::Problem::UnknownTool::tool: alloc::string::String
+pub sandbx_agent_files::Problem::Unopened
 pub sandbx_agent_files::Problem::WrongType
 pub sandbx_agent_files::Problem::WrongType::expected: &'static str
 pub sandbx_agent_files::Problem::WrongType::key: &'static str

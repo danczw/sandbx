@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use nix::fcntl::OFlag;
@@ -126,8 +127,14 @@ fn read(directory: &OwnedDir, at: &Path, name: &AgentName) -> Result<Agent, Agen
                 AgentFileError::Owned(error)
             }
         })?;
-    if !file.metadata().map_err(io)?.is_file() {
+    let metadata = file.metadata().map_err(io)?;
+    if !metadata.is_file() {
         return Err(invalid(Problem::NotAFile));
+    }
+    // A link elsewhere can lie inside a grant, which only sees the names it is given.
+    if metadata.nlink() > 1 {
+        let links = metadata.nlink();
+        return Err(invalid(Problem::HardLinked { links }));
     }
     refuse_writable(&path, mode_of(&file, &path).map_err(AgentFileError::Owned)?)?;
 

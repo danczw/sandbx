@@ -309,6 +309,22 @@ fn a_symlinked_file_is_refused() {
     ));
 }
 
+/// What a refused symbolic link sends an operator to next, and as writable through a grant.
+#[test]
+fn a_hard_linked_file_is_refused() {
+    let config = config();
+    let path = config.write("review.md", "Go.");
+    fs::hard_link(&path, config.home.path().join("in-a-project.md")).unwrap();
+
+    assert!(matches!(
+        config.refusal(&path),
+        AgentFileError::Invalid {
+            problem: Problem::HardLinked { links: 2 },
+            ..
+        }
+    ));
+}
+
 #[test]
 fn a_symlinked_directory_is_refused() {
     let config = config();
