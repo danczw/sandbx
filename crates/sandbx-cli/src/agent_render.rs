@@ -165,6 +165,7 @@ impl<W: Write, E: Write> Render<W, E> {
             // The two reasoning blocks are the replayable form of what the deltas above
             // already showed, and carry a signature nothing here may write.
             AgentEvent::ToolCallRequested { .. }
+            | AgentEvent::ToolCallCut { .. }
             | AgentEvent::ThinkingBlock { .. }
             | AgentEvent::RedactedThinking { .. }
             | AgentEvent::Usage { .. } => {}

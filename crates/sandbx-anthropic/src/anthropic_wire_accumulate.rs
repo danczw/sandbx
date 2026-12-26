@@ -56,7 +56,7 @@ pub(crate) fn event_stream(
             blocks: BTreeMap::new(),
             usage: RawUsage::default(),
             stop_reason: None,
-            unparsed: None,
+            held: None,
             pending: VecDeque::new(),
             ended: false,
         },
@@ -64,12 +64,12 @@ pub(crate) fn event_stream(
     ))
 }
 
-/// A closed tool call whose input did not parse, held until the stream says whether the
-/// output limit cut it.
-struct UnparsedCall {
+/// A closed tool call, held until the stream says whether the output limit cut it.
+struct HeldCall {
     id: String,
     name: String,
-    error: ProviderError,
+    /// The arguments, or why they did not parse.
+    input: Result<serde_json::Value, ProviderError>,
 }
 
 struct WireState<S> {
@@ -83,10 +83,11 @@ struct WireState<S> {
     /// Held until `message_stop` — `message_delta` reporting a reason is not itself
     /// the end of the stream.
     stop_reason: Option<StopReason>,
-    /// Held because the stop reason arrives after the block closes. Reported by the next
-    /// block to start, since only the last one can have been cut, or at `message_stop`. A
-    /// stream that ends without either drops it, as it drops a block still open.
-    unparsed: Option<UnparsedCall>,
+    /// Held because the stop reason arrives after the block closes. The next content frame
+    /// releases it, belonging to a later block when only the last can have been cut; else
+    /// `message_stop` settles it. A stream that ends without either drops it, as it drops a
+    /// block still open.
+    held: Option<HeldCall>,
     pending: VecDeque<Result<AgentEvent, ProviderError>>,
     ended: bool,
 }
@@ -156,16 +157,11 @@ impl<S> WireState<S> {
                 id,
                 name,
                 partial_json,
-            } => match tool_input(index, &partial_json) {
-                Ok(input) => {
-                    self.pending
-                        .push_back(Ok(AgentEvent::ToolCallRequested { id, name, input }));
-                }
-                Err(error) => {
-                    self.release_unparsed();
-                    self.unparsed = Some(UnparsedCall { id, name, error });
-                }
-            },
+            } => {
+                self.release_held();
+                let input = tool_input(index, &partial_json);
+                self.held = Some(HeldCall { id, name, input });
+            }
             OpenBlock::Thinking { text, signature } => {
                 if let Some(signature) = signature.filter(|value| !value.is_empty()) {
                     self.pending
@@ -175,23 +171,23 @@ impl<S> WireState<S> {
         }
     }
 
-    /// Report a held call as malformed: something other than the output limit broke it.
-    fn release_unparsed(&mut self) {
-        if let Some(call) = self.unparsed.take() {
-            self.pending.push_back(Err(call.error));
+    /// Queue a held call the output limit did not cut: malformed if its input did not parse.
+    fn release_held(&mut self) {
+        if let Some(HeldCall { id, name, input }) = self.held.take() {
+            self.pending
+                .push_back(input.map(|input| AgentEvent::ToolCallRequested { id, name, input }));
         }
     }
 
     /// Settle a held call at `message_stop`, the first point the stop reason is final.
-    fn settle_unparsed(&mut self) {
+    ///
+    /// Cut even where its input parsed or was empty: neither says the model was done with it.
+    fn settle_held(&mut self) {
         if self.stop_reason != Some(StopReason::MaxTokens) {
-            self.release_unparsed();
-        } else if let Some(UnparsedCall { id, name, .. }) = self.unparsed.take() {
-            self.pending.push_back(Ok(AgentEvent::ToolCallRequested {
-                id,
-                name,
-                input: empty_input(),
-            }));
+            self.release_held();
+        } else if let Some(HeldCall { id, name, .. }) = self.held.take() {
+            self.pending
+                .push_back(Ok(AgentEvent::ToolCallCut { id, name }));
         }
     }
 }
@@ -203,15 +199,11 @@ fn tool_input(index: u32, partial_json: &str) -> Result<serde_json::Value, Provi
     // malformed would leave a `Stop { ToolUse }` the caller cannot answer, and the API
     // rejects the next request for an unanswered `tool_use`.
     if partial_json.trim().is_empty() {
-        return Ok(empty_input());
+        return Ok(serde_json::Value::Object(serde_json::Map::new()));
     }
     serde_json::from_str(partial_json).map_err(|source| ProviderError::MalformedEvent {
         detail: format!("tool_use input for block {index}: {source}"),
     })
-}
-
-fn empty_input() -> serde_json::Value {
-    serde_json::Value::Object(serde_json::Map::new())
 }
 
 async fn next_agent_event<S>(
@@ -266,13 +258,21 @@ where
             }
         };
 
+        if matches!(
+            parsed,
+            RawStreamEvent::ContentBlockStart { .. }
+                | RawStreamEvent::ContentBlockDelta { .. }
+                | RawStreamEvent::ContentBlockStop { .. }
+        ) {
+            state.release_held();
+        }
+
         match parsed {
             RawStreamEvent::MessageStart { message } => state.usage.absorb(message.usage),
             RawStreamEvent::ContentBlockStart {
                 index,
                 content_block,
             } => {
-                state.release_unparsed();
                 // An unaccumulated start still clears the index: a stream that reuses
                 // one without closing it — `tool_use` at 0, then `text` at 0 — would
                 // otherwise accumulate the text deltas into the abandoned tool call
@@ -363,7 +363,7 @@ where
             RawStreamEvent::MessageStop => {
                 state.ended = true;
                 state.flush_open_blocks();
-                state.settle_unparsed();
+                state.settle_held();
                 state.push_usage();
                 // Always a `Stop`, even when no frame named a reason: the alternative
                 // is a stream that runs out, indistinguishable from a truncation.

@@ -123,6 +123,7 @@ impl Transcript {
             }
             AgentEvent::Thinking { .. }
             | AgentEvent::ToolCallRequested { .. }
+            | AgentEvent::ToolCallCut { .. }
             | AgentEvent::ThinkingBlock { .. }
             | AgentEvent::RedactedThinking { .. } => {}
         }

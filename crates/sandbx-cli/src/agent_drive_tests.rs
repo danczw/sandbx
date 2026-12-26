@@ -437,7 +437,15 @@ fn a_failed_turn_stores_its_answered_rounds() {
 #[test]
 fn a_turn_cut_three_times_exits_as_a_bound() {
     let args = agent_run(&["sandbx", "agent-run", "--", "go"]);
-    let cut = || Round::Streams(asking_for_ls(StopReason::MaxTokens));
+    let cut = || {
+        Round::Streams(vec![
+            AgentEvent::ToolCallCut {
+                id: "call_1".to_owned(),
+                name: "write".to_owned(),
+            },
+            stop(StopReason::MaxTokens),
+        ])
+    };
 
     let (record, driven, sessions) = recorded(&args, vec![cut(), cut(), cut()]);
 
