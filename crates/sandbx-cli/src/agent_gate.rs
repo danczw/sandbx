@@ -214,6 +214,12 @@ pub(super) fn line(call: Settled<'_>) -> String {
     format!("sandbx: {}", stripped(&report(call)))
 }
 
+/// [`line()`] for a call `--max-tokens` cut, which is never put to a gate and so never settles.
+pub(super) fn cut_line(name: &str) -> String {
+    let name = stripped(&printable(name));
+    format!("sandbx: {name} — not run: `--max-tokens` cut the call short")
+}
+
 /// The operator's account of one call, without the `sandbx: ` prefix.
 ///
 /// All five outcomes here, so a refused call cannot read as one that ran (#169). Under

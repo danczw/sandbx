@@ -13,6 +13,7 @@ use sandbx_screen::Reasoning;
 use sandbx_text::{invisible, line_separator};
 
 use super::Device;
+use super::gate::cut_line;
 use super::prompt::{Notes, account};
 use crate::AgentError;
 
@@ -159,13 +160,16 @@ impl<W: Write, E: Write> Render<W, E> {
                 // reasoning line.
                 self.end_thinking_line();
             }
+            AgentEvent::ToolCallCut { name, .. } => {
+                self.end_thinking_line();
+                self.note(&cut_line(name));
+            }
             // A call is reported once it has settled, by the gate, which is the only thing
             // that knows what became of it.
             //
             // The two reasoning blocks are the replayable form of what the deltas above
             // already showed, and carry a signature nothing here may write.
             AgentEvent::ToolCallRequested { .. }
-            | AgentEvent::ToolCallCut { .. }
             | AgentEvent::ThinkingBlock { .. }
             | AgentEvent::RedactedThinking { .. }
             | AgentEvent::Usage { .. } => {}

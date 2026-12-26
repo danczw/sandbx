@@ -202,7 +202,7 @@ impl Front for Drawn {
         let pane = &*pane;
         let modal = asks.then(|| Modal::new(pane, keys.answers()));
         (
-            move |event: &AgentEvent| paint(pane, |transcript| transcript.event(event)),
+            move |event: &AgentEvent| show(pane, event),
             Gate {
                 argv: gate::ArgvGate::new(tools, modal),
                 pane,
@@ -231,7 +231,7 @@ impl Front for Drawn {
         let pane = &*pane;
         let mut notes = pane;
         (
-            move |event: &AgentEvent| paint(pane, |transcript| transcript.event(event)),
+            move |event: &AgentEvent| show(pane, event),
             move |call: Settled<'_>| notes.note(&gate::line(call)),
             keys.stop(),
         )
@@ -377,6 +377,15 @@ impl Notes for &Mutex<Pane> {
         if let Ok(mut pane) = self.lock() {
             pane.note(line);
         }
+    }
+}
+
+/// Draw `event`, or note a cut call: it never settles, so nothing else says it did not run
+/// or parts the rounds either side of it.
+fn show(mut pane: &Mutex<Pane>, event: &AgentEvent) {
+    match event {
+        AgentEvent::ToolCallCut { name, .. } => pane.note(&gate::cut_line(name)),
+        _ => paint(pane, |transcript| transcript.event(event)),
     }
 }
 
