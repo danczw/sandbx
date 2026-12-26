@@ -1,0 +1,29 @@
+[package]
+name = "sandbx-agent-files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `OFlag`, which `OwnedDir::file` takes; keep this at the version `sandbx-owned-files`
+# resolves.
+nix = { version = "0.31.3", default-features = false, features = ["fs"] }
+sandbx-owned-files = { path = "../sandbx-owned-files" }
+sandbx-session-paths = { path = "../sandbx-session-paths" }
+# `BuiltinTool` alone, so a name in a file is checked against the tools there are.
+sandbx-tools = { path = "../sandbx-tools" }
+toml = { version = "1.1.6", default-features = false, features = [
+  "parse",
+  "serde",
+] }
+
+[dev-dependencies]
+# `user` for a file another user owns, and `mkfifo`.
+nix = { version = "0.31.3", default-features = false, features = ["fs", "user"] }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

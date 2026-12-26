@@ -1,0 +1,131 @@
+pub mod sandbx_agent_files
+pub enum sandbx_agent_files::AgentFileError
+pub sandbx_agent_files::AgentFileError::Invalid
+pub sandbx_agent_files::AgentFileError::Invalid::path: std::path::PathBuf
+pub sandbx_agent_files::AgentFileError::Invalid::problem: sandbx_agent_files::Problem
+pub sandbx_agent_files::AgentFileError::NoConfigHome
+pub sandbx_agent_files::AgentFileError::NotFound
+pub sandbx_agent_files::AgentFileError::NotFound::name: sandbx_agent_files::AgentName
+pub sandbx_agent_files::AgentFileError::NotFound::path: std::path::PathBuf
+pub sandbx_agent_files::AgentFileError::Owned(sandbx_owned_files::owned_file_error::OwnedFileError)
+pub sandbx_agent_files::AgentFileError::Writable
+pub sandbx_agent_files::AgentFileError::Writable::mode: u32
+pub sandbx_agent_files::AgentFileError::Writable::path: std::path::PathBuf
+impl core::error::Error for sandbx_agent_files::AgentFileError
+pub fn sandbx_agent_files::AgentFileError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for sandbx_agent_files::AgentFileError
+pub fn sandbx_agent_files::AgentFileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for sandbx_agent_files::AgentFileError
+pub fn sandbx_agent_files::AgentFileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for sandbx_agent_files::AgentFileError
+impl core::marker::Send for sandbx_agent_files::AgentFileError
+impl core::marker::Sync for sandbx_agent_files::AgentFileError
+impl core::marker::Unpin for sandbx_agent_files::AgentFileError
+impl core::marker::UnsafeUnpin for sandbx_agent_files::AgentFileError
+impl !core::panic::unwind_safe::RefUnwindSafe for sandbx_agent_files::AgentFileError
+impl !core::panic::unwind_safe::UnwindSafe for sandbx_agent_files::AgentFileError
+pub enum sandbx_agent_files::Problem
+pub sandbx_agent_files::Problem::Delimiter
+pub sandbx_agent_files::Problem::Name(sandbx_agent_files::InvalidAgentName)
+pub sandbx_agent_files::Problem::NotAFile
+pub sandbx_agent_files::Problem::NotText
+pub sandbx_agent_files::Problem::ReservedName
+pub sandbx_agent_files::Problem::Syntax
+pub sandbx_agent_files::Problem::Syntax::detail: alloc::string::String
+pub sandbx_agent_files::Problem::Syntax::line: usize
+pub sandbx_agent_files::Problem::Unclosed
+pub sandbx_agent_files::Problem::UnknownKey
+pub sandbx_agent_files::Problem::UnknownKey::key: alloc::string::String
+pub sandbx_agent_files::Problem::UnknownTool
+pub sandbx_agent_files::Problem::UnknownTool::tool: alloc::string::String
+pub sandbx_agent_files::Problem::WrongType
+pub sandbx_agent_files::Problem::WrongType::expected: &'static str
+pub sandbx_agent_files::Problem::WrongType::key: &'static str
+pub sandbx_agent_files::Problem::YamlHeader
+impl core::clone::Clone for sandbx_agent_files::Problem
+pub fn sandbx_agent_files::Problem::clone(&self) -> sandbx_agent_files::Problem
+impl core::cmp::Eq for sandbx_agent_files::Problem
+impl core::cmp::PartialEq for sandbx_agent_files::Problem
+pub fn sandbx_agent_files::Problem::eq(&self, &sandbx_agent_files::Problem) -> bool
+impl core::fmt::Debug for sandbx_agent_files::Problem
+pub fn sandbx_agent_files::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for sandbx_agent_files::Problem
+pub fn sandbx_agent_files::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for sandbx_agent_files::Problem
+impl core::marker::Freeze for sandbx_agent_files::Problem
+impl core::marker::Send for sandbx_agent_files::Problem
+impl core::marker::Sync for sandbx_agent_files::Problem
+impl core::marker::Unpin for sandbx_agent_files::Problem
+impl core::marker::UnsafeUnpin for sandbx_agent_files::Problem
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_agent_files::Problem
+impl core::panic::unwind_safe::UnwindSafe for sandbx_agent_files::Problem
+pub struct sandbx_agent_files::Agent
+pub sandbx_agent_files::Agent::description: core::option::Option<alloc::string::String>
+pub sandbx_agent_files::Agent::model: core::option::Option<alloc::string::String>
+pub sandbx_agent_files::Agent::name: sandbx_agent_files::AgentName
+pub sandbx_agent_files::Agent::prompt: core::option::Option<alloc::string::String>
+pub sandbx_agent_files::Agent::tools: core::option::Option<alloc::vec::Vec<sandbx_tools::builtin_tool::BuiltinTool>>
+impl core::clone::Clone for sandbx_agent_files::Agent
+pub fn sandbx_agent_files::Agent::clone(&self) -> sandbx_agent_files::Agent
+impl core::cmp::Eq for sandbx_agent_files::Agent
+impl core::cmp::PartialEq for sandbx_agent_files::Agent
+pub fn sandbx_agent_files::Agent::eq(&self, &sandbx_agent_files::Agent) -> bool
+impl core::default::Default for sandbx_agent_files::Agent
+pub fn sandbx_agent_files::Agent::default() -> sandbx_agent_files::Agent
+impl core::fmt::Debug for sandbx_agent_files::Agent
+pub fn sandbx_agent_files::Agent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for sandbx_agent_files::Agent
+impl core::marker::Freeze for sandbx_agent_files::Agent
+impl core::marker::Send for sandbx_agent_files::Agent
+impl core::marker::Sync for sandbx_agent_files::Agent
+impl core::marker::Unpin for sandbx_agent_files::Agent
+impl core::marker::UnsafeUnpin for sandbx_agent_files::Agent
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_agent_files::Agent
+impl core::panic::unwind_safe::UnwindSafe for sandbx_agent_files::Agent
+pub struct sandbx_agent_files::AgentName(_)
+impl sandbx_agent_files::AgentName
+pub fn sandbx_agent_files::AgentName::is_default(&self) -> bool
+impl core::clone::Clone for sandbx_agent_files::AgentName
+pub fn sandbx_agent_files::AgentName::clone(&self) -> sandbx_agent_files::AgentName
+impl core::cmp::Eq for sandbx_agent_files::AgentName
+impl core::cmp::PartialEq for sandbx_agent_files::AgentName
+pub fn sandbx_agent_files::AgentName::eq(&self, &sandbx_agent_files::AgentName) -> bool
+impl core::default::Default for sandbx_agent_files::AgentName
+pub fn sandbx_agent_files::AgentName::default() -> Self
+impl core::fmt::Debug for sandbx_agent_files::AgentName
+pub fn sandbx_agent_files::AgentName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for sandbx_agent_files::AgentName
+pub fn sandbx_agent_files::AgentName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for sandbx_agent_files::AgentName
+impl core::str::traits::FromStr for sandbx_agent_files::AgentName
+pub type sandbx_agent_files::AgentName::Err = sandbx_agent_files::InvalidAgentName
+pub fn sandbx_agent_files::AgentName::from_str(&str) -> core::result::Result<Self, Self::Err>
+impl core::marker::Freeze for sandbx_agent_files::AgentName
+impl core::marker::Send for sandbx_agent_files::AgentName
+impl core::marker::Sync for sandbx_agent_files::AgentName
+impl core::marker::Unpin for sandbx_agent_files::AgentName
+impl core::marker::UnsafeUnpin for sandbx_agent_files::AgentName
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_agent_files::AgentName
+impl core::panic::unwind_safe::UnwindSafe for sandbx_agent_files::AgentName
+pub struct sandbx_agent_files::InvalidAgentName
+impl core::clone::Clone for sandbx_agent_files::InvalidAgentName
+pub fn sandbx_agent_files::InvalidAgentName::clone(&self) -> sandbx_agent_files::InvalidAgentName
+impl core::cmp::Eq for sandbx_agent_files::InvalidAgentName
+impl core::cmp::PartialEq for sandbx_agent_files::InvalidAgentName
+pub fn sandbx_agent_files::InvalidAgentName::eq(&self, &sandbx_agent_files::InvalidAgentName) -> bool
+impl core::error::Error for sandbx_agent_files::InvalidAgentName
+impl core::fmt::Debug for sandbx_agent_files::InvalidAgentName
+pub fn sandbx_agent_files::InvalidAgentName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for sandbx_agent_files::InvalidAgentName
+pub fn sandbx_agent_files::InvalidAgentName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for sandbx_agent_files::InvalidAgentName
+impl core::marker::StructuralPartialEq for sandbx_agent_files::InvalidAgentName
+impl core::marker::Freeze for sandbx_agent_files::InvalidAgentName
+impl core::marker::Send for sandbx_agent_files::InvalidAgentName
+impl core::marker::Sync for sandbx_agent_files::InvalidAgentName
+impl core::marker::Unpin for sandbx_agent_files::InvalidAgentName
+impl core::marker::UnsafeUnpin for sandbx_agent_files::InvalidAgentName
+impl core::panic::unwind_safe::RefUnwindSafe for sandbx_agent_files::InvalidAgentName
+impl core::panic::unwind_safe::UnwindSafe for sandbx_agent_files::InvalidAgentName
+pub fn sandbx_agent_files::load(&sandbx_agent_files::AgentName, &impl core::ops::function::Fn(&str) -> core::option::Option<std::ffi::os_str::OsString>) -> core::result::Result<sandbx_agent_files::Agent, sandbx_agent_files::AgentFileError>
+pub fn sandbx_agent_files::load_all(&impl core::ops::function::Fn(&str) -> core::option::Option<std::ffi::os_str::OsString>) -> core::result::Result<alloc::vec::Vec<sandbx_agent_files::Agent>, sandbx_agent_files::AgentFileError>

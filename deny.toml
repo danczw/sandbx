@@ -140,8 +140,15 @@ wrappers = ["sandbx-anthropic"]
 
 [[bans.deny]]
 name = "sandbx-tools"
-# `sandbx-approval` for `BuiltinTool` and `ToolError`, which `ToolCall` and `Outcome` carry.
-wrappers = ["sandbx-approval", "sandbx-cli", "sandbx-turn", "sandbx-turn-fixture"]
+# `sandbx-approval` for `BuiltinTool` and `ToolError`, which `ToolCall` and `Outcome` carry;
+# `sandbx-agent-files` to check the names in an agent's `tools` (#605).
+wrappers = [
+    "sandbx-agent-files",
+    "sandbx-approval",
+    "sandbx-cli",
+    "sandbx-turn",
+    "sandbx-turn-fixture",
+]
 
 [[bans.deny]]
 name = "sandbx-turn"
@@ -256,7 +263,7 @@ wrappers = [
 name = "sandbx-owned-files"
 # `sandbx-auth` stays off this list: it follows a symlinked credential file on purpose,
 # which this crate refuses; see `context/adr-0012-on-disk-state-modes.md` (#594).
-wrappers = ["sandbx-session-store"]
+wrappers = ["sandbx-agent-files", "sandbx-session-store"]
 
 [[bans.deny]]
 name = "sandbx-session-id"
@@ -268,12 +275,12 @@ wrappers = ["sandbx-cli", "sandbx-session-bridge", "sandbx-session-store"]
 
 [[bans.deny]]
 name = "sandbx-session-paths"
-# Neither parent inherits this through `sandbx-session-store`, which has no edge here:
-# `sandbx-grants` names `sessions_directory` to refuse a grant covering the transcript
-# directory, and `sandbx-session-bridge` names it to build the store from the environment
+# No parent inherits this through `sandbx-session-store`, which has no edge here:
+# `sandbx-grants` names both directories to refuse a grant covering either,
+# `sandbx-agent-files` names `agents_directory` to read from it (#605), and `sandbx-session-bridge` names it to build the store from the environment
 # `Conversation::open` is handed. `sandbx-cli` is absent: its tests open a `SessionStore`
 # at a directory they spell out, never this (#361).
-wrappers = ["sandbx-grants", "sandbx-session-bridge"]
+wrappers = ["sandbx-agent-files", "sandbx-grants", "sandbx-session-bridge"]
 
 [[bans.deny]]
 name = "sandbx-compact"

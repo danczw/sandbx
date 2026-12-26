@@ -7,8 +7,8 @@ date: 2026-10-06
 
 ## Context
 
-sandbx keeps two kinds of file outside the working directory: an API key and
-session transcripts. They fail differently. A leaked key can be rotated. A
+sandbx keeps two kinds of file of its own outside the working directory: an API
+key and session transcripts. They fail differently. A leaked key can be rotated. A
 leaked conversation cannot: by the time its mode is read, the disclosure has
 happened.
 
@@ -36,6 +36,12 @@ The mode rule differs between the two:
 | group/other write (`0o022`) | refuse | refuse |
 | group/other read (`0o044`) | refuse | resume, and say so on stderr |
 | group/other execute (`0o011`) | refuse | not tested |
+
+The agent files under the first root, `agents/*.md`, are the operator's to write
+and sandbx's only to read (#605). They take the transcript's write rule and no
+other: whoever can write one chooses a run's instructions, and a prompt is no
+secret. `sandbx-agent-files` applies it to the file and to `agents/`, both of
+which it opens through `sandbx-owned-files`.
 
 `sandbx-session-store` names `WRITABLE_BITS` and `READABLE_BITS` separately
 where `sandbx-auth` has one `SHARED_BITS`. Do not unify them.
