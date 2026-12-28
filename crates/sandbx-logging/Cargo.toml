@@ -11,6 +11,9 @@ publish.workspace = true
 # The library names only `AUDIT_TARGET`, the target its filter admits; the tests reach the
 # spawn, the policy and the records through this same edge.
 sandbx-core = { path = "../sandbx-core" }
+sandbx-owned-files = { path = "../sandbx-owned-files" }
+# `fs` alone, for the flags the audit file is opened with.
+nix = { version = "0.31.3", default-features = false, features = ["fs"] }
 # `tracing` discards every event when no subscriber is installed, and a library
 # cannot install one; this crate owns the workspace's only subscriber.
 # Omitting `ansi` here does not make `lib.rs`'s `with_ansi(false)` redundant —
@@ -27,6 +30,6 @@ workspace = true
 # `impl SubscriberInitExt` so that stays true.
 tracing = "0.1.44"
 tempfile = "3.27.0"
-# `rt` alone: `audit_log_held.rs` needs a current-thread runtime for one
+# `rt` alone: `audit_log_file.rs` needs a current-thread runtime for one
 # `spawn_blocking` task.
 tokio = { version = "1.53.1", default-features = false, features = ["rt"] }

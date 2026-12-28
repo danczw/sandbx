@@ -125,11 +125,15 @@ $ sandbx sandbox-run --allow-read /srv -- /bin/true
 ```
 
 Two records per run, tied by `spawn`: one `spawned`, then exactly one of
-`exited` or `failed`. Under `sandbx tui` they arrive on stderr too. A terminal
-stderr has them held back until the screen is given up, so they do not land
-under it, and written ahead of the transcript printed after it; a signal that
-kills `tui` before then loses them. Redirected, each is written as it happens.
-Seven fields do not read the way they look:
+`exited` or `failed`. Under `sandbx tui` a redirected stderr gets them too. A
+terminal stderr is under the screen, so there they go to a file, one per run,
+under `$XDG_STATE_HOME/sandbx/audit` (or `~/.local/state/sandbx/audit`), `0600`
+in a `0700` directory. Each is written as it happens, and the last line of the
+transcript names the file. Nothing expires it, and a command it records can
+contain a secret. A file that cannot be opened refuses the run, and once a write
+to it fails every further call in the run is refused
+([ADR-0026](context/adr-0026-audit-file-under-tui.md)). Seven fields do not read
+the way they look:
 
 | field | reads |
 |---|---|
@@ -379,7 +383,7 @@ resuming one another user can write is refused — [SECURITY.md](SECURITY.md).
 |---|---|
 | `0` | the model finished its answer |
 | `2` | a bound cut the turn short, named on stderr — `--max-tokens` or `--max-rounds`. Out of rounds, one more request answers the turn with no tool, so stdout usually holds a summary a blank line below what arrived before the cap; `--no-wrap-up` skips it, leaving nothing at all if the model opened with a tool call ([#204](https://github.com/danczw/sandbx/pull/204)). A turn whose tool calls `--max-tokens` cut in three rounds in a row ends here too, with no such request ([#598](https://github.com/danczw/sandbx/issues/598)). Under `tui` it also means you interrupted the turn |
-| `3` | the terminal went away, so the turn ended there and nobody was watching it. Under `--approve call` that is the terminal it asks on: that call and the ones behind it were refused and no further request was sent. What the turn did before is on stdout and in the session, if one is saved. Under `tui` it is the screen or the keyboard hanging up mid-turn, which ends the turn where it stood: a saved session keeps the rounds it finished and the one it stopped in if it was running tools, and loses it if the model was still writing, so a hangup before the first round finishes streaming stores nothing, the prompt included ([#271](https://github.com/danczw/sandbx/issues/271)). In the wrap-up round after `--max-rounds` it loses only the wrap-up. The audit trail of what it touched is released to stderr rather than dropped unwritten, so `2>` a file outside every grant to keep it: where stderr is the terminal that died, the write fails and it goes with it |
+| `3` | the terminal went away, so the turn ended there and nobody was watching it. Under `--approve call` that is the terminal it asks on: that call and the ones behind it were refused and no further request was sent. What the turn did before is on stdout and in the session, if one is saved. Under `tui` it is the screen or the keyboard hanging up mid-turn, which ends the turn where it stood: a saved session keeps the rounds it finished and the one it stopped in if it was running tools, and loses it if the model was still writing, so a hangup before the first round finishes streaming stores nothing, the prompt included ([#271](https://github.com/danczw/sandbx/issues/271)). In the wrap-up round after `--max-rounds` it loses only the wrap-up. The audit trail of what it touched is already in its file, or in the one `2>` names |
 | `64` | sandbx would not take the command line, so no turn was started and nothing was spawned. The complaint is on stderr, as clap wrote it. `EX_USAGE`, and the same code under every subcommand |
 | anything else | it failed before or during the turn, with the reason on stderr. In a saved session, a turn that fails after a round's calls were answered keeps those rounds, and resuming it says so ([#548](https://github.com/danczw/sandbx/issues/548)) |
 

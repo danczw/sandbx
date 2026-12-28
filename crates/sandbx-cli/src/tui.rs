@@ -16,7 +16,10 @@
 //! reprint; repainted only when an event arrives, a line is noted or a call starts, so the
 //! screen does not move while a call runs.
 
+use std::env;
+use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
@@ -58,7 +61,8 @@ impl Tui {
     ///
     /// [`AgentError::NotATerminal`] lands after only [`AgentError::EmptyPrompt`], before the
     /// agent files, the policy and the credential. The rest are [`AgentRun::execute`]'s, plus
-    /// [`AgentError::Screen`].
+    /// [`AgentError::Screen`] and, where stderr is a terminal, [`AgentError::NoAuditHome`] and
+    /// [`AgentError::AuditFile`], both before any request.
     pub async fn execute(&self) -> Result<i32, AgentError> {
         let prompt = self.run.to_prompt();
         if prompt.trim().is_empty() {
@@ -89,6 +93,11 @@ impl Tui {
             }
         }
 
+        // Before the policy, because building the context can emit a record, and before the
+        // session, which a refusal here would leave behind empty. The cost is an empty audit
+        // file where anything after this refuses the run.
+        let audit = trail(shown, &|name| env::var_os(name))?;
+
         // Ahead of the policy for `drive::run`'s reason; the pane being the only place a
         // command's text was drawn is why this path in particular needs the id on the trail.
         let mut conversation = drive::open(self.session()).inspect_err(|_| {
@@ -106,6 +115,7 @@ impl Tui {
                 &prompt,
                 &approved,
                 shown,
+                audit,
                 self.run.reasoning(),
                 self.run.approve,
             )
@@ -166,14 +176,28 @@ fn left(conversation: Conversation) -> Option<String> {
     })
 }
 
-/// The hold a turn takes on the audit trail, or `None` where stderr is not a terminal.
+/// The file this run's audit trail goes to from here on, or `None` where stderr is not a
+/// terminal and keeps it (#485).
 ///
 /// The alternate screen neither redirects a terminal stderr nor gives back what was
-/// written to it, so a record would land in the pane and die with it. Any terminal is
-/// held, not only the one drawn on. Anything else gets each record as it is emitted,
-/// where a signal cannot take it back (#485).
-fn held(stderr: Device) -> Option<sandbx_logging::Held> {
-    (stderr == Device::Terminal).then(sandbx_logging::hold)
+/// written to it, so a record would land in the pane and die with it. Any terminal
+/// counts, not only the one drawn on.
+///
+/// # Errors
+///
+/// [`AgentError::NoAuditHome`] and [`AgentError::AuditFile`].
+fn trail(
+    stderr: Device,
+    lookup: &impl Fn(&str) -> Option<OsString>,
+) -> Result<Option<PathBuf>, AgentError> {
+    if stderr == Device::Redirected {
+        return Ok(None);
+    }
+
+    let directory = sandbx_session_paths::audit_directory(lookup).ok_or(AgentError::NoAuditHome)?;
+    sandbx_logging::write_to(&directory)
+        .map(Some)
+        .map_err(AgentError::AuditFile)
 }
 
 /// `tui`'s front: the turn drawn on a screen, asked on it under `--approve call`, and
@@ -188,7 +212,8 @@ struct Drawn {
     asks: bool,
     /// Where stderr goes, read before the screen covered it.
     shown: Device,
-    audit: Option<sandbx_logging::Held>,
+    /// The file the audit trail goes to, where stderr does not take it.
+    audit: Option<PathBuf>,
 }
 
 impl Drawn {
@@ -201,6 +226,7 @@ impl Drawn {
         prompt: &str,
         approved: &[String],
         shown: Device,
+        audit: Option<PathBuf>,
         reasoning: Reasoning,
         approve: Approve,
     ) -> Result<Self, AgentError> {
@@ -208,10 +234,6 @@ impl Drawn {
         for line in approved {
             transcript.note(line);
         }
-
-        // Before the screen: a record written once it is up lands in the pane and dies
-        // with it.
-        let audit = held(shown);
 
         // The screen before the keys: without raw mode ctrl-c is a signal, and the reader
         // would never see the key that is supposed to stop the turn. The approved lines are
@@ -223,6 +245,7 @@ impl Drawn {
                 Device::Terminal => approved.to_vec(),
                 Device::Redirected => Vec::new(),
             },
+            trail_lost: false,
         });
         let keys = Keys::listen();
         paint(&pane, |_| {});
@@ -296,7 +319,7 @@ impl Front for Drawn {
     }
 
     /// Noted from here on and never drawn: the screen is about to go, and a paint here is a
-    /// write that can stall on a paused terminal while the trail is still held.
+    /// write that can stall on a paused terminal.
     fn close(&mut self, said: &[String]) {
         let pane = self.pane();
         pane.screen.close();
@@ -317,23 +340,27 @@ impl Front for Drawn {
         }
     }
 
-    fn give_back(self, code: Result<i32, AgentError>) -> Result<i32, AgentError> {
+    fn give_back(mut self, code: Result<i32, AgentError>) -> Result<i32, AgentError> {
+        let audit = self.audit.take();
+        let pane = self.pane();
+        // Not drawn on a screen about to go, whichever way the turn ended.
+        pane.screen.close();
+        // A call a stop abandoned can lose its record after the last one settled.
+        pane.note_lost_trail();
+        if let Some(path) = audit {
+            pane.note(&trail_line(&path));
+        }
+
         let Self {
             pane,
             keys: _keys,
             shown,
-            audit,
             ..
         } = self;
-        let Pane { screen, said } = pane
+        let Pane { screen, said, .. } = pane
             .into_inner()
             .expect("a paint that panicked unwinds past this frame");
         let (printed, failed) = screen.give_back();
-
-        // A held trail is released the moment there is a stderr with no screen over it, and
-        // ahead of the reprint: a stdout the terminal has paused would hold the trail behind
-        // it, and a signal there would lose it (#224).
-        drop(audit);
 
         given_back(
             code,
@@ -351,6 +378,13 @@ impl Notes for Drawn {
     fn note(&mut self, line: &str) {
         self.pane().note(line);
     }
+}
+
+/// Where the audit trail of this run is, as its last line says it.
+fn trail_line(path: &Path) -> String {
+    // Spelled, the path being the environment's and the line a terminal's.
+    let path = gate::spelled(&path.to_string_lossy());
+    format!("sandbx: the audit trail of this run is in {path}")
 }
 
 /// Write what the run has to say on a terminal the screen has given back, and report the
@@ -409,9 +443,25 @@ struct Pane {
     screen: Screen,
     /// Every line of the account, in order, for a stderr the reprint does not reach.
     said: Vec<String>,
+    /// Whether the account already says that the audit trail stopped.
+    trail_lost: bool,
 }
 
 impl Pane {
+    /// Note, once a run, that the audit file stopped taking records.
+    fn note_lost_trail(&mut self) {
+        if self.trail_lost {
+            return;
+        }
+        if let Some(why) = sandbx_logging::failure() {
+            self.trail_lost = true;
+            self.note(&format!(
+                "sandbx: the audit trail can no longer be written ({why}), so every further \
+                 call in this run is refused"
+            ));
+        }
+    }
+
     /// A call ended: its line replaces the row naming it, in one frame, so no frame shows
     /// the call both running and settled. Kept as [`Notes::note`] keeps a line.
     fn settle(&mut self, id: &str, line: &str) {
@@ -489,13 +539,32 @@ struct Gate<'a> {
     pane: &'a Mutex<Pane>,
 }
 
+/// What the model is told of a call refused because the audit trail stopped.
+///
+/// Says no flag lifts it, as `gate`'s own refusal does: a retry spends a round on nothing.
+const UNRECORDED: &str = "the audit trail of this run can no longer be written, so no further \
+                          call will run; no flag lifts this, and only a new run can";
+
 impl CallGate for Gate<'_> {
-    /// Delegated, never re-derived: one `--allow-tool` approving two different sets across
+    /// Refused where the audit file has failed, a read included: a run must not go on acting
+    /// unrecorded. Asked first, so no operator is asked about a call that cannot run, and of
+    /// `sandbx_logging` each time, so a gate built for a later turn refuses too.
+    ///
+    /// Otherwise delegated, never re-derived: one `--allow-tool` approving two different sets across
     /// two subcommands is the divergence nobody notices until a `bash` runs.
     ///
     /// An allowed call is named on the screen until it settles, and only an allowed one: a
     /// refusal never ran, and says so as it settles (#169).
     fn approve(&mut self, call: ToolCall<'_>) -> ApprovalDecision {
+        if sandbx_logging::failure().is_some() {
+            if let Ok(mut pane) = self.pane.lock() {
+                pane.note_lost_trail();
+            }
+            return ApprovalDecision::Deny {
+                reason: UNRECORDED.to_owned(),
+            };
+        }
+
         let decision = self.argv.approve(call);
         if decision == ApprovalDecision::Allow {
             paint(self.pane, |transcript| {
@@ -513,6 +582,7 @@ impl CallGate for Gate<'_> {
         let line = gate::line(call);
         if let Ok(mut pane) = self.pane.lock() {
             pane.settle(call.id, &line);
+            pane.note_lost_trail();
         }
     }
 }

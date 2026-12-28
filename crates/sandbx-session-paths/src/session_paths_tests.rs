@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use sandbx_session_error::SessionError;
 
-use super::{agents_directory, sessions_directory};
+use super::{agents_directory, audit_directory, sessions_directory};
 
 /// An environment of the pairs given, and nothing else.
 fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<> {
@@ -101,6 +101,29 @@ fn agent_files_are_found_below_the_config_home() {
     ] {
         assert_eq!(
             agents_directory(&env(pairs)),
+            expected.map(PathBuf::from),
+            "the wrong directory under {pairs:?}"
+        );
+    }
+}
+
+/// Beside the transcripts, and by the same fallback.
+#[test]
+fn audit_files_are_kept_below_the_state_home() {
+    for (pairs, expected) in [
+        (
+            &[("XDG_STATE_HOME", "/var/state"), ("HOME", "/home/u")][..],
+            Some("/var/state/sandbx/audit"),
+        ),
+        (
+            &[("XDG_STATE_HOME", "state"), ("HOME", "/home/u")][..],
+            Some("/home/u/.local/state/sandbx/audit"),
+        ),
+        (&[("HOME", "relative")][..], None),
+        (&[][..], None),
+    ] {
+        assert_eq!(
+            audit_directory(&env(pairs)),
             expected.map(PathBuf::from),
             "the wrong directory under {pairs:?}"
         );

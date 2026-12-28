@@ -2,6 +2,7 @@
 
 use sandbx_agent_files::AgentFileError;
 use sandbx_auth::AuthError;
+use sandbx_logging::OwnedFileError;
 use sandbx_provider::ProviderError;
 use sandbx_session_error::SessionError;
 use sandbx_turn::TurnError;
@@ -41,6 +42,13 @@ pub enum AgentError {
     /// A failed save is an error, not a warning: exiting 0 would leave the next
     /// `--session` resuming a conversation missing its last turn.
     Session(SessionError),
+
+    /// Neither `$XDG_STATE_HOME` nor `$HOME` names an absolute directory, so `tui` has
+    /// nowhere to keep its audit trail.
+    NoAuditHome,
+
+    /// The file `tui` keeps its audit trail in could not be opened.
+    AuditFile(OwnedFileError),
 
     /// `tui` was asked for where stdout is not a terminal.
     NotATerminal,
@@ -107,6 +115,17 @@ impl fmt::Display for AgentError {
             // Forwarded rather than prefixed: the session's own prose already names the
             // path and carries the advice.
             Self::Session(error) => write!(f, "{error}"),
+            // Both name the redirect, which is the way to run without the file.
+            Self::NoAuditHome => write!(
+                f,
+                "no absolute $XDG_STATE_HOME or $HOME, so there is nowhere to keep the audit \
+                 trail; redirect stderr to a file to keep it there instead"
+            ),
+            Self::AuditFile(error) => write!(
+                f,
+                "opening the audit trail: {error}; redirect stderr to a file to keep it there \
+                 instead"
+            ),
             Self::NotATerminal => write!(
                 f,
                 "`tui` draws a full screen and stdout is not a terminal; \
@@ -129,13 +148,14 @@ impl fmt::Display for AgentError {
 impl std::error::Error for AgentError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::EmptyPrompt | Self::NotATerminal => None,
+            Self::EmptyPrompt | Self::NoAuditHome | Self::NotATerminal => None,
             Self::AgentFile(error) => Some(error),
             Self::Policy(error) => Some(error),
             Self::Runtime(error) | Self::Output(error) | Self::Screen(error) => Some(error),
             Self::Credential(error) => Some(error),
             Self::Provider(error) => Some(error),
             Self::Session(error) => Some(error),
+            Self::AuditFile(error) => Some(error),
             Self::NoTerminal { source } => Some(source),
             Self::Turn(error) => Some(error),
         }

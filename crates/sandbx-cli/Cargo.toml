@@ -37,6 +37,7 @@ sandbx-session-bridge = { path = "../sandbx-session-bridge" }
 sandbx-session-error = { path = "../sandbx-session-error" }
 sandbx-session-id = { path = "../sandbx-session-id" }
 sandbx-session-message = { path = "../sandbx-session-message" }
+sandbx-session-paths = { path = "../sandbx-session-paths" }
 sandbx-text = { path = "../sandbx-text" }
 sandbx-tools = { path = "../sandbx-tools" }
 sandbx-tui-input = { path = "../sandbx-tui-input" }
