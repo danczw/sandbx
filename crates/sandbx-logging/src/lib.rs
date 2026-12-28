@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nix::fcntl::OFlag;
@@ -56,11 +56,12 @@ pub fn init() -> Result<(), tracing_subscriber::util::TryInitError> {
 /// The file [`write_to`] opened, or `None` while records go to stderr.
 ///
 /// Process-global: `tracing` takes one subscriber for the whole process, installed before
-/// the subcommand is known, so its writer cannot take an argument. Never poisoned: no
-/// critical section on it can panic, short of an allocation failure, which aborts.
-static FILE: Mutex<Option<AuditFile>> = Mutex::new(None);
+/// the subcommand is known, so its writer cannot take an argument. Held to read or replace
+/// the handle and never across a write: [`failure`] is asked on the thread that watches for
+/// ctrl-c, which a write stalled on its filesystem must not stop.
+static FILE: Mutex<Option<Arc<AuditFile>>> = Mutex::new(None);
 
-const UNPOISONED: &str = "no critical section on `FILE` can panic";
+const UNPOISONED: &str = "no critical section on an audit lock can panic";
 
 /// How [`write_to`] opens the file: always a new one, and never written but at its end.
 const NEW: OFlag = OFlag::O_WRONLY
@@ -89,7 +90,7 @@ pub fn write_to(directory: &Path) -> Result<PathBuf, OwnedFileError> {
     let name = format!("{millis}-{}.log", process::id());
 
     let file = OwnedDir::create(directory)?.file(&name, NEW)?;
-    *FILE.lock().expect(UNPOISONED) = Some(AuditFile { file, failed: None });
+    *FILE.lock().expect(UNPOISONED) = Some(Arc::new(AuditFile::new(file)));
 
     Ok(directory.join(name))
 }
@@ -97,9 +98,12 @@ pub fn write_to(directory: &Path) -> Result<PathBuf, OwnedFileError> {
 /// Why the file [`write_to`] opened stopped taking records, or `None` where it has not or
 /// there is none. Once it has, it stays so.
 pub fn failure() -> Option<String> {
-    let file = FILE.lock().expect(UNPOISONED);
+    opened()?.failed.get().map(io::Error::to_string)
+}
 
-    file.as_ref()?.failed.as_ref().map(io::Error::to_string)
+/// The file in force, with [`FILE`] released.
+fn opened() -> Option<Arc<AuditFile>> {
+    FILE.lock().expect(UNPOISONED).clone()
 }
 
 /// Where a record goes: the file [`write_to`] opened, else stderr.
@@ -108,7 +112,7 @@ pub struct Audit;
 
 impl Write for Audit {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match FILE.lock().expect(UNPOISONED).as_mut() {
+        match opened() {
             Some(file) => {
                 file.record(buf);
                 // Success whatever became of it: `tracing-subscriber` prints an error it is
@@ -134,16 +138,30 @@ impl tracing_subscriber::fmt::MakeWriter<'_> for Audit {
 
 /// An open audit file, and the first failure to write it.
 struct AuditFile {
-    file: File,
-    failed: Option<io::Error>,
+    /// Locked for each write, so a record behind one that fails sees that it did.
+    file: Mutex<File>,
+    /// Outside the lock, for the reason [`FILE`] is not held across a write.
+    failed: OnceLock<io::Error>,
 }
 
 impl AuditFile {
+    fn new(file: File) -> Self {
+        Self {
+            file: Mutex::new(file),
+            failed: OnceLock::new(),
+        }
+    }
+
     /// Append `record`, or do nothing once a write has failed: a disk with room again would
     /// otherwise leave a gap that nothing in the file marks.
-    fn record(&mut self, record: &[u8]) {
-        if self.failed.is_none() {
-            self.failed = self.file.write_all(record).err();
+    fn record(&self, record: &[u8]) {
+        let mut file = self.file.lock().expect(UNPOISONED);
+        if self.failed.get().is_some() {
+            return;
+        }
+        if let Err(error) = file.write_all(record) {
+            // Never set already: it is set here alone, under the lock.
+            let _ = self.failed.set(error);
         }
     }
 }
