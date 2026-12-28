@@ -156,7 +156,7 @@ fn an_edit_is_drawn_with_its_old_and_new_text() {
     assert_eq!(
         log.borrow()[0],
         "show sandbx: edit /work/Makefile / sandbx:   old: a / sandbx:   new: b / sandbx: \
-         this call writes a file. allow it? [y]es / [n]o / [a]ll `edit` calls"
+         this call writes a file. allow it? [y]es / [n]o / [a]ll file changes this turn"
     );
 }
 
@@ -174,7 +174,7 @@ fn the_question_is_drawn_then_armed_then_waited_on_then_taken_down() {
         *log.borrow(),
         [
             "show sandbx: write /work/a.rs / sandbx: this call writes a file. allow it? \
-             [y]es / [n]o / [a]ll `write` calls",
+             [y]es / [n]o / [a]ll file changes this turn",
             "arm ['y', 'n', 'a']",
             "wait",
             "clear",
@@ -194,7 +194,7 @@ fn a_resize_redraws_the_question_and_asks_again() {
     assert_eq!(verdict, Answer::Yes);
     let log = log.borrow();
     let shown = "show sandbx: write /work/a.rs / sandbx: this call writes a file. allow it? \
-                 [y]es / [n]o / [a]ll `write` calls";
+                 [y]es / [n]o / [a]ll file changes this turn";
     assert_eq!(
         *log,
         [
@@ -418,7 +418,7 @@ fn a_latched_stop_is_said_without_a_question() {
 
 /// The write question as drawn.
 const SHOWN: &str = "show sandbx: write /work/a.rs / sandbx: this call writes a file. allow it? \
-                     [y]es / [n]o / [a]ll `write` calls";
+                     [y]es / [n]o / [a]ll file changes this turn";
 
 const ARMED: &str = "arm ['y', 'n', 'a']";
 

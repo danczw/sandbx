@@ -12,6 +12,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Write};
 use sandbx_approval::ToolCall;
 use sandbx_tools::{BuiltinTool, RiskLevel};
 
+use super::gate::Coverage;
 use super::{Device, gate};
 
 /// The device the question is asked on.
@@ -135,7 +136,7 @@ pub(super) const UNDRAWN: &str = "the operator's screen could not be drawn on, o
 pub(super) enum Answer {
     Yes,
     No,
-    /// Yes, and to every later call to the same tool this turn.
+    /// Yes, and to every later call this turn that [`Coverage`] puts with this one.
     All,
     /// They stopped the turn.
     Interrupted,
@@ -411,10 +412,13 @@ fn argument(label: &str, text: &str) -> String {
 }
 
 fn choices(call: ToolCall<'_>) -> String {
+    let all = match Coverage::of(call.tool) {
+        Coverage::FileChanges => "file changes".to_owned(),
+        Coverage::Tool(tool) => format!("{} calls", tool.name()),
+    };
     format!(
-        "sandbx: this call {}. allow it? [y]es / [n]o / [a]ll `{}` calls",
-        verb(call.tool),
-        call.tool.name()
+        "sandbx: this call {}. allow it? [y]es / [n]o / [a]ll {all} this turn",
+        verb(call.tool)
     )
 }
 

@@ -180,8 +180,8 @@ impl ToolSet {
 pub(super) struct ArgvGate<'a, T> {
     tools: &'a ToolSet,
     terminal: Option<T>,
-    /// The tools an `a` approved for every later call this gate is put.
-    covered: Vec<BuiltinTool>,
+    /// What each `a` so far approved, for every later call this gate is put.
+    covered: Vec<Coverage>,
 }
 
 impl<'a, T> ArgvGate<'a, T> {
@@ -211,19 +211,20 @@ impl<T: Operator> CallGate for ArgvGate<'_, T> {
         let Some(terminal) = &mut self.terminal else {
             return ApprovalDecision::Allow;
         };
-        // Before the `a` that covers a tool: that was the operator's word about the tool,
+        // Before the `a` that covers a call: that was the operator's word about such calls,
         // not a way past a stop they gave since, or a terminal that has gone. A covered
         // call would otherwise run, and a `write` or `edit` cannot be cancelled (#26).
         if let Some(stop) = terminal.stopped() {
             return decided(stop);
         }
-        if self.covered.contains(&call.tool) {
+        let coverage = Coverage::of(call.tool);
+        if self.covered.contains(&coverage) {
             return ApprovalDecision::Allow;
         }
 
         let answer = terminal.ask(Question::about(call));
         if answer == Answer::All {
-            self.covered.push(call.tool);
+            self.covered.push(coverage);
         }
         decided(answer)
     }
@@ -236,6 +237,25 @@ impl<T: Operator> CallGate for ArgvGate<'_, T> {
             // would answer the next call never having seen what this one did.
             Some(terminal) => terminal.report(&line),
             None => to_stderr(&line),
+        }
+    }
+}
+
+/// The later calls an `a` approves along with the one it was given to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Coverage {
+    /// Every tool that changes a file: `write` or `edit` is the model's choice of how, and
+    /// the operator's decision is the same.
+    FileChanges,
+    /// One tool. A `bash` is never covered by another tool's `a`, nor covers one.
+    Tool(BuiltinTool),
+}
+
+impl Coverage {
+    pub(super) fn of(tool: BuiltinTool) -> Self {
+        match tool.risk() {
+            RiskLevel::Writes => Self::FileChanges,
+            RiskLevel::ReadOnly | RiskLevel::Executes => Self::Tool(tool),
         }
     }
 }
