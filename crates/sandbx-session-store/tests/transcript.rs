@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::io::Write;
 use std::str::FromStr;
 
 use sandbx_session_error::SessionError;
@@ -638,4 +639,76 @@ fn a_transcript_ending_on_a_user_turn_is_refused() {
         matches!(&err, SessionError::Unresumable { path: refused } if refused == &path),
         "got {err:?}"
     );
+}
+
+#[test]
+fn closing_a_session_that_stored_nothing_removes_it() {
+    let fixture = store();
+    let store = fixture.store;
+    let session = store.create().unwrap();
+    let id = session.id().clone();
+    let path = session.path().to_owned();
+    assert!(path.exists(), "there was no transcript to remove");
+
+    assert_eq!(session.close().unwrap(), None);
+
+    assert!(!path.exists(), "the header-only transcript is still there");
+    assert!(matches!(
+        store.resume(&id),
+        Err(SessionError::NotFound { .. })
+    ));
+}
+
+#[test]
+fn closing_a_session_with_a_turn_keeps_it() {
+    let fixture = store();
+    let store = fixture.store;
+    let mut session = store.create().unwrap();
+    let id = session.id().clone();
+    session
+        .append(CompletedTurn {
+            messages: &exchange("first", "one"),
+            observed: None,
+            withheld: 0,
+            stop: TurnStop::Answered,
+        })
+        .unwrap();
+
+    assert_eq!(session.close().unwrap(), Some(id.clone()));
+
+    assert_eq!(store.resume(&id).unwrap().messages().len(), 2);
+}
+
+/// The session's own history is empty here, so only the file says there is more to lose.
+#[test]
+fn closing_a_session_another_program_wrote_to_keeps_it() {
+    let fixture = store();
+    let session = fixture.store.create().unwrap();
+    let path = session.path().to_owned();
+    fs::File::options()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{\"type\"")
+        .unwrap();
+
+    assert!(session.close().unwrap().is_some());
+
+    assert!(path.exists(), "a line this run did not write went with it");
+}
+
+/// Left by a killed run, and somebody's to resume: only the run that made it may remove it.
+#[test]
+fn closing_a_resumed_session_keeps_it_though_empty() {
+    let fixture = store();
+    let store = fixture.store;
+    let session = store.create().unwrap();
+    let id = session.id().clone();
+    let path = session.path().to_owned();
+    drop(session);
+
+    let resumed = store.resume(&id).unwrap();
+    assert_eq!(resumed.close().unwrap(), Some(id));
+
+    assert!(path.exists(), "a resumed session was removed");
 }

@@ -315,4 +315,43 @@ fn a_name_that_leaves_the_directory_is_refused() {
     }
     // The positive, without which a `file` that refused every name would pass.
     directory.file("file", OFlag::O_RDONLY).unwrap();
+
+    for name in ["", ".", "..", "../file", "within/file", "./file", absolute] {
+        let result = directory.remove(name);
+        assert!(
+            matches!(&result, Err(OwnedFileError::Io { source, .. }) if source.kind() == ErrorKind::InvalidInput),
+            "{name:?} was not refused a removal: {result:?}"
+        );
+    }
+    for planted in [
+        path.join("within/file"),
+        path.join("file"),
+        work.path().join("file"),
+    ] {
+        assert!(planted.exists(), "{} was removed", planted.display());
+    }
+}
+
+#[test]
+fn a_directory_swapped_after_it_was_opened_loses_no_file() {
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("owned");
+    let aside = work.path().join("aside");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("file"), "checked").unwrap();
+    let directory = OwnedDir::open(&path).unwrap();
+
+    fs::rename(&path, &aside).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("file"), "planted").unwrap();
+
+    directory.remove("file").unwrap();
+    assert!(
+        path.join("file").exists(),
+        "the file removed was in the directory swapped in"
+    );
+    assert!(
+        !aside.join("file").exists(),
+        "the file in the directory that was checked is still there"
+    );
 }

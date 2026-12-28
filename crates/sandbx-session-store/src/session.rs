@@ -8,6 +8,7 @@
 use std::fs::File;
 use std::io;
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
@@ -68,6 +69,7 @@ impl SessionStore {
                         history: History::default(),
                         shared_read: false,
                         torn: false,
+                        created: None,
                     };
                     let header = Record::Header(Header {
                         version: VERSION,
@@ -75,6 +77,10 @@ impl SessionStore {
                         created_at_millis: clock_millis()?,
                     });
                     session.write(&[header])?;
+                    session.created = Some(Created {
+                        directory,
+                        header: session.length()?,
+                    });
                     return Ok(session);
                 }
                 Err(SessionError::Io { source, .. })
@@ -133,6 +139,11 @@ impl SessionStore {
             .file(&name, OFlag::O_WRONLY | OFlag::O_APPEND)
             .map_err(session_error)?;
         let mut writer = hold(writer, &path)?;
+        // Opened before a run that stored nothing removed it, and locked after: what this
+        // run appended would go with the descriptor.
+        if unlinked(&writer, &path)? {
+            return Err(SessionError::NotFound { id: id.to_string() });
+        }
 
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
@@ -172,6 +183,7 @@ impl SessionStore {
             },
             shared_read,
             torn: false,
+            created: None,
         })
     }
 
@@ -179,10 +191,15 @@ impl SessionStore {
     /// [`SessionId`]'s field is private in `sandbx-session-id`, so nothing here can spell
     /// one its allowlist would refuse.
     fn transcript(&self, id: &SessionId) -> TranscriptPath {
-        let name = format!("{id}.jsonl");
+        let name = file_name(id);
         let path = self.root.join(&name);
         TranscriptPath { name, path }
     }
+}
+
+/// What the transcript of `id` is called within the root.
+fn file_name(id: &SessionId) -> String {
+    format!("{id}.jsonl")
 }
 
 /// The transcript's `bytes` as text, short of an unterminated last line that is not UTF-8:
@@ -263,6 +280,15 @@ fn hold(file: File, path: &Path) -> Result<Flock<File>, SessionError> {
     })
 }
 
+/// True when no name reaches the open `file` any more.
+pub(crate) fn unlinked(file: &File, path: &Path) -> Result<bool, SessionError> {
+    let metadata = file.metadata().map_err(|source| SessionError::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    Ok(metadata.nlink() == 0)
+}
+
 /// A transcript's file name within the root, and its full path.
 struct TranscriptPath {
     name: String,
@@ -279,6 +305,17 @@ pub struct Session {
     shared_read: bool,
     /// A write failed, and may have left part of a line behind it.
     torn: bool,
+    /// `None` for a resumed session, which [`Session::close`] therefore never removes.
+    created: Option<Created>,
+}
+
+/// What a session needs to remove the transcript it created.
+#[derive(Debug)]
+struct Created {
+    /// The root as vetted, so the removal is from the directory the transcript is in.
+    directory: OwnedDir,
+    /// How many bytes the header line took.
+    header: u64,
 }
 
 impl Session {
@@ -370,6 +407,41 @@ impl Session {
         self.history.absorb(turn.messages, accounting);
 
         Ok(())
+    }
+
+    /// Finish with the session, and give the id to resume it with.
+    ///
+    /// `None` where the transcript is removed: one this session created that holds its header
+    /// and nothing else. By the file's length and not the history, so part of a turn whose
+    /// write failed is kept, as is a line written by a program the lock does not bind.
+    ///
+    /// Dropping a session instead leaves the transcript as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Io`] where the transcript cannot be measured or removed.
+    pub fn close(self) -> Result<Option<SessionId>, SessionError> {
+        if let Some(Created { directory, header }) = &self.created
+            && self.length()? == *header
+        {
+            // `self` holds the lock until this returns, so no resume that takes it reads
+            // the file in between.
+            directory
+                .remove(&file_name(&self.id))
+                .map_err(session_error)?;
+            return Ok(None);
+        }
+
+        Ok(Some(self.id))
+    }
+
+    /// How many bytes the transcript holds.
+    fn length(&self) -> Result<u64, SessionError> {
+        let metadata = self.file.metadata().map_err(|source| SessionError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        Ok(metadata.len())
     }
 
     /// Append records as lines, in one write, so a torn write lands at the end of the
