@@ -345,10 +345,13 @@ impl Front for Drawn {
         let pane = self.pane();
         // Not drawn on a screen about to go, whichever way the turn ended.
         pane.screen.close();
+        // Asked before whether a write failed, and not reordered: one that fails between the
+        // two questions is then said as still being written, and not at all the other way round.
+        let writing = sandbx_logging::writing();
         // A call a stop abandoned can lose its record after the last one settled.
         pane.note_lost_trail();
         if let Some(path) = audit {
-            pane.note(&trail_line(&path, sandbx_logging::writing()));
+            pane.note(&trail_line(&path, writing));
         }
 
         let Self {

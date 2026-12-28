@@ -261,8 +261,10 @@ outright; the x32 ABI is refused wholesale.
   loss can. It is written under `--no-session` too, and it records commands,
   which can contain a secret. A file that cannot be opened refuses the run, and
   after a write that fails every further call in the run is refused, while calls
-  already approved finish unrecorded. A redirected stderr gets the records
-  instead, and there a failed write stops nothing
+  already approved finish unrecorded. A write that stalls holds its call, and a
+  stop cannot end a `bash`, `write` or `edit` held so, only killing sandbx can.
+  A redirected stderr gets the records instead, and there a failed write stops
+  nothing
   ([ADR-0026](context/adr-0026-audit-file-under-tui.md)).
 - **Only a spawned command's wall-clock time is bounded**: `bash` at 90 seconds
   by default, `sandbox-run` by an opt-in `--timeout`. The in-process tools are

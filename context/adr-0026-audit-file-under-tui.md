@@ -56,6 +56,9 @@ where it broke, and its last line may be cut short.
   and the model can still answer from what it has read.
 - **Try again on the next record.** A disk with room again would leave a gap in
   the middle of the file that nothing in it marks.
+- **Hand records to a thread that writes them.** A stop would never wait, but a
+  command could run before its record was in the file, and a signal would lose
+  what was queued.
 - **Refuse only the calls that write or run a program.** A read is on the trail
   because what was read can matter as much as what was written.
 
@@ -67,8 +70,10 @@ where it broke, and its last line may be cut short.
   leaves an empty file.
 - The turn keeps the exit code it earned: a caller learns of a lost trail from
   the account and not from the code.
-- A stop does not wait for a record stalled on its filesystem. The run ends
-  without it, and the line naming the file says the last records may be missing.
+- A call waits for its record. Where the filesystem of the file stalls, a stop
+  still abandons a read, and the line naming the file says the last records may
+  be missing. It cannot end a `bash`, `write` or `edit` whose record is stalled:
+  the run then hangs until the write returns or the process is killed.
 - Records survive a killed process. They are not synced to the disk, so the last
   ones may not survive a power loss.
 - Under `agent-run` and `sandbox-run`, and under `tui` with stderr redirected, a
