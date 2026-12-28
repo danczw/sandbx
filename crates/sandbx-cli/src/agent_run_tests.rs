@@ -10,6 +10,7 @@ use super::super::render::tests::{stop, text};
 use super::{AgentRun, Lines, round_cap, session_id};
 use crate::AgentError;
 use clap::Parser;
+use sandbx_agent_files::Agent;
 use sandbx_core::SandboxPolicy;
 use sandbx_event::{AgentEvent, StopReason};
 use sandbx_prompt::{ContentBlock, Prompt, RequestMessage, Role, Thinking, ToolChoice};
@@ -38,6 +39,22 @@ fn a_misplaced_separator_leaves_the_flag_a_prompt() {
     let args = agent_run(&["sandbx", "agent-run", "--allow-tool", "--", "write", "it"]);
 
     assert_eq!(args.to_prompt(), "write it");
+}
+
+/// `tui` asks by default; a script has nobody to answer.
+#[test]
+fn an_agent_run_asks_nothing_by_default() {
+    for flags in [&[][..], &["--allow-tool"], &["--allow-tool", "bash"]] {
+        let argv = [&["sandbx", "agent-run"], flags, &["--", "go"]].concat();
+        let args = agent_run(&argv);
+
+        let terminal = args.terminal(&args.tool_set(&Agent::default()));
+
+        assert!(
+            matches!(terminal, Ok(None)),
+            "{flags:?} opened a terminal to ask on"
+        );
+    }
 }
 
 #[test]

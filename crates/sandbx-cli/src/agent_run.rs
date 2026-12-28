@@ -29,7 +29,7 @@ use sandbx_turn::{Compaction, PromptUsage, TurnError, TurnLimits};
 use crate::{AgentError, Grants, PolicyError};
 
 use super::Device;
-use super::drive::{self, Front};
+use super::drive::{self, Answering, Front};
 use super::gate::{self, ToolSet, tool_name};
 use super::prompt::{Approve, Notes, Stderr, Terminal, to_stderr};
 use super::render::Render;
@@ -64,9 +64,8 @@ pub struct AgentRun {
     /// `+++` lines that takes `description`, `model` and `tools` as TOML.
     ///
     /// It can only narrow the run. A tool runs if the agent lists it and the run
-    /// offers it: `write`, `edit` and `bash` still need `--allow-tool`. An agent
-    /// without `tools` has every tool the run offers, and one with an empty list has
-    /// none. Its prompt is sent after `--system`, and its model wins over `--model`.
+    /// offers it, as `--allow-tool` and `--approve` say. An agent without `tools`
+    /// has every tool the run offers, and one with an empty list has none. Its prompt is sent after `--system`, and its model wins over `--model`.
     ///
     /// `default` is the agent without a file, which adds nothing.
     #[arg(long, value_name = "NAME", default_value_t)]
@@ -303,9 +302,10 @@ impl AgentRun {
         // Both before the credential and the session: a run with an agent to refuse or no
         // channel to ask on opens neither for a turn that will not happen.
         let agent = sandbx_agent_files::load(&self.agent, &|name| env::var_os(name))?;
-        let terminal = self.terminal(&agent)?;
+        let tools = self.tool_set(&agent);
+        let terminal = self.terminal(&tools)?;
 
-        Stderr.note(&self.tool_set(&agent).approved_line());
+        Stderr.note(&tools.approved_line());
         if let Some(line) = gate::agent_line(&agent) {
             Stderr.note(&line);
         }
@@ -318,7 +318,8 @@ impl AgentRun {
             ));
         }
 
-        drive::run(self, &agent, prompt, &mut conversation, || {
+        let answering = Answering { agent, tools };
+        drive::run(self, &answering, prompt, &mut conversation, || {
             let render = Render::with(io::stdout(), io::stderr())
                 .showing_thinking(self.reasoning())
                 .rendering(Device::of(&io::stdout()), Device::of(&io::stderr()));
@@ -327,8 +328,8 @@ impl AgentRun {
         .await
     }
 
-    /// The tools `agent` may use in this run. It takes the agent so that no caller can have
-    /// the run's own set by leaving the agent out.
+    /// The tools `agent` may use under `agent-run`, `tui` reading the flag its own way. It
+    /// takes the agent so that no caller can have the run's own set by leaving the agent out.
     pub(super) fn tool_set(&self, agent: &Agent) -> ToolSet {
         ToolSet::from_flag(self.allow_tool.as_deref()).narrowed_by(agent)
     }
@@ -354,15 +355,15 @@ impl AgentRun {
     ///
     /// [`AgentError::NoTerminal`] when `--approve call` was passed and there is no
     /// controlling terminal. Refused rather than served the argv answer, which would be
-    /// fail-open against the request (`context/adr-0019-per-call-consent-on-terminal.md`).
-    fn terminal(&self, agent: &Agent) -> Result<Option<Terminal>, AgentError> {
+    /// fail-open against the request (`context/adr-0027-ask-by-default-under-tui.md`).
+    fn terminal(&self, tools: &ToolSet) -> Result<Option<Terminal>, AgentError> {
         match self.approve {
             Approve::Run => Ok(None),
             Approve::Call => {
                 let terminal =
                     Terminal::open().map_err(|source| AgentError::NoTerminal { source })?;
                 // After the open: claiming the run will ask would be false for one that couldn't.
-                Stderr.note(&self.tool_set(agent).asking_line("on this terminal"));
+                Stderr.note(&tools.asking_line("on this terminal"));
                 Ok(Some(terminal))
             }
         }

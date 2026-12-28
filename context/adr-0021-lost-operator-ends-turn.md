@@ -7,7 +7,7 @@ date: 2026-10-08
 
 ## Context
 
-Under `--approve call` ([ADR-0019](adr-0019-per-call-consent-on-terminal.md)) a
+Under `--approve call` ([ADR-0027](adr-0027-ask-by-default-under-tui.md)) a
 terminal can hang up while a question is on it. A gate that can no longer be
 asked is not a gate that said no.
 

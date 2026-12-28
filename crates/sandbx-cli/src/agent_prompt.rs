@@ -2,7 +2,7 @@
 //!
 //! Its own module because the consent channel is neither argv nor the policy: it is a
 //! terminal, which `agent-run`'s stdout is not.
-//! `context/adr-0019-per-call-consent-on-terminal.md` has why it is that channel, and what
+//! `context/adr-0027-ask-by-default-under-tui.md` has why it is that channel, and what
 //! sharing it with the model's own text leaves open.
 
 use std::fs::File;

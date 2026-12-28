@@ -73,6 +73,32 @@ fn a_tui_run_that_stored_no_turn_leaves_no_transcript() {
     assert_eq!(transcripts(home.path()), Some(0));
 }
 
+/// The opening lines come from the flags the run was given, and each subcommand reads a
+/// missing one its own way.
+#[test]
+fn the_opening_lines_say_what_is_asked_about() {
+    let home = tempfile::tempdir().expect("a home");
+    let asked = "sandbx: each call that writes or runs a program will be asked for on this screen";
+
+    let stderr = run("tui", &[], Some(home.path()));
+    assert!(
+        stderr.contains(asked) && stderr.contains("tools approved: read, write, bash, edit"),
+        "{stderr}"
+    );
+
+    let stderr = run("tui", &["--approve", "run"], Some(home.path()));
+    assert!(
+        !stderr.contains("asked for") && stderr.contains("tools approved: read, ls, grep, find"),
+        "{stderr}"
+    );
+
+    let stderr = run("agent-run", &[], Some(home.path()));
+    assert!(
+        !stderr.contains("asked for") && stderr.contains("tools approved: read, ls, grep, find"),
+        "{stderr}"
+    );
+}
+
 /// Its session is asked for by name, so an empty one stays.
 #[test]
 fn an_agent_run_stores_only_under_the_flag() {

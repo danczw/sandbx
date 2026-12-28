@@ -33,7 +33,7 @@ deadlocks the turn on the current-thread runtime `sandbx-cli` builds.
 `Handle::block_on` panics in a runtime thread and `blocking_recv` panics in
 async context, so neither is a way out. A descriptor or a thread no task feeds
 is outside the rule, which is what
-[ADR-0019](adr-0019-per-call-consent-on-terminal.md) relies on. Nothing else is
+[ADR-0027](adr-0027-ask-by-default-under-tui.md) relies on. Nothing else is
 in flight while the gate decides: a batch of reads is asked about in full before
 any is spawned, and any other call runs alone (#242).
 
@@ -97,7 +97,7 @@ A bare flag beside a named one narrows to the named one, the fail-closed reading
 - The gate decides whether a call may run, not whether it should: an approved
   call runs, and sandbx bounds what it can reach.
 - `--allow-tool bash` covers every command the model chooses, including one a
-  prompt injection induced (#165). ADR-0019 adds the narrower answer.
+  prompt injection induced (#165). ADR-0027 adds the narrower answer.
 - The blocking rule is a precondition on whoever implements `CallGate`. The type
   system does not check it.
 - The line reporting a call comes from `settled` and not `approve`, so a call

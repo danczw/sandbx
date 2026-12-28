@@ -78,6 +78,14 @@ impl ToolSet {
         }
     }
 
+    /// The set for a run that asks about every call doing more than read, with no
+    /// `--allow-tool` read as the bare flag: the operator's answer is what holds a call back.
+    ///
+    /// Only for a gate that has an operator to ask. Without one, every tool would run.
+    pub(super) fn from_flag_asking(allowed: Option<&[BuiltinTool]>) -> Self {
+        Self::from_flag(Some(allowed.unwrap_or_default()))
+    }
+
     /// The tools in this set that `agent` lists too, or all of them where it lists none.
     pub(super) fn narrowed_by(self, agent: &Agent) -> Self {
         let tools = agent.tools.clone();
@@ -108,7 +116,7 @@ impl ToolSet {
         (!self.offered.contains(&tool)).then(|| {
             format!(
                 "the `{name}` tool is not approved for this run: \
-                 it runs only when sandbx is started with `{ALLOW_TOOL} {name}`"
+                 it runs when sandbx is started with `{ALLOW_TOOL} {name}`"
             )
         })
     }
@@ -161,7 +169,7 @@ impl ToolSet {
             format!(
                 "sandbx: nothing in this run will be asked for: `{APPROVE_CALL}` asks only \
                  about tools that write or run a program, and the agent `{agent}` lists none \
-                 that `{ALLOW_TOOL}` approved"
+                 that this run offers"
             )
         } else {
             format!(
@@ -172,11 +180,11 @@ impl ToolSet {
     }
 }
 
-/// The gate `agent-run` drives: argv decides, an operator may narrow it, and every call
+/// The gate both subcommands drive: argv decides, an operator may narrow it, and every call
 /// is reported once.
 ///
-/// `terminal` is `Some` under `--approve call` alone. Absent, argv is the whole answer and
-/// the run asks nobody, which is what makes it usable from a script.
+/// `terminal` is `Some` under `--approve call` alone, `tui`'s default. Absent, argv is the
+/// whole answer and the run asks nobody, which is what makes `agent-run` usable from a script.
 pub(super) struct ArgvGate<'a, T> {
     tools: &'a ToolSet,
     terminal: Option<T>,

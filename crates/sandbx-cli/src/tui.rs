@@ -1,8 +1,9 @@
 //! `sandbx tui`: one prompt, one turn, drawn on a screen a keypress can stop.
 //!
 //! Every flag and the policy are `agent-run`'s; what differs is where the turn is reported,
-//! that an operator can end one mid-flight, and that the session is saved unless
-//! `--no-session` says otherwise. `--approve call` asks on the screen, in `modal`, and no
+//! that an operator can end one mid-flight, that the session is saved unless `--no-session`
+//! says otherwise, and that `--approve` defaults to `call`
+//! (`context/adr-0027-ask-by-default-under-tui.md`). It asks on the screen, in `modal`, and no
 //! line of the account reaches the stderr the screen covers: the transcript is printed once
 //! the screen is given back, the alternate screen keeping nothing it showed (#224).
 //!
@@ -22,6 +23,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use sandbx_agent_files::Agent;
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
 use sandbx_event::AgentEvent;
 use sandbx_screen::{Page, Reasoning, Screen, Shown, Transcript};
@@ -29,7 +31,7 @@ use sandbx_session_bridge::{Conversation, SessionChoice};
 use sandbx_tui_input::{Answers, Keys, Stopped};
 use sandbx_turn::TurnError;
 
-use super::drive::{self, Front};
+use super::drive::{self, Answering, Front};
 use super::ending::counted;
 use super::gate::{self, ToolSet};
 use super::modal::{Modal, Shows};
@@ -37,11 +39,55 @@ use super::prompt::{Notes, Stderr, account};
 use super::{AgentRun, Approve, Device};
 use crate::AgentError;
 
+/// The short and the long `--help` of `tui`'s own `--allow-tool` and `--approve`.
+const ALLOW_TOOL_HELP: [&str; 2] = [
+    "Limit which tools that do more than read may be asked about. Repeatable",
+    "Limit which tools that do more than read may be asked about. Repeatable.
+
+Without it you are asked before each `write`, `edit` and `bash`. Name a tool and only the \
+ones named are asked about: a call to another goes back to the model refused, without a \
+question. Bare, it names all seven. `read`, `ls`, `grep` and `find` run without a question \
+either way.
+
+Under `--approve run` nothing asks you, and this flag is what lets a tool run at all: \
+without it only those four do, and `--allow-tool bash` lets the model run every command it \
+chooses to. The policy flags are still what bounds where a call can reach.",
+];
+const APPROVE_HELP: [&str; 2] = [
+    "Ask before each call, or decide once from argv",
+    "Ask before each call, or decide once from argv.
+
+`call`, the default, asks on the screen before each call that does more than read. Press \
+`y` for the one call, `n` to refuse it, or `a` to approve it and every later one like it \
+this turn: after a `write` or an `edit`, both of those tools, and after a `bash`, `bash` \
+alone. Page down and page up scroll a call too long to show at once, and `y` and `a` count \
+only once you have reached its end.
+
+`run` asks nothing and takes the whole answer from `--allow-tool`: a tool it names runs \
+without a question, and a `write`, an `edit` or a `bash` it leaves out is refused.
+
+A terminal that goes away mid-run ends the turn there: the call being asked about and every \
+call behind it are refused, nothing after them runs, and the run exits 3.",
+];
+
 /// `sandbx tui [--allow-…] -- <prompt>`
+// The two flags that differ from `agent-run`'s. `mut_arg` panics on an id the flattened
+// struct no longer has, so a rename there cannot leave `tui` on the other default unnoticed.
 #[derive(Debug, clap::Args)]
+#[command(
+    mut_arg("allow_tool", |arg| {
+        arg.help(ALLOW_TOOL_HELP[0]).long_help(ALLOW_TOOL_HELP[1])
+    }),
+    mut_arg("approve", |arg| {
+        arg.default_value("call")
+            .help(APPROVE_HELP[0])
+            .long_help(APPROVE_HELP[1])
+    })
+)]
 pub struct Tui {
-    // Flattened rather than re-declared: one flag meaning two things across two
-    // subcommands is how a policy gets narrower on one of them and nobody notices.
+    // Flattened rather than re-declared: a flag that means something else on one subcommand
+    // is how a policy gets narrower there and nobody notices. The two above differ in what
+    // leaving them out means, and say so in their own help.
     #[command(flatten)]
     run: AgentRun,
 
@@ -75,7 +121,7 @@ impl Tui {
 
         // Every file and not the named one alone, so a broken one is met at startup.
         let agent = self.run.agent_among_all()?;
-        let tools = self.run.tool_set(&agent);
+        let tools = self.tool_set(&agent);
 
         let mut approved = vec![tools.approved_line()];
         approved.extend(gate::agent_line(&agent));
@@ -110,16 +156,23 @@ impl Tui {
             Stderr.note(&format!("sandbx: session {id} started"));
         }
 
-        let code = drive::run(&self.run, &agent, prompt.clone(), &mut conversation, || {
-            Drawn::enter(
-                &prompt,
-                &approved,
-                shown,
-                audit,
-                self.run.reasoning(),
-                self.run.approve,
-            )
-        })
+        let answering = Answering { agent, tools };
+        let code = drive::run(
+            &self.run,
+            &answering,
+            prompt.clone(),
+            &mut conversation,
+            || {
+                Drawn::enter(
+                    &prompt,
+                    &approved,
+                    shown,
+                    audit,
+                    self.run.reasoning(),
+                    self.run.approve,
+                )
+            },
+        )
         .await;
 
         // Whatever the run came to, a refused policy included, and once the screen is gone.
@@ -128,6 +181,19 @@ impl Tui {
         }
 
         code
+    }
+
+    /// The tools `agent` may use in this run.
+    ///
+    /// Decided by the same `--approve` that decides whether [`Drawn`] asks: a set made for
+    /// asking, over a gate that asks nobody, would run every tool.
+    fn tool_set(&self, agent: &Agent) -> ToolSet {
+        let allowed = self.run.allow_tool.as_deref();
+        match self.run.approve {
+            Approve::Run => ToolSet::from_flag(allowed),
+            Approve::Call => ToolSet::from_flag_asking(allowed),
+        }
+        .narrowed_by(agent)
     }
 
     /// The session this run keeps, a new one unless a flag says otherwise.
@@ -559,8 +625,8 @@ impl CallGate for Gate<'_> {
     /// unrecorded. Asked first, so no operator is asked about a call that cannot run, and of
     /// `sandbx_logging` each time, so a gate built for a later turn refuses too.
     ///
-    /// Otherwise delegated, never re-derived: one `--allow-tool` approving two different sets
-    /// across two subcommands is the divergence nobody notices until a `bash` runs.
+    /// Otherwise delegated, never re-derived: a second reading of the tool set here is the
+    /// divergence nobody notices until a `bash` runs.
     ///
     /// An allowed call is named on the screen until it settles, and only an allowed one: a
     /// refusal never ran, and says so as it settles (#169).

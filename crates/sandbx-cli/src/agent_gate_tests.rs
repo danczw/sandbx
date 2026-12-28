@@ -924,3 +924,24 @@ fn the_announcement_says_where_a_call_is_asked_or_that_none_is() {
          tools `--allow-tool` approved, and none was"
     );
 }
+
+/// Left out is every tool here and no tool to `from_flag`; named, the two agree, so asking
+/// lifts no ceiling the command line set.
+#[test]
+fn asking_widens_only_a_flag_left_out() {
+    assert_eq!(
+        ToolSet::from_flag_asking(None).names(),
+        ["read", "write", "bash", "edit", "ls", "grep", "find"]
+    );
+    assert_eq!(
+        ToolSet::from_flag(None).names(),
+        ["read", "ls", "grep", "find"]
+    );
+    for named in [&[][..], &[BuiltinTool::Edit], &[BuiltinTool::Read]] {
+        assert_eq!(
+            ToolSet::from_flag_asking(Some(named)).names(),
+            ToolSet::from_flag(Some(named)).names(),
+            "`--allow-tool` naming {named:?}"
+        );
+    }
+}

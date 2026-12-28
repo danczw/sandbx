@@ -269,8 +269,8 @@ answers by reading that tree alone:
 sandbx agent-run --allow-read ./src -- "find the TODO comments under src"
 ```
 
-Changing a file takes a second decision — only the four read-only tools are
-approved by default:
+Changing a file takes a second decision — under `agent-run` only the four
+read-only tools are approved by default:
 
 ```sh
 sandbx agent-run \
@@ -294,21 +294,20 @@ sandbx: write /etc/hosts — refused by the policy: outside every writable root
 sandbx: bash — refused: the `bash` tool is not approved for this run: …
 ```
 
-To decide each call yourself, `--approve call` asks on your terminal before every
-write and every command — `y` for this call, `n` to refuse it, `a` for it and
-every later one like it this turn: `write` and `edit` share an `a`, and `bash`
-has its own. Read-only calls are not asked about,
-`--allow-tool` must still have approved the tool at all, and a run with no
-terminal refuses to start rather than falling back to the per-run answer. A long
-command or file is asked about a page at a time: enter shows the next, `n`
-refuses on any, and `y` and `a` count on the last alone. The per-call lines move
-to the terminal with the question, so `2> ~/run.log` cannot leave you answering
-one call blind.
+To decide each call yourself, `--approve call` asks on your terminal before
+every write and every command — `y` for this call, `n` to refuse it, `a` for it
+and every later one like it this turn: `write` and `edit` share an `a`, and
+`bash` has its own. Read-only calls are not asked about, `--allow-tool` must
+still have approved the tool at all, and a run with no terminal refuses to start
+rather than falling back to the per-run answer. A long command or file is asked
+about a page at a time: enter shows the next, `n` refuses on any, and `y` and
+`a` count on the last alone. The per-call lines move to the terminal with the
+question, so `2> ~/run.log` cannot leave you answering one call blind.
 
 | flag | |
 |------|--|
-| `--allow-tool [TOOL]` | approve a tool that does more than read. Repeatable; bare approves all seven |
-| `--approve WHEN`  | `run` (default) takes the answer from `--allow-tool` alone; `call` asks on your terminal per write and per command |
+| `--allow-tool [TOOL]` | approve a tool that does more than read. Repeatable; bare approves all seven. Where `tui` asks per call, it limits which tools it may ask about, and left out it limits none |
+| `--approve WHEN`  | `run`, `agent-run`'s default, takes the answer from `--allow-tool` alone; `call`, `tui`'s default, asks per write, edit and command. `a` covers later calls this turn: `write` and `edit` together, `bash` alone |
 | `--agent NAME`    | let a named agent answer: a prompt, model and tool list from a file, as below |
 | `--model NAME`    | which model to ask, unless the agent sets its own. Default `claude-sonnet-5` |
 | `--max-tokens N`  | cap what the model may produce in one round, reasoning included. Default 64000. A tool call cut at the cap does not run and the model is asked for smaller steps; three such rounds in a row end the turn |
@@ -339,29 +338,34 @@ sandbx agent-run --agent review -- "what does the last commit break?"
 
 Every key is optional, and so is the header. An agent can only narrow a run: a
 tool runs if the agent lists it *and* the run offers it, so one listing `bash`
-still needs `--allow-tool bash`. Without `tools` it has every tool the run
-offers; with an empty list it has none. A file with an unknown key, one another
-user can write, and a symbolic or hard link are refused, and none is ever read
-from the directory you run in.
+still needs `--allow-tool bash`, or under `tui` your yes. Without `tools` it has
+every tool the run offers; with an empty list it has none. A file with an
+unknown key, one another user can write, and a symbolic or hard link are
+refused, and none is ever read from the directory you run in.
 
 One question, one answer, then the process ends. `sandbx tui` takes the same
-flags and draws that turn on a screen instead of streaming it, with the
-running call named under the last line of the log. Ctrl-c or escape ends it
-mid-flight — a saved session keeping the rounds it finished, and the one it
-stopped in if it was running tools, with the output of the call it stopped
-on withheld, and a running `bash` command killed and a call that only reads
-left running, where a `write` or `edit` finishes first. When the turn ends
-the screen goes and the transcript is printed in its place, so the answer
-stays in your scrollback. It needs a terminal on stdout, so it refuses a
-piped run. `--approve call` asks on the screen, in rows under the transcript,
-and one key answers: `y`, `n` or `a`, escape or ctrl-c refusing the call
-and ending the turn ([#225](https://github.com/danczw/sandbx/issues/225)).
-Page down and page up scroll a question taller than the screen, and `y` and
-`a` count once its last row has been shown:
+flags and draws that turn on a screen instead of streaming it, with the running
+call named under the last line of the log. Ctrl-c or escape ends it mid-flight —
+a saved session keeping the rounds it finished, and the one it stopped in if it
+was running tools, with the output of the call it stopped on withheld, and a
+running `bash` command killed and a call that only reads left running, where a
+`write` or `edit` finishes first. When the turn ends the screen goes and the
+transcript is printed in its place, so the answer stays in your scrollback. It
+needs a terminal on stdout, so it refuses a piped run. It asks before each
+`write`, `edit` and `bash` unless `--approve run` is given, on the screen, in
+rows under the transcript, and one key answers: `y`, `n` or `a`, escape or
+ctrl-c refusing the call and ending the turn
+([#225](https://github.com/danczw/sandbx/issues/225)). Page down and page up
+scroll a question taller than the screen, and `y` and `a` count once its last
+row has been shown:
 
 ```sh
-sandbx tui --allow-tool bash -- "what is in this directory?"
+sandbx tui -- "add a doc comment to every public fn under src"
 ```
+
+`--allow-tool` limits what it may ask about: with `--allow-tool edit`, a `write`
+or a `bash` is refused without a question. `--approve run` asks nothing and
+takes `--allow-tool` as the whole answer, as `agent-run` does.
 
 `tui` saves the conversation unless `--no-session` is given. A run that is not
 killed ends by printing the command that resumes it, or by removing a session it
@@ -392,12 +396,12 @@ The table is these two subcommands because `sandbox-run` relays the child's own
 code, where a 64 is the child's rather than sandbx's — as a 1, 2 or 3 there
 already is.
 
-> **By default nothing asks you before an approved tool call runs.**
-> `--allow-tool` is per tool per run, not per call: approve `bash` and the model
-> runs every command it chooses. `--approve call` needs a terminal, so an
-> unattended run cannot have it. Either way the sandbox is the control, not the
-> asking: approve the fewest tools, grant the narrowest tree, and read
-> [SECURITY.md](SECURITY.md) first.
+> **Under `agent-run`, by default nothing asks you before an approved tool call
+> runs.** `--allow-tool` is per tool per run, not per call: approve `bash` and
+> the model runs every command it chooses. `--approve call`, the default under
+> `tui`, needs a terminal, so an unattended run cannot have it. Either way the
+> sandbox is the control, not the asking: approve the fewest tools, grant the
+> narrowest tree, and read [SECURITY.md](SECURITY.md) first.
 >
 > `--allow-env ANTHROPIC_API_KEY` is refused here: sandbx makes the provider call
 > itself. Every other variable you name is passed in full, so that is the flag to
