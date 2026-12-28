@@ -107,4 +107,8 @@ fn a_file_that_cannot_be_opened_refuses_the_run() {
         <[PathBuf; 0]>::default(),
         "it was followed"
     );
+    assert!(
+        !state.join("sessions").exists(),
+        "the refusal left behind a session no turn was stored in"
+    );
 }

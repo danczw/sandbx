@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -96,9 +97,16 @@ pub fn write_to(directory: &Path) -> Result<PathBuf, OwnedFileError> {
 }
 
 /// Why the file [`write_to`] opened stopped taking records, or `None` where it has not or
-/// there is none. Once it has, it stays so.
+/// there is none. Once it has, it stays so. A write still under way is not a failure yet;
+/// [`writing`] is what tells of it.
 pub fn failure() -> Option<String> {
     opened()?.failed.get().map(io::Error::to_string)
+}
+
+/// Whether a record is on its way to the file [`write_to`] opened and not there yet. For a
+/// run about to end, which would leave a record stalled on its filesystem behind.
+pub fn writing() -> bool {
+    opened().is_some_and(|file| file.pending.load(Ordering::SeqCst) > 0)
 }
 
 /// The file in force, with [`FILE`] released.
@@ -114,7 +122,9 @@ impl Write for Audit {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match opened() {
             Some(file) => {
+                file.pending.fetch_add(1, Ordering::SeqCst);
                 file.record(buf);
+                file.pending.fetch_sub(1, Ordering::SeqCst);
                 // Success whatever became of it: with `log_internal_errors` on, which only a
                 // default keeps off, `tracing-subscriber` prints an error it is handed to
                 // stderr, over the screen. [`failure`] is where it is told.
@@ -143,6 +153,8 @@ struct AuditFile {
     file: Mutex<File>,
     /// Outside the lock, for the reason [`FILE`] is not held across a write.
     failed: OnceLock<io::Error>,
+    /// How many records are being written or wait for the one that is.
+    pending: AtomicUsize,
 }
 
 impl AuditFile {
@@ -150,6 +162,7 @@ impl AuditFile {
         Self {
             file: Mutex::new(file),
             failed: OnceLock::new(),
+            pending: AtomicUsize::new(0),
         }
     }
 

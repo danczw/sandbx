@@ -10,7 +10,7 @@ use super::super::ending::{INCOMPLETE, NO_CONSENT};
 use super::super::gate::ToolSet;
 use super::super::render::Render;
 use super::super::{Approve, Device};
-use super::{Drawn, Tui, UNRECORDED, given_back, left, trail};
+use super::{Drawn, Tui, UNRECORDED, given_back, left, trail, trail_line};
 use crate::{AgentError, Cli, Command};
 use clap::Parser;
 use sandbx_agent_files::Agent;
@@ -535,4 +535,18 @@ fn a_run_that_stored_no_turn_leaves_no_transcript() {
         .expect("the store")
         .count();
     assert_eq!(left, 0, "the header-only transcript is still there");
+}
+
+/// The path is the environment's, and an escape in it would rewrite the terminal.
+#[test]
+fn the_last_line_names_the_file_and_what_it_may_lack() {
+    let path = Path::new("/state/\x1b[2J/1-2.log");
+
+    let whole = trail_line(path, false);
+    assert!(
+        whole.contains("1-2.log") && !whole.contains('\x1b') && !whole.contains("may lack"),
+        "{whole:?}"
+    );
+    let stalled = trail_line(path, true);
+    assert!(stalled.contains("may lack its last records"), "{stalled:?}");
 }

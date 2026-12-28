@@ -67,6 +67,8 @@ where it broke, and its last line may be cut short.
   leaves an empty file.
 - The turn keeps the exit code it earned: a caller learns of a lost trail from
   the account and not from the code.
+- A stop does not wait for a record stalled on its filesystem. The run ends
+  without it, and the line naming the file says the last records may be missing.
 - Records survive a killed process. They are not synced to the disk, so the last
   ones may not survive a power loss.
 - Under `agent-run` and `sandbox-run`, and under `tui` with stderr redirected, a
