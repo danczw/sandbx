@@ -115,8 +115,9 @@ impl Write for Audit {
         match opened() {
             Some(file) => {
                 file.record(buf);
-                // Success whatever became of it: `tracing-subscriber` prints an error it is
-                // handed to stderr, over the screen. [`failure`] is where it is told.
+                // Success whatever became of it: with `log_internal_errors` on, which only a
+                // default keeps off, `tracing-subscriber` prints an error it is handed to
+                // stderr, over the screen. [`failure`] is where it is told.
                 Ok(buf.len())
             }
             None => io::stderr().write(buf),
@@ -160,7 +161,7 @@ impl AuditFile {
             return;
         }
         if let Err(error) = file.write_all(record) {
-            // Never set already: it is set here alone, under the lock.
+            // Never set already: this is the one place, under the lock.
             let _ = self.failed.set(error);
         }
     }

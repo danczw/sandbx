@@ -550,8 +550,8 @@ impl CallGate for Gate<'_> {
     /// unrecorded. Asked first, so no operator is asked about a call that cannot run, and of
     /// `sandbx_logging` each time, so a gate built for a later turn refuses too.
     ///
-    /// Otherwise delegated, never re-derived: one `--allow-tool` approving two different sets across
-    /// two subcommands is the divergence nobody notices until a `bash` runs.
+    /// Otherwise delegated, never re-derived: one `--allow-tool` approving two different sets
+    /// across two subcommands is the divergence nobody notices until a `bash` runs.
     ///
     /// An allowed call is named on the screen until it settles, and only an allowed one: a
     /// refusal never ran, and says so as it settles (#169).
