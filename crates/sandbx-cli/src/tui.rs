@@ -99,7 +99,7 @@ impl Tui {
         })?;
         if let (SessionChoice::New, Some(id)) = (self.session(), conversation.id()) {
             // No command to resume it: a session that stores no turn is removed below.
-            eprintln!("sandbx: session {id} started");
+            Stderr.note(&format!("sandbx: session {id} started"));
         }
 
         let code = drive::run(&self.run, &agent, prompt.clone(), &mut conversation, || {
@@ -114,8 +114,6 @@ impl Tui {
         .await;
 
         // Whatever the run came to, a refused policy included, and once the screen is gone.
-        // `Stderr` and not `eprintln!`, which panics on a stderr that hung up and would lose
-        // the code (#264).
         if let Some(line) = left(conversation) {
             Stderr.note(&line);
         }

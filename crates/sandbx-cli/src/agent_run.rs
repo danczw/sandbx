@@ -311,7 +311,9 @@ impl AgentRun {
         let mut conversation = drive::open(self.session())?;
         if let (SessionChoice::New, Some(id)) = (self.session(), conversation.id()) {
             // The id twice, because the second half is the line somebody copies.
-            eprintln!("sandbx: session {id} started; resume it with --session {id}");
+            Stderr.note(&format!(
+                "sandbx: session {id} started; resume it with --session {id}"
+            ));
         }
 
         drive::run(self, &agent, prompt, &mut conversation, || {

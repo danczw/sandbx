@@ -8,16 +8,16 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 use sandbx_pty_fixture::{Pty, pty};
 
 /// How a run ends once its session and its policy were both accepted.
 const NO_KEY: &str = "no API key";
 
-/// `subcommand` with `flags`, on a terminal, which `tui` refuses to start without: its
-/// stderr. `home` is where its state goes, and nowhere where there is none.
-fn run(subcommand: &str, flags: &[&str], home: Option<&Path>) -> String {
+/// `subcommand` with `flags`, on a terminal, which `tui` refuses to start without. `home` is
+/// where its state goes, and nowhere where there is none; `stderr` is its stderr.
+fn spawn(subcommand: &str, flags: &[&str], home: Option<&Path>, stderr: Stdio) -> Output {
     let project = tempfile::tempdir().expect("a project");
     // Apart from the project, whose default grant must not reach it.
     let config = tempfile::tempdir().expect("a config home");
@@ -35,11 +35,17 @@ fn run(subcommand: &str, flags: &[&str], home: Option<&Path>) -> String {
         .env_remove("XDG_STATE_HOME")
         .env_remove("ANTHROPIC_API_KEY")
         .env("XDG_CONFIG_HOME", config.path())
-        .stdout(slave);
+        .stdout(slave)
+        .stderr(stderr);
     if let Some(home) = home {
         command.env("HOME", home);
     }
-    let output = command.output().expect("sandbx should start");
+    command.output().expect("sandbx should start")
+}
+
+/// What [`spawn`] wrote to a stderr that was read.
+fn run(subcommand: &str, flags: &[&str], home: Option<&Path>) -> String {
+    let output = spawn(subcommand, flags, home, Stdio::piped());
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
@@ -92,4 +98,17 @@ fn a_tui_run_with_nowhere_to_save_names_the_flag() {
 
     let stderr = run("tui", &["--no-session"], None);
     assert!(!stderr.contains("nowhere to keep sessions"), "{stderr}");
+}
+
+/// A write to it fails, and a panic over that would skip the removal.
+#[test]
+fn a_stderr_nobody_reads_leaves_no_transcript_either() {
+    let home = tempfile::tempdir().expect("a home");
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+
+    let output = spawn("tui", &[], Some(home.path()), writer.into());
+
+    assert_eq!(output.status.code(), Some(1), "not the missing key's code");
+    assert_eq!(transcripts(home.path()), Some(0));
 }
