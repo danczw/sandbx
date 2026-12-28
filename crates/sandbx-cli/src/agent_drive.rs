@@ -27,8 +27,8 @@ use crate::AgentError;
 
 /// Who answers a turn, and the tools that may run in it.
 ///
-/// Made by each subcommand and not here, `--allow-tool` left out meaning no tool to one and
-/// a question to the other.
+/// Made by each subcommand and not here: `--allow-tool` left out refuses a `bash` under
+/// `agent-run`, and has `tui` ask about it.
 pub(super) struct Answering {
     pub(super) agent: Agent,
     pub(super) tools: ToolSet,

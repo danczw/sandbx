@@ -85,7 +85,6 @@ pub(crate) fn driven<F: Front>(
     driven_as(&answering, args, policy, rounds, conversation, front)
 }
 
-/// `agent` answering with the tools `agent-run` gives it.
 fn answering(args: &AgentRun, agent: Agent) -> Answering {
     let tools = args.tool_set(&agent);
     Answering { agent, tools }

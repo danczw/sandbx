@@ -39,7 +39,7 @@ use super::prompt::{Notes, Stderr, account};
 use super::{AgentRun, Approve, Device};
 use crate::AgentError;
 
-/// The short and the long `--help` of `tui`'s own `--allow-tool` and `--approve`.
+/// The short `--help`, then the long.
 const ALLOW_TOOL_HELP: [&str; 2] = [
     "Limit which tools that do more than read may be asked about. Repeatable",
     "Limit which tools that do more than read may be asked about. Repeatable.
@@ -183,10 +183,9 @@ impl Tui {
         code
     }
 
-    /// The tools `agent` may use in this run.
-    ///
-    /// Decided by the same `--approve` that decides whether [`Drawn`] asks: a set made for
-    /// asking, over a gate that asks nobody, would run every tool.
+    /// The tools `agent` may use in this run, decided by the same `--approve` that decides
+    /// whether [`Drawn`] asks: a set made for asking, over a gate that asks nobody, would run
+    /// every tool.
     fn tool_set(&self, agent: &Agent) -> ToolSet {
         let allowed = self.run.allow_tool.as_deref();
         match self.run.approve {

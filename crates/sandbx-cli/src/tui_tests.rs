@@ -95,7 +95,6 @@ impl Operator for &mut Refusing {
     fn report(&mut self, _: &str) {}
 }
 
-/// What becomes of one call.
 #[derive(Debug, PartialEq, Eq)]
 enum Fate {
     Runs,
