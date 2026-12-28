@@ -91,7 +91,12 @@ pub enum Command {
     /// Ask the same question on a screen you can watch, and stop
     ///
     /// Takes every flag `agent-run` takes and bounds a tool call the same way.
-    /// Unlike `agent-run`, it saves the conversation unless `--no-session` is
+    /// Unlike `agent-run`, it asks before each `write`, `edit` and `bash` runs, on
+    /// this screen, under the transcript: press y, n or a. `--allow-tool` limits
+    /// which of them may be asked about, and `--approve run` asks nothing and takes
+    /// `--allow-tool` as the whole answer. The sandbox bounds a call either way.
+    ///
+    /// Also unlike `agent-run`, it saves the conversation unless `--no-session` is
     /// given: a plaintext transcript, holding whatever a tool read, that nothing
     /// expires. A run that is not killed ends by printing the command that resumes
     /// it, or by removing a session it started that stored no turn.
@@ -113,13 +118,12 @@ pub enum Command {
     /// pane rather than on stderr.
     ///
     /// Needs a terminal on stdout; use `agent-run` for a run whose output is read by
-    /// something else. `--approve call` asks on this screen, under the transcript:
-    /// press y, n or a.
+    /// something else.
     ///
     /// Put the prompt after `--`:
     ///
     /// ```text
-    /// sandbx tui --allow-tool bash -- "what is in this directory?"
+    /// sandbx tui -- "add a doc comment to every public fn under src"
     /// ```
     #[command(verbatim_doc_comment)]
     Tui(Tui),

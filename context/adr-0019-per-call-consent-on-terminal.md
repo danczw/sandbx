@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR-0027](adr-0027-ask-by-default-under-tui.md)
 date: 2026-10-07
 ---
 

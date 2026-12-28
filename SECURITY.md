@@ -123,13 +123,13 @@ outright; the x32 ABI is refused wholesale.
   [ADR-0017](context/adr-0017-conceal-harness-process.md)).
 - **An agent file cannot widen a run.** A tool runs if the agent lists it and
   the run offers it, so a file listing `bash` runs none without `--allow-tool
-  bash`, and an empty list runs nothing, reads included. No key names a path,
-  the network or the environment. Files are read from
-  `$XDG_CONFIG_HOME/sandbx/agents`, else `~/.config/sandbx/agents`, never from
-  the working directory, once and before the first request. Refused: a file
-  sandbx cannot parse, one another user can write or owns, one with a second
-  hard link, a symbolic link, and a directory that is a symbolic link or that
-  another user can write or owns
+  bash`, or under `tui` without the operator's yes, and an empty list runs
+  nothing, reads included. No key names a path, the network or the environment.
+  Files are read from `$XDG_CONFIG_HOME/sandbx/agents`, else
+  `~/.config/sandbx/agents`, never from the working directory, once and before
+  the first request. Refused: a file sandbx cannot parse, one another user can
+  write or owns, one with a second hard link, a symbolic link, and a directory
+  that is a symbolic link or that another user can write or owns
   ([ADR-0025](context/adr-0025-agents-only-narrow.md)).
 - **The path a grant was vetted as is the path the kernel is told about.** Each
   grant carries the `(dev, ino)` the harness vetted. The helper refuses the run
@@ -202,33 +202,38 @@ outright; the x32 ABI is refused wholesale.
   `PATH` when it cannot read the terminal size, which `tui`'s key reader can
   still trigger when a resize races a hangup
   ([#269](https://github.com/danczw/sandbx/issues/269)).
-- **Approval is not enforcement, and by default it is per tool per run**
-  ([#165](https://github.com/danczw/sandbx/issues/165)). The four read-only
-  tools run; `write`, `edit` and `bash` are refused until `--allow-tool` names
-  them. Under the default `--approve run`, every later call to an approved tool
-  runs, one a prompt injection induced included. `--approve call` asks per write
-  or command and shows the command, path, content or text whole, taking a yes
-  only once its end has been on screen
+- **Approval is not enforcement.** `agent-run` takes it per tool per run by
+  default, `--approve run`, and `tui` per call, `--approve call`
+  ([#165](https://github.com/danczw/sandbx/issues/165),
+  [#596](https://github.com/danczw/sandbx/issues/596)). The four read-only tools
+  run unasked under both. Under `run`, `write`, `edit` and `bash` are refused
+  until `--allow-tool` names them, and then every call to one runs, one a prompt
+  injection induced included. `call` asks per write, edit or command: under
+  `agent-run` only about tools `--allow-tool` named, under `tui` about all three
+  unless `--allow-tool` names fewer. It shows the command, path, content or text
+  whole, taking a yes only once its end has been on screen
   ([#563](https://github.com/danczw/sandbx/issues/563)): shown is not read, and
   an `a` covers later calls this turn that are never shown, every `write` and
-  `edit` after either, and every `bash` after a `bash`. `agent-run` refuses to
-  start without a terminal. Each question line opens with `sandbx:` in inverse
-  video, which the stripped arguments cannot produce, and under `tui` keys typed
-  before the question is drawn, or within 700 ms of it or of the last key, are
-  discarded. The model's text can still print a line that looks like sandbx's
-  own: newlines pass, and a piped stdout gets control characters raw, and a pipe
-  into a program drawing on the same terminal (`| cat`) can erase earlier lines.
-  Under `tui`, without the kitty keyboard protocol, a held key's first repeat
-  can answer where the terminal's repeat delay exceeds 700 ms. A terminal lost
-  mid-run refuses the pending call and exits 3
-  ([#218](https://github.com/danczw/sandbx/issues/218),
+  `edit` after either, and every `bash` after a `bash`. A path that is a symlink
+  is shown as sent, not as the file it leads to
+  ([#585](https://github.com/danczw/sandbx/issues/585)). Under `call`,
+  `agent-run` refuses to start without a terminal. Each question line opens with
+  `sandbx:` in inverse video, which the stripped arguments cannot produce, and
+  under `tui` keys typed before the question is drawn, or within 700 ms of it or
+  of the last key, are discarded. The model's text can still print a line that
+  looks like sandbx's own: newlines pass, and a piped stdout gets control
+  characters raw, and a pipe into a program drawing on the same terminal (`|
+  cat`) can erase earlier lines. Under `tui`, without the kitty keyboard
+  protocol, a held key's first repeat can answer where the terminal's repeat
+  delay exceeds 700 ms. A terminal lost mid-run refuses the pending call and
+  exits 3 ([#218](https://github.com/danczw/sandbx/issues/218),
   [#264](https://github.com/danczw/sandbx/issues/264)); a command line sandbx
   would not take exits 64 first, so no run's code is reached by mistyping a flag
   ([#265](https://github.com/danczw/sandbx/issues/265)). The model is told the
   granted roots as absolute host paths. Only the sandbox bounds where an
   approved tool reaches
   ([ADR-0010](context/adr-0010-approval-gate-before-spawn.md),
-  [ADR-0019](context/adr-0019-per-call-consent-on-terminal.md),
+  [ADR-0027](context/adr-0027-ask-by-default-under-tui.md),
   [ADR-0021](context/adr-0021-lost-operator-ends-turn.md)).
 - **An agent's tool list bounds which tools run, not what one does.** An agent
   with `bash` and no `read` still reads files through `bash`, within the grants.

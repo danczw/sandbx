@@ -25,6 +25,15 @@ use super::prompt::{Notes, Stderr};
 use super::{AgentRun, orientation, wrapup};
 use crate::AgentError;
 
+/// Who answers a turn, and the tools that may run in it.
+///
+/// Made by each subcommand and not here, `--allow-tool` left out meaning no tool to one and
+/// a question to the other.
+pub(super) struct Answering {
+    pub(super) agent: Agent,
+    pub(super) tools: ToolSet,
+}
+
 /// Where a turn is shown, and how it can be stopped: everything that differs between
 /// `agent-run`'s lines and `tui`'s screen.
 pub(super) trait Front: Notes {
@@ -87,7 +96,7 @@ pub(super) fn open(choice: SessionChoice<'_>) -> Result<Conversation, AgentError
 }
 
 /// Vet and pin `args`' policy, connect, start the front, and drive the turn in which
-/// `agent` answers `prompt`.
+/// `answering` answers `prompt`.
 ///
 /// `conversation` comes in open, and that placement is the whole point. The context needs a
 /// session — it is what `rooted_access` names — and nothing may sit between
@@ -105,7 +114,7 @@ pub(super) fn open(choice: SessionChoice<'_>) -> Result<Conversation, AgentError
 /// [`AgentRun::execute`] lists them, `start`'s own, and [`drive`]'s.
 pub(super) async fn run<F: Front>(
     args: &AgentRun,
-    agent: &Agent,
+    answering: &Answering,
     prompt: String,
     conversation: &mut Conversation,
     start: impl FnOnce() -> Result<F, AgentError>,
@@ -115,7 +124,8 @@ pub(super) async fn run<F: Front>(
     let policy = args.policy()?;
     // Read off once: a second `args.policy()?` re-reads `getcwd`, and a cwd that moved
     // meanwhile would name the model a root the sandbox did not grant.
-    let system = orientation::system_prompt(&policy, &args.tool_set(agent), args.system(), agent);
+    let Answering { agent, tools } = answering;
+    let system = orientation::system_prompt(&policy, tools, args.system(), agent);
     // Vetted above, pinned here, adjacent on purpose. `system_prompt` between them re-vets
     // each granted path, but that is a bounded number of lookups on operator-named paths,
     // nothing that blocks and no model-chosen input. What may not come between is anything
@@ -133,7 +143,7 @@ pub(super) async fn run<F: Front>(
 
     drive(
         args,
-        agent,
+        answering,
         |request| client.stream_chat(request),
         &ctx,
         system,
@@ -149,14 +159,14 @@ pub(super) async fn run<F: Front>(
 /// the only way to check either without a key.
 pub(super) async fn drive<F: Front>(
     args: &AgentRun,
-    agent: &Agent,
+    answering: &Answering,
     mut open: impl AsyncFnMut(Prompt) -> Result<EventStream, ProviderError>,
     ctx: &ExecutionContext,
     system: Option<String>,
     mut front: F,
     conversation: &mut Conversation,
 ) -> Result<i32, AgentError> {
-    let tools = args.tool_set(agent);
+    let Answering { agent, tools } = answering;
     let turn = Turn {
         model: agent
             .model
@@ -178,7 +188,7 @@ pub(super) async fn drive<F: Front>(
     // back to be stored, and the call it stood on settles before the turn returns (#26).
     let mut seen = None;
     let first = {
-        let (observe, gate, stop) = front.split(&tools);
+        let (observe, gate, stop) = front.split(tools);
         run_turn_until(&mut open, turn.clone(), ctx, observe, gate, async {
             seen = Some(stop.await);
         })

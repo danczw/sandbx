@@ -509,6 +509,43 @@ fn a_yes_is_not_taken_before_the_end_was_shown() {
     );
 }
 
+/// Each tool a `tui` with no flag asks about, through the gate: only an `n` is listened
+/// for until the last page has been up.
+#[test]
+fn no_call_is_approved_with_part_of_it_unshown() {
+    let tools = ToolSet::from_flag_asking(None);
+    let long = "x".repeat(5000);
+    for (tool, input) in [
+        (BuiltinTool::Bash, serde_json::json!({ "command": long })),
+        (
+            BuiltinTool::Write,
+            serde_json::json!({ "path": "/work/a", "content": long }),
+        ),
+        (
+            BuiltinTool::Edit,
+            serde_json::json!({ "path": "/work/a", "old": "a", "new": long }),
+        ),
+    ] {
+        let (mut modal, log) = modal(&[Reply::PageDown, Reply::Key('y')]);
+        modal.screen.pages = 2;
+
+        let verdict = ArgvGate::new(&tools, Some(modal)).approve(ToolCall {
+            tool,
+            id: "call_1",
+            input: &input,
+        });
+
+        assert_eq!(verdict, ApprovalDecision::Allow, "{tool:?}");
+        let log = log.borrow();
+        assert!(log[0].contains(&long), "{tool:?} was cut");
+        assert_eq!(
+            log[1..],
+            ["arm ['n']", "wait", "page 2", ARMED, "wait", "clear"],
+            "{tool:?} took a yes before its end was shown"
+        );
+    }
+}
+
 /// Going back over what was read does not take the answer away.
 #[test]
 fn a_yes_is_taken_after_scrolling_back_from_the_end() {

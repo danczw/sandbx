@@ -53,34 +53,35 @@ decision changes.
     inside a turn and nowhere else
 18. `adr-0010-approval-gate-before-spawn.md`: what sits between the model and a
     tool, and how much it claims
-19. `adr-0019-per-call-consent-on-terminal.md`: where an operator is asked, call
-    by call
-20. `adr-0024-show-whole-call-before-consent.md`: why a yes waits for the end of
+19. `adr-0027-ask-by-default-under-tui.md`: when and where an operator is asked,
+    call by call, and what an `a` covers
+20. `adr-0019-per-call-consent-on-terminal.md`: superseded by the one above
+21. `adr-0024-show-whole-call-before-consent.md`: why a yes waits for the end of
     a long call
-21. `adr-0021-lost-operator-ends-turn.md`: what a turn does when nobody is left
+22. `adr-0021-lost-operator-ends-turn.md`: what a turn does when nobody is left
     to ask
-22. `adr-0025-agents-only-narrow.md`: what an agent file may change about a run,
+23. `adr-0025-agents-only-narrow.md`: what an agent file may change about a run,
     and where one is read from
 
 ### Credentials and state on disk
 
-23. `adr-0007-harness-key-without-keyring.md`: where the provider key comes from
-24. `adr-0013-no-tool-credential-broker.md`: why a sandboxed tool is handed no
+24. `adr-0007-harness-key-without-keyring.md`: where the provider key comes from
+25. `adr-0013-no-tool-credential-broker.md`: why a sandboxed tool is handed no
     credential, and the one name that is refused
-25. `adr-0012-on-disk-state-modes.md`: what sandbx writes outside the working
+26. `adr-0012-on-disk-state-modes.md`: what sandbx writes outside the working
     directory, and who may read it
 
 ### Working on the repo
 
-26. `adr-0001-record-decisions-as-adrs.md`: how decisions are recorded
-27. `adr-0022-google-rust-style.md`: which style guide the code follows, and
+27. `adr-0001-record-decisions-as-adrs.md`: how decisions are recorded
+28. `adr-0022-google-rust-style.md`: which style guide the code follows, and
     where it departs from it
-28. `guide-testing.md`: what a test has to assert, where it lives, and how long
+29. `guide-testing.md`: what a test has to assert, where it lives, and how long
     its name may be
-29. `guide-ci.md`: what runs before a push, and what runs after
-30. `guide-release-notes.md`: which half of a release body is written by hand,
+30. `guide-ci.md`: what runs before a push, and what runs after
+31. `guide-release-notes.md`: which half of a release body is written by hand,
     and which GitHub generates
-31. `glossary.md`: the words for a conversation with a model, and which ones to
+32. `glossary.md`: the words for a conversation with a model, and which ones to
     avoid
 
 ## One home per fact

@@ -2,7 +2,7 @@ use super::super::gate::{self, ToolSet};
 use super::super::prompt::{Notes, Terminal};
 use super::super::render::tests::{stop, text};
 use super::super::{AgentRun, orientation};
-use super::{Front, drive};
+use super::{Answering, Front, drive};
 use crate::AgentError;
 use clap::Parser;
 use sandbx_agent_files::Agent;
@@ -81,19 +81,27 @@ pub(crate) fn driven<F: Front>(
     conversation: &mut Conversation,
     front: impl FnOnce(Stop) -> F,
 ) -> Driven {
-    driven_as(&Agent::default(), args, policy, rounds, conversation, front)
+    let answering = answering(args, Agent::default());
+    driven_as(&answering, args, policy, rounds, conversation, front)
 }
 
-/// [`driven`], with `agent` answering.
+/// `agent` answering with the tools `agent-run` gives it.
+fn answering(args: &AgentRun, agent: Agent) -> Answering {
+    let tools = args.tool_set(&agent);
+    Answering { agent, tools }
+}
+
+/// [`driven`], with `answering` answering.
 fn driven_as<F: Front>(
-    agent: &Agent,
+    answering: &Answering,
     args: &AgentRun,
     policy: SandboxPolicy,
     rounds: Vec<Round>,
     conversation: &mut Conversation,
     front: impl FnOnce(Stop) -> F,
 ) -> Driven {
-    let system = orientation::system_prompt(&policy, &args.tool_set(agent), args.system(), agent);
+    let Answering { agent, tools } = answering;
+    let system = orientation::system_prompt(&policy, tools, args.system(), agent);
     let ctx = ExecutionContext::new(policy);
     let stop = Stop::default();
     let front = front(stop.clone());
@@ -102,7 +110,7 @@ fn driven_as<F: Front>(
 
     let code = runtime().block_on(drive(
         args,
-        agent,
+        answering,
         |request| {
             sent.push(request);
             future::ready(match rounds.next().expect("one more round was asked for") {
@@ -620,7 +628,7 @@ fn an_agent_narrows_the_turn_and_not_the_request() {
     let note = work.path().join("note");
     fs::write(&note, "hello").expect("a file to read");
     let args = agent_run(&["sandbx", "agent-run", "--model", "asked-for", "--", "go"]);
-    let agent = Agent {
+    let review = Agent {
         name: "review".parse().expect("a valid name"),
         model: Some("its-own".to_owned()),
         tools: Some(vec![BuiltinTool::Read, BuiltinTool::Bash]),
@@ -630,7 +638,7 @@ fn an_agent_narrows_the_turn_and_not_the_request() {
     let mut record = Record::default();
 
     let Driven { sent, code } = driven_as(
-        &agent,
+        &answering(&args, review),
         &args,
         SandboxPolicy::default().allow_read(VettedPath::vet(work.path()).expect("it exists")),
         calling(&[
@@ -673,10 +681,13 @@ fn an_agent_without_a_model_asks_the_runs() {
     let mut record = Record::default();
 
     let Driven { sent, .. } = driven_as(
-        &Agent {
-            name: "review".parse().expect("a valid name"),
-            ..Agent::default()
-        },
+        &answering(
+            &args,
+            Agent {
+                name: "review".parse().expect("a valid name"),
+                ..Agent::default()
+            },
+        ),
         &args,
         SandboxPolicy::default(),
         vec![Round::Streams(vec![text("ok"), stop(StopReason::EndTurn)])],

@@ -88,11 +88,12 @@ fn an_agent_is_announced_with_the_tools_it_leaves() {
         "+++\nmodel = \"its-own\"\ntools = [\"read\", \"bash\"]\n+++\nGo.",
     );
 
-    for subcommand in ["agent-run", "tui"] {
+    // The `bash` it lists is `agent-run`'s to refuse and `tui`'s to ask about.
+    for (subcommand, left) in [("agent-run", "read\n"), ("tui", "read, bash\n")] {
         let Ran { stderr, .. } = host.run(subcommand, &["--agent", "review"]);
 
         assert!(
-            stderr.contains("sandbx: tools approved: read\n")
+            stderr.contains(&format!("sandbx: tools approved: {left}"))
                 && stderr.contains("sandbx: agent `review`, which asks the model its-own"),
             "{subcommand} says {stderr}"
         );

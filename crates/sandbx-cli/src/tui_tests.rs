@@ -5,14 +5,15 @@ use super::super::agent_run::Lines;
 use super::super::drive::tests::{
     Round, Sessions, asking_for_ls, canned, driven, off, only_session, runtime, sessions, silent,
 };
-use super::super::drive::{Front, drive};
+use super::super::drive::{Answering, Front, drive};
 use super::super::ending::{INCOMPLETE, NO_CONSENT};
-use super::super::gate::ToolSet;
+use super::super::gate::{ArgvGate, ToolSet};
+use super::super::prompt::{Answer, Operator, Question};
 use super::super::render::Render;
 use super::super::{Approve, Device};
 use super::{Drawn, Tui, UNRECORDED, given_back, left, trail, trail_line};
 use crate::{AgentError, Cli, Command};
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use sandbx_agent_files::Agent;
 use sandbx_approval::{ApprovalDecision, CallGate, ToolCall};
 use sandbx_core::{AuditEvent, SandboxPolicy};
@@ -21,11 +22,12 @@ use sandbx_pty_fixture::{Pty, pty};
 use sandbx_screen::Reasoning;
 use sandbx_tools::{BuiltinTool, ExecutionContext};
 use sandbx_turn::TurnError;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Child, Stdio};
+use std::process::{self, Child, ExitStatus, Stdio};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use std::{env, fs, future};
 
 /// The `tui` invocation `argv` describes, as clap parses it.
@@ -74,6 +76,138 @@ fn approve_call_needs_a_screen_and_nothing_else() {
         tui.drawable(Device::Redirected),
         Err(AgentError::NotATerminal)
     ));
+}
+
+/// Counts the questions put to it, and refuses each.
+#[derive(Default)]
+struct Refusing(usize);
+
+impl Operator for &mut Refusing {
+    fn stopped(&self) -> Option<Answer> {
+        None
+    }
+
+    fn ask(&mut self, _: Question<'_>) -> Answer {
+        self.0 += 1;
+        Answer::No
+    }
+
+    fn report(&mut self, _: &str) {}
+}
+
+/// What becomes of one call.
+#[derive(Debug, PartialEq, Eq)]
+enum Fate {
+    Runs,
+    Asked,
+    Refused,
+}
+
+/// What becomes of a call to each tool under `flags`, where `agent` answers and the operator
+/// is asked as `--approve` says.
+fn fates(flags: &[&str], agent: &Agent) -> Vec<(BuiltinTool, Fate)> {
+    let tui = tui(&[&["sandbx", "tui"], flags, &["--", "hi"]].concat());
+    let tools = tui.tool_set(agent);
+    let input = serde_json::json!({ "path": "/work/a", "command": "true" });
+
+    BuiltinTool::ALL
+        .into_iter()
+        .map(|tool| {
+            let mut operator = Refusing::default();
+            let asks = tui.run.approve == Approve::Call;
+            let decision = ArgvGate::new(&tools, asks.then_some(&mut operator)).approve(ToolCall {
+                tool,
+                id: "call_1",
+                input: &input,
+            });
+            let fate = match decision {
+                ApprovalDecision::Allow => Fate::Runs,
+                _ if operator.0 > 0 => Fate::Asked,
+                _ => Fate::Refused,
+            };
+            (tool, fate)
+        })
+        .collect()
+}
+
+/// `write`, `edit` and `bash` as `flags` leave them. The four reads run without a question
+/// under each.
+#[test]
+fn each_call_that_does_more_than_read_is_asked_about_by_default() {
+    use Fate::{Asked, Refused, Runs};
+
+    for (flags, write, edit, bash) in [
+        (&[][..], Asked, Asked, Asked),
+        (&["--approve", "call"], Asked, Asked, Asked),
+        (&["--allow-tool"], Asked, Asked, Asked),
+        (&["--allow-tool", "edit"], Refused, Asked, Refused),
+        (&["--approve", "run"], Refused, Refused, Refused),
+        (
+            &["--approve", "run", "--allow-tool", "bash"],
+            Refused,
+            Refused,
+            Runs,
+        ),
+    ] {
+        assert_eq!(
+            fates(flags, &Agent::default()),
+            [
+                (BuiltinTool::Read, Runs),
+                (BuiltinTool::Write, write),
+                (BuiltinTool::Bash, bash),
+                (BuiltinTool::Edit, edit),
+                (BuiltinTool::Ls, Runs),
+                (BuiltinTool::Grep, Runs),
+                (BuiltinTool::Find, Runs),
+            ],
+            "{flags:?}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_narrows_what_is_asked_about() {
+    let review = Agent {
+        name: "review".parse().expect("a valid name"),
+        tools: Some(vec![BuiltinTool::Read, BuiltinTool::Edit]),
+        ..Agent::default()
+    };
+
+    let left: Vec<_> = fates(&[], &review)
+        .into_iter()
+        .filter(|(_, fate)| *fate != Fate::Refused)
+        .collect();
+
+    assert_eq!(
+        left,
+        [
+            (BuiltinTool::Read, Fate::Runs),
+            (BuiltinTool::Edit, Fate::Asked)
+        ]
+    );
+}
+
+/// One struct behind both subcommands, so either's help could be the other's.
+#[test]
+fn each_subcommand_states_its_own_default() {
+    let help = |name: &str| {
+        let mut cli = Cli::command();
+        let subcommand = cli.find_subcommand_mut(name).expect("a subcommand");
+        subcommand.render_long_help().to_string()
+    };
+
+    let tui = help("tui");
+    assert!(tui.contains("[default: call]"), "{tui}");
+    assert!(tui.contains("`call`, the default, asks"), "{tui}");
+    assert!(tui.contains("asked before each `write`"), "{tui}");
+
+    let agent_run = help("agent-run");
+    assert!(agent_run.contains("[default: run]"), "{agent_run}");
+    assert!(
+        agent_run.contains("`run`, the default, takes"),
+        "{agent_run}"
+    );
+    assert!(!agent_run.contains("asked before each"), "{agent_run}");
 }
 
 /// What [`given_back`] wrote to stdout and to stderr, and the code it returned.
@@ -215,8 +349,14 @@ struct Rerun {
     state: tempfile::TempDir,
 }
 
+/// `keys` typed on the terminal once `question` is on it.
+struct Typed {
+    question: &'static str,
+    keys: &'static [u8],
+}
+
 /// `test` again, started through `/bin/sh` with `limits` in force.
-fn rerun(test: &str, limits: &str) -> Rerun {
+fn rerun(test: &str, limits: &str, mut typed: Option<Typed>) -> Rerun {
     let state = tempfile::tempdir().expect("a state home");
     let Pty { mut master, slave } = pty();
 
@@ -237,8 +377,17 @@ fn rerun(test: &str, limits: &str) -> Rerun {
     // Drained as it is written: a terminal nobody reads stalls the paint.
     let screen = thread::spawn(move || {
         let mut seen = Vec::new();
+        let mut buffer = [0; 1024];
         // Ends in `EIO`, which is how a pty says its other side closed.
-        let _ = master.read_to_end(&mut seen);
+        while let Ok(read @ 1..) = master.read(&mut buffer) {
+            seen.extend_from_slice(&buffer[..read]);
+            let shown = String::from_utf8_lossy(&seen);
+            if let Some(typed) = typed.take_if(|typed| shown.contains(typed.question)) {
+                // Past the 700 ms in which a key is dropped as typed before it was read.
+                thread::sleep(Duration::from_millis(1500));
+                master.write_all(typed.keys).expect("the terminal takes it");
+            }
+        }
         String::from_utf8_lossy(&seen).into_owned()
     });
 
@@ -250,6 +399,22 @@ fn rerun(test: &str, limits: &str) -> Rerun {
 }
 
 impl Rerun {
+    /// Wait for the run to end by itself, and kill one that waits for a key it never gets:
+    /// a question worded otherwise than [`Typed::question`] would hang the suite.
+    fn ended(&mut self) -> ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(status) = self.child.try_wait().expect("it is waitable") {
+                return status;
+            }
+            if Instant::now() > deadline {
+                self.child.kill().expect("the run is still there to kill");
+                return self.child.wait().expect("it is waitable");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// The one audit file the run left, and what is in it.
     fn trail(&self) -> (PathBuf, String) {
         let files: Vec<PathBuf> = fs::read_dir(self.state.path().join("sandbx/audit"))
@@ -265,7 +430,7 @@ impl Rerun {
 }
 
 /// The front `tui` starts over a terminal stderr, its trail under `state`.
-fn drawn(state: &Path) -> Drawn {
+fn drawn(state: &Path, approve: Approve) -> Drawn {
     sandbx_logging::init().expect("the first install in a process should succeed");
     let audit = trail(Device::Terminal, &|name| {
         (name == "XDG_STATE_HOME").then(|| state.into())
@@ -279,7 +444,7 @@ fn drawn(state: &Path) -> Drawn {
         Device::Terminal,
         audit,
         Reasoning::Hidden,
-        Approve::Run,
+        approve,
     )
     .expect("a pty can be drawn on")
 }
@@ -291,7 +456,7 @@ fn a_killed_run_leaves_every_record_in_the_file() {
         return killed_run(Path::new(&state));
     }
 
-    let mut run = rerun("a_killed_run_leaves_every_record_in_the_file", "");
+    let mut run = rerun("a_killed_run_leaves_every_record_in_the_file", "", None);
     let mut stderr = BufReader::new(run.child.stderr.take().expect("it is piped"));
     let mut said = String::new();
     while !said.contains(THIRD_REQUEST) {
@@ -320,13 +485,15 @@ fn a_killed_run_leaves_every_record_in_the_file() {
 
 /// The other half: two rounds that each call `ls`, and a third the model never answers.
 fn killed_run(state: &Path) {
-    let front = drawn(state);
     let tui = tui(&["sandbx", "tui", "--", "hello"]);
+    let front = drawn(state, tui.run.approve);
+    let agent = Agent::default();
+    let tools = tui.tool_set(&agent);
     let mut asked = 0;
 
     let _ = runtime().block_on(drive(
         &tui.run,
-        &Agent::default(),
+        &Answering { agent, tools },
         |_| {
             asked += 1;
             future::ready(Ok(if asked <= 2 {
@@ -343,6 +510,66 @@ fn killed_run(state: &Path) {
     ));
 }
 
+/// #596, whole: `tui` with no flag puts a `bash` on the screen, and a no keeps it from running.
+#[test]
+fn a_run_with_no_flag_asks_on_the_screen() {
+    if let Some(state) = env::var_os(STATE_HOME) {
+        return asking_run(Path::new(&state));
+    }
+
+    let mut run = rerun(
+        "a_run_with_no_flag_asks_on_the_screen",
+        "",
+        Some(Typed {
+            question: "[a]ll bash calls this turn",
+            keys: b"n",
+        }),
+    );
+    let status = run.ended();
+    let screen = run.screen.join().expect("the terminal reads back");
+
+    assert!(status.success(), "{status}: {screen}");
+    let (_, printed) = screen
+        .rsplit_once("\x1b[?1049l")
+        .expect("the screen was given back");
+    assert!(
+        printed.contains("bash true — refused: the operator refused this call"),
+        "{printed}"
+    );
+}
+
+/// The other half: one round that calls `bash`, and an answer.
+fn asking_run(state: &Path) {
+    let tui = tui(&["sandbx", "tui", "--", "hello"]);
+    let front = drawn(state, tui.run.approve);
+    let agent = Agent::default();
+    let tools = tui.tool_set(&agent);
+    let mut rounds = vec![
+        an_answer(),
+        vec![
+            AgentEvent::ToolCallRequested {
+                id: "call_1".to_owned(),
+                name: "bash".to_owned(),
+                input: serde_json::json!({ "command": "true" }),
+            },
+            AgentEvent::Stop {
+                reason: StopReason::ToolUse,
+            },
+        ],
+    ];
+
+    let code = runtime().block_on(drive(
+        &tui.run,
+        &Answering { agent, tools },
+        |_| future::ready(Ok(canned(rounds.pop().expect("two requests")))),
+        &ExecutionContext::new(SandboxPolicy::default()),
+        None,
+        front,
+        &mut off("hello"),
+    ));
+    assert!(matches!(code, Ok(0)), "{code:?}");
+}
+
 /// #595: a run whose trail stopped must not go on acting, and says so on the screen alone.
 #[test]
 fn no_call_runs_once_a_record_was_lost() {
@@ -355,6 +582,7 @@ fn no_call_runs_once_a_record_was_lost() {
     let mut run = rerun(
         "no_call_runs_once_a_record_was_lost",
         "trap '' XFSZ; ulimit -f 0;",
+        None,
     );
     let mut stderr = String::new();
     run.child
@@ -388,7 +616,7 @@ fn no_call_runs_once_a_record_was_lost() {
 
 /// The other half: a call, the record that is lost, a call, and a call in a later turn.
 fn unrecorded_run(state: &Path) {
-    let mut front = drawn(state);
+    let mut front = drawn(state, Approve::Run);
     let tools = ToolSet::from_flag(None);
     let input = serde_json::json!({ "path": "/work" });
     let call = || ToolCall {
