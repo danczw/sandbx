@@ -84,7 +84,10 @@ fn the_question_names_the_tool_what_it_does_and_the_arguments() {
     assert_eq!(answer, Answer::Yes);
     assert!(seen.contains("write /work/out.rs"), "got {seen:?}");
     assert!(seen.contains("writes a file"), "got {seen:?}");
-    assert!(seen.contains("[a]ll `write` calls"), "got {seen:?}");
+    assert!(
+        seen.contains("[a]ll file changes this turn"),
+        "got {seen:?}"
+    );
 }
 
 /// A `bash` is the one call whose arguments are the whole decision, so the command has to
@@ -108,6 +111,7 @@ fn a_command_is_quoted_back_before_it_runs() {
 
     let seen = String::from_utf8(seen).expect("utf-8");
     assert!(seen.contains("bash rm -rf /work"), "got {seen:?}");
+    assert!(seen.contains("[a]ll bash calls this turn"), "got {seen:?}");
     assert!(seen.contains("runs a program"), "got {seen:?}");
 }
 
@@ -680,7 +684,7 @@ fn lines_typed_ahead_do_not_answer_a_later_page() {
         read_until(&mut master, "[enter] next / [n]o > ");
         // One write, so the `y` is queued behind the line that turns the page.
         master.write_all(b"\ny\n").expect("the typed lines");
-        read_until(&mut master, "calls > ");
+        read_until(&mut master, "this turn > ");
         writeln!(master, "n").expect("the answer");
 
         asked.join().expect("the asking thread")

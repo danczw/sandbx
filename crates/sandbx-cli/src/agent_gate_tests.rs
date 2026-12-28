@@ -398,31 +398,67 @@ fn count(gate: &ArgvGate<'_, Asked>) -> usize {
     gate.terminal.as_ref().expect("an operator").count
 }
 
-/// The answer that makes a twenty-write turn answerable, and the one that must not leak
-/// into the next tool: judging one `write` is not judging `bash`.
+/// Which later calls run unasked after an `a`: a `write` and an `edit` are one decision, a
+/// change to a file, and judging either is not judging `bash`.
 #[test]
-fn all_is_remembered_for_that_tool_and_for_no_other() {
+fn all_covers_both_file_changes_and_never_bash() {
     let tools = ToolSet::from_flag(Some(&[]));
-    let mut gate = ArgvGate::new(&tools, Some(Asked::new(Answer::All)));
 
-    // A `y` covers its own call alone.
-    put(&mut gate, BuiltinTool::Write, Answer::Yes);
-    put(&mut gate, BuiltinTool::Write, Answer::All);
-    assert_eq!(count(&gate), 2, "a `y` covered a later call");
+    for (given, called, covered) in [
+        (BuiltinTool::Write, BuiltinTool::Write, true),
+        (BuiltinTool::Write, BuiltinTool::Edit, true),
+        (BuiltinTool::Write, BuiltinTool::Bash, false),
+        (BuiltinTool::Edit, BuiltinTool::Edit, true),
+        (BuiltinTool::Edit, BuiltinTool::Write, true),
+        (BuiltinTool::Edit, BuiltinTool::Bash, false),
+        (BuiltinTool::Bash, BuiltinTool::Bash, true),
+        (BuiltinTool::Bash, BuiltinTool::Write, false),
+        (BuiltinTool::Bash, BuiltinTool::Edit, false),
+    ] {
+        let mut gate = ArgvGate::new(&tools, Some(Asked::new(Answer::All)));
+        put(&mut gate, given, Answer::All);
 
-    // Refused if it is asked about, so `Allow` is the `a` given above.
-    let covered = put(&mut gate, BuiltinTool::Write, Answer::No);
-    assert_eq!(covered, ApprovalDecision::Allow);
-    assert_eq!(count(&gate), 2, "a covered call was asked about");
+        // Refused if it is asked about, so `Allow` is the `a` given above.
+        let decision = put(&mut gate, called, Answer::No);
 
-    for other in [BuiltinTool::Edit, BuiltinTool::Bash] {
-        let decision = put(&mut gate, other, Answer::No);
-        assert!(
-            matches!(decision, ApprovalDecision::Deny { .. }),
-            "an `a` for write carried over to {other:?}: {decision:?}"
+        assert_eq!(
+            decision == ApprovalDecision::Allow,
+            covered,
+            "an `a` for {given:?} left {called:?} at {decision:?}"
+        );
+        assert_eq!(
+            count(&gate),
+            if covered { 1 } else { 2 },
+            "{called:?} after an `a` for {given:?}"
         );
     }
-    assert_eq!(count(&gate), 4, "another tool was not asked about");
+}
+
+#[test]
+fn a_yes_covers_no_later_call() {
+    let tools = ToolSet::from_flag(Some(&[]));
+    let mut gate = ArgvGate::new(&tools, Some(Asked::new(Answer::Yes)));
+
+    put(&mut gate, BuiltinTool::Write, Answer::Yes);
+    put(&mut gate, BuiltinTool::Write, Answer::Yes);
+
+    assert_eq!(count(&gate), 2, "a `y` covered a later call");
+}
+
+/// An `a` is given below the ceiling and does not lift it.
+#[test]
+fn all_covers_no_tool_the_command_line_left_out() {
+    let tools = ToolSet::from_flag(Some(&[BuiltinTool::Write]));
+    let mut gate = ArgvGate::new(&tools, Some(Asked::new(Answer::All)));
+
+    let given = put(&mut gate, BuiltinTool::Write, Answer::All);
+    assert_eq!(given, ApprovalDecision::Allow, "no `a` was taken");
+
+    let decision = put(&mut gate, BuiltinTool::Edit, Answer::Yes);
+    assert!(
+        matches!(&decision, ApprovalDecision::Deny { reason } if reason.contains("`--allow-tool edit`")),
+        "an `a` for write lifted the ceiling on edit: {decision:?}"
+    );
 }
 
 /// What becomes of a `write` an `a` covers once `stop` has happened, and how often the

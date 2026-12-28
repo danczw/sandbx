@@ -295,8 +295,9 @@ sandbx: bash — refused: the `bash` tool is not approved for this run: …
 ```
 
 To decide each call yourself, `--approve call` asks on your terminal before every
-write and every command — `y` for this call, `n` to refuse it, `a` for every call
-to that tool for the rest of the run. Read-only calls are not asked about,
+write and every command — `y` for this call, `n` to refuse it, `a` for it and
+every later one like it this turn: `write` and `edit` share an `a`, and `bash`
+has its own. Read-only calls are not asked about,
 `--allow-tool` must still have approved the tool at all, and a run with no
 terminal refuses to start rather than falling back to the per-run answer. A long
 command or file is asked about a page at a time: enter shows the next, `n`
