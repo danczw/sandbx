@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nix::errno::Errno;
 
-use super::{Audit, AuditFile, FILE, UNPOISONED, failure};
+use super::{Audit, AuditFile, FILE, UNPOISONED, failure, writing};
 
 /// Kept, and nothing written after it: the file ends where the trail broke, with no gap.
 #[test]
@@ -56,7 +56,7 @@ fn a_stalled_write_does_not_hold_up_the_question() {
 
     // More than a pipe takes with nobody reading: 1 MiB is the most an unprivileged one holds.
     let record = vec![b'x'; 2 << 20];
-    let writing = thread::spawn(move || Audit.write_all(&record));
+    let write = thread::spawn(move || Audit.write_all(&record));
     // A byte has arrived, so the write is under way, and it cannot finish.
     reader.read_exact(&mut [0]).expect("the write began");
 
@@ -68,14 +68,19 @@ fn a_stalled_write_does_not_hold_up_the_question() {
         "the question waited for the write"
     );
     assert!(
-        !writing.is_finished(),
+        !write.is_finished(),
         "nothing stalled, so nothing was shown"
+    );
+    assert!(
+        writing(),
+        "a run ending here would not say what it leaves behind"
     );
 
     drop(reader);
-    writing
+    write
         .join()
         .expect("the writer does not panic")
         .expect("a failed write reports success");
     assert!(failure().is_some(), "the broken pipe went unnoticed");
+    assert!(!writing(), "a write that ended still counts as under way");
 }

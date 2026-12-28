@@ -21,3 +21,4 @@ pub fn sandbx_logging::failure() -> core::option::Option<alloc::string::String>
 pub fn sandbx_logging::init() -> core::result::Result<(), tracing_subscriber::util::TryInitError>
 pub fn sandbx_logging::subscriber<W>(W) -> impl tracing_subscriber::util::SubscriberInitExt where W: for<'writer> tracing_subscriber::fmt::writer::MakeWriter<'writer> + core::marker::Send + core::marker::Sync + 'static
 pub fn sandbx_logging::write_to(&std::path::Path) -> core::result::Result<std::path::PathBuf, sandbx_owned_files::owned_file_error::OwnedFileError>
+pub fn sandbx_logging::writing() -> bool

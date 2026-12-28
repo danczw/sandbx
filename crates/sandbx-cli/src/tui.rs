@@ -348,7 +348,7 @@ impl Front for Drawn {
         // A call a stop abandoned can lose its record after the last one settled.
         pane.note_lost_trail();
         if let Some(path) = audit {
-            pane.note(&trail_line(&path));
+            pane.note(&trail_line(&path, sandbx_logging::writing()));
         }
 
         let Self {
@@ -380,11 +380,17 @@ impl Notes for Drawn {
     }
 }
 
-/// Where the audit trail of this run is, as its last line says it.
-fn trail_line(path: &Path) -> String {
+/// Where the audit trail of this run is, as its last line says it, and that it may lack its
+/// end where a record is still `writing`: a stop abandons a read whose record is stalled.
+fn trail_line(path: &Path, writing: bool) -> String {
     // Spelled, the path being the environment's and the line a terminal's.
     let path = gate::spelled(&path.to_string_lossy());
-    format!("sandbx: the audit trail of this run is in {path}")
+    let lacking = if writing {
+        ", which may lack its last records: they were still being written"
+    } else {
+        ""
+    };
+    format!("sandbx: the audit trail of this run is in {path}{lacking}")
 }
 
 /// Write what the run has to say on a terminal the screen has given back, and report the
