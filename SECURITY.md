@@ -231,11 +231,13 @@ outright; the x32 ABI is refused wholesale.
 - **An agent's tool list bounds which tools run, not what one does.** An agent
   with `bash` and no `read` still reads files through `bash`, within the grants.
   Its prompt is instructions to a model, which can ignore them.
-- **A saved session is a plaintext transcript on your disk.** `--session` stores
-  prompts, replies, and every tool call's arguments and output as JSON lines
-  under `$XDG_STATE_HOME/sandbx/sessions`, else
+- **A saved session is a plaintext transcript on your disk, and `tui` saves one
+  by default.** `--no-session` turns that off; `agent-run` saves only under
+  `--session`. It holds prompts, replies, and every tool call's arguments and
+  output as JSON lines under `$XDG_STATE_HOME/sandbx/sessions`, else
   `~/.local/state/sandbx/sessions`: a secret any tool read is in it, with no
-  encryption, redaction, expiry or deletion. A stop while the model is still
+  encryption, redaction or expiry. Nothing deletes a stored turn; `tui` removes
+  only a transcript it created that holds none. A stop while the model is still
   writing loses that round, text you already saw included, and one before the
   first round finishes stores nothing. A call still running when a turn stops is
   stored with its output withheld; what it did still stands. A failed turn keeps

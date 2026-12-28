@@ -26,16 +26,17 @@ mod conversation;
 
 pub use conversation::{Conversation, Recorded};
 
-/// What `--session` asked for.
+/// Which session a run keeps its turns in.
 #[derive(Debug, Clone, Copy)]
 pub enum SessionChoice<'a> {
-    /// The flag was absent: nothing is read or written, the turns held in memory only.
+    /// Nothing is read or written, the turns held in memory only.
     Off,
 
-    /// The flag was bare: start one, a notice saying what to pass to come back.
+    /// Start one. No notice says so, the caller knowing whether the session is sure to be
+    /// there to come back to.
     New,
 
-    /// The flag named a session to continue.
+    /// Continue this one.
     Resume(&'a SessionId),
 }
 
@@ -57,15 +58,7 @@ fn open(
     let mut notices = Vec::new();
     let session = match choice {
         SessionChoice::Off => return Ok((Kept::Memory(History::default()), notices)),
-        SessionChoice::New => {
-            let session = store()?.create()?;
-            // The id twice, because the second half is the line somebody copies.
-            notices.push(format!(
-                "sandbx: session {id} started; resume it with --session {id}",
-                id = session.id()
-            ));
-            session
-        }
+        SessionChoice::New => store()?.create()?,
         SessionChoice::Resume(id) => {
             let session = store()?.resume(id)?;
             notices.push(format!(

@@ -18,6 +18,7 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for sandbx_session_bridge::Session
 pub struct sandbx_session_bridge::Conversation
 impl sandbx_session_bridge::Conversation
 pub fn sandbx_session_bridge::Conversation::ask(&mut self, alloc::string::String)
+pub fn sandbx_session_bridge::Conversation::close(self) -> core::result::Result<core::option::Option<sandbx_session_id::SessionId>, sandbx_session_error::SessionError>
 pub fn sandbx_session_bridge::Conversation::history(&self) -> &[sandbx_prompt::RequestMessage]
 pub fn sandbx_session_bridge::Conversation::id(&self) -> core::option::Option<&sandbx_session_id::SessionId>
 pub fn sandbx_session_bridge::Conversation::observed(&self) -> core::option::Option<sandbx_compact::PromptUsage>

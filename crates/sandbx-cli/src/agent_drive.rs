@@ -13,7 +13,7 @@ use sandbx_approval::{CallGate, Settled};
 use sandbx_event::AgentEvent;
 use sandbx_prompt::{Prompt, Thinking};
 use sandbx_provider::{EventStream, ProviderError};
-use sandbx_session_bridge::Conversation;
+use sandbx_session_bridge::{Conversation, SessionChoice};
 use sandbx_session_message::TurnStop as StoredStop;
 use sandbx_tools::{BuiltinTool, ExecutionContext};
 use sandbx_tui_input::Stopped;
@@ -69,8 +69,34 @@ pub(super) trait Front: Notes {
     fn give_back(self, code: Result<i32, AgentError>) -> Result<i32, AgentError>;
 }
 
-/// Open `args`' session, vet and pin its policy, connect, start the front, and drive the
-/// turn `agent` answers.
+/// Open the conversation `choice` describes, and write what there is to say about it.
+///
+/// `eprintln!`, so before any screen is up.
+///
+/// # Errors
+///
+/// [`AgentError::Session`] where the session cannot be opened.
+pub(super) fn open(choice: SessionChoice<'_>) -> Result<Conversation, AgentError> {
+    let (conversation, notices) = Conversation::open(choice, &|name| env::var_os(name))?;
+    for notice in &notices {
+        eprintln!("{notice}");
+    }
+
+    Ok(conversation)
+}
+
+/// Vet and pin `args`' policy, connect, start the front, and drive the turn in which
+/// `agent` answers `prompt`.
+///
+/// `conversation` comes in open, and that placement is the whole point. The context needs a
+/// session — it is what `rooted_access` names — and nothing may sit between
+/// `args.policy()?`, which *vets* each granted root, and the context, which *pins* it: that
+/// window is time an attacker has to swap a root and force the run onto by-path resolution
+/// for good (`guide-sandboxing.md`, *Known gaps*). [`open`]'s `eprintln!` can block outright
+/// on a stderr nobody drains, so it is the one that could not stay in the middle.
+///
+/// The cost, taken deliberately: a policy refused below leaves a header-only transcript,
+/// which only `tui` removes.
 ///
 /// # Errors
 ///
@@ -80,23 +106,9 @@ pub(super) async fn run<F: Front>(
     args: &AgentRun,
     agent: &Agent,
     prompt: String,
+    conversation: &mut Conversation,
     start: impl FnOnce() -> Result<F, AgentError>,
 ) -> Result<i32, AgentError> {
-    // Ahead of the policy, and that placement is the whole point. The context needs a
-    // session — it is what `rooted_access` names — and nothing may sit between
-    // `args.policy()?`, which *vets* each granted root, and the context, which *pins* it:
-    // that window is time an attacker has to swap a root and force the run onto by-path
-    // resolution for good. The `eprintln!` of its notices can block outright on a stderr
-    // nobody drains, so it is the one that could not stay in the middle.
-    //
-    // The cost, taken deliberately: a refused policy below leaves a header-only transcript
-    // nothing deletes. A stray directory against a window in the sandbox's TOCTOU guarantee
-    // (`guide-sandboxing.md`, *Known gaps*).
-    let (mut conversation, notices) =
-        Conversation::open(args.session(), &|name| env::var_os(name))?;
-    for notice in &notices {
-        eprintln!("{notice}");
-    }
     conversation.ask(prompt);
 
     let policy = args.policy()?;
@@ -106,7 +118,7 @@ pub(super) async fn run<F: Front>(
     // Vetted above, pinned here, adjacent on purpose. `system_prompt` between them re-vets
     // each granted path, but that is a bounded number of lookups on operator-named paths,
     // nothing that blocks and no model-chosen input. What may not come between is anything
-    // an attacker can stall, hence the session above.
+    // an attacker can stall, hence a session opened by the caller.
     let ctx = match conversation.id() {
         Some(id) => ExecutionContext::for_session(policy, id.to_string()),
         None => ExecutionContext::new(policy),
@@ -141,7 +153,7 @@ pub(super) async fn drive<F: Front>(
     ctx: &ExecutionContext,
     system: Option<String>,
     mut front: F,
-    mut conversation: Conversation,
+    conversation: &mut Conversation,
 ) -> Result<i32, AgentError> {
     let tools = args.tool_set(agent);
     let turn = Turn {
@@ -227,7 +239,7 @@ pub(super) async fn drive<F: Front>(
             // prompt persisted alone makes the next resume send two user turns in a row.
             if !failure.messages.is_empty()
                 && let Err(unsaved) = args.save(
-                    &mut conversation,
+                    conversation,
                     &failure.messages,
                     failure.usage,
                     failure.withheld,
@@ -243,7 +255,7 @@ pub(super) async fn drive<F: Front>(
         Ok((outcome, Ending { code, said, stored })) => {
             front.close(&said);
             args.save(
-                &mut conversation,
+                conversation,
                 &outcome.messages,
                 outcome.usage,
                 outcome.withheld,

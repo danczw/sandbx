@@ -299,7 +299,10 @@ fn a_grant_reaching_the_agent_files_is_refused() {
             ("--allow-write", agents.clone()),
             ("--allow-read", format!("{agents}/review.md")),
         ] {
-            let mut command = command(subcommand, PACKAGE, &[flag, &granted]);
+            // `tui` would otherwise start a session under a home nothing is stored in.
+            let session = (name == TUI.name).then_some("--no-session");
+            let flags: Vec<&str> = [flag, &granted].into_iter().chain(session).collect();
+            let mut command = command(subcommand, PACKAGE, &flags);
             under(&home)(&mut command);
             if name == TUI.name {
                 command.stdout(slave.try_clone().expect("a second handle on the terminal"));

@@ -1,7 +1,8 @@
 //! `sandbx tui`: one prompt, one turn, drawn on a screen a keypress can stop.
 //!
-//! Every flag, the policy and the session are `agent-run`'s; what differs is where the
-//! turn is reported and that an operator can end one mid-flight. `--approve call` asks on
+//! Every flag and the policy are `agent-run`'s; what differs is where the turn is reported,
+//! that an operator can end one mid-flight, and that the session is saved unless
+//! `--no-session` says otherwise. `--approve call` asks on
 //! the screen, in `modal`, and no line of the account reaches the stderr the screen covers:
 //! the transcript is printed once the screen is given back, the alternate screen keeping
 //! nothing it showed (#224).
@@ -22,6 +23,7 @@ use std::sync::Mutex;
 use sandbx_approval::{ApprovalDecision, CallGate, Settled, ToolCall};
 use sandbx_event::AgentEvent;
 use sandbx_screen::{Page, Reasoning, Screen, Shown, Transcript};
+use sandbx_session_bridge::{Conversation, SessionChoice};
 use sandbx_tui_input::{Answers, Keys, Stopped};
 use sandbx_turn::TurnError;
 
@@ -40,6 +42,14 @@ pub struct Tui {
     // subcommands is how a policy gets narrower on one of them and nobody notices.
     #[command(flatten)]
     run: AgentRun,
+
+    /// Do not save the conversation.
+    ///
+    /// `tui` saves it by default, as a plaintext transcript that holds whatever a tool
+    /// read and that nothing expires. With this flag no transcript is written, and the
+    /// conversation is gone when the run ends. `agent-run` saves only under `--session`.
+    #[arg(long = "no-session", conflicts_with = "session")]
+    no_session: bool,
 }
 
 impl Tui {
@@ -80,10 +90,19 @@ impl Tui {
             }
         }
 
-        // The session is opened ahead of the policy for `drive::run`'s reason; the pane being
-        // the only place a command's text was drawn is why this path in particular needs the
-        // id on the trail.
-        drive::run(&self.run, &agent, prompt.clone(), || {
+        // Ahead of the policy for `drive::run`'s reason; the pane being the only place a
+        // command's text was drawn is why this path in particular needs the id on the trail.
+        let mut conversation = drive::open(self.session()).inspect_err(|_| {
+            if !self.run.names_session() {
+                Stderr.note("sandbx: `tui` saves the conversation unless `--no-session` is given");
+            }
+        })?;
+        if let (SessionChoice::New, Some(id)) = (self.session(), conversation.id()) {
+            // No command to resume it: a session that stores no turn is removed below.
+            eprintln!("sandbx: session {id} started");
+        }
+
+        let code = drive::run(&self.run, &agent, prompt.clone(), &mut conversation, || {
             Drawn::enter(
                 &prompt,
                 &approved,
@@ -92,7 +111,25 @@ impl Tui {
                 self.run.approve,
             )
         })
-        .await
+        .await;
+
+        // Whatever the run came to, a refused policy included, and once the screen is gone.
+        // `Stderr` and not `eprintln!`, which panics on a stderr that hung up and would lose
+        // the code (#264).
+        if let Some(line) = left(conversation) {
+            Stderr.note(&line);
+        }
+
+        code
+    }
+
+    /// The session this run keeps, a new one unless a flag says otherwise.
+    fn session(&self) -> SessionChoice<'_> {
+        match self.run.session() {
+            _ if self.no_session => SessionChoice::Off,
+            SessionChoice::Off => SessionChoice::New,
+            given => given,
+        }
     }
 
     /// Whether this run can be drawn at all.
@@ -111,6 +148,25 @@ impl Tui {
 
         Ok(())
     }
+}
+
+/// Finish with `conversation`, and say how to come back to its session or that it is gone;
+/// `None` where there was none.
+///
+/// A removal that failed is a line and not the code, which answers what the turn did.
+fn left(conversation: Conversation) -> Option<String> {
+    let id = conversation.id()?.clone();
+    Some(match conversation.close() {
+        // Not "saved": a turn that failed to store leaves what was there before it.
+        Ok(Some(id)) => {
+            format!("sandbx: resume session {id} with `sandbx tui --session {id} -- PROMPT`")
+        }
+        Ok(None) => format!("sandbx: session {id} stored no turn, so it is removed"),
+        Err(error) => format!(
+            "sandbx: session {id} stored no turn and could not be removed: {}",
+            crate::error_line(&error)
+        ),
+    })
 }
 
 /// The hold a turn takes on the audit trail, or `None` where stderr is not a terminal.

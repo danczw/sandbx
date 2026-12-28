@@ -328,13 +328,7 @@ fn opening_says_what_it_opened() {
 
     let (mut started, notices) = Conversation::open(SessionChoice::New, &lookup).expect("it opens");
     let id = session_id(&started);
-    assert_eq!(
-        notices,
-        [format!(
-            "sandbx: session {id} started; resume it with --session {id}"
-        )],
-        "the line an operator copies the id from"
-    );
+    assert_eq!(notices, [""; 0], "the caller says what it started");
     first_turn(&mut started);
     drop(started);
 
