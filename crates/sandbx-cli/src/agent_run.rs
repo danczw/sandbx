@@ -103,17 +103,17 @@ pub struct AgentRun {
     ///
     /// A turn that reaches `--max-rounds` is otherwise asked once more, a round that may
     /// call no tool, so the reply is prose and stdout gets an answer. This refuses that
-    /// request, leaving stdout with whatever arrived before the cap. `--session` stores
-    /// the tool work and resumes either way. The exit code is 2 either way.
+    /// request, leaving stdout with whatever arrived before the cap. A saved session
+    /// holds the tool work and resumes either way. The exit code is 2 either way.
     #[arg(long = "no-wrap-up")]
     pub(super) no_wrap_up: bool,
 
     /// Stop sending the oldest history once a request grows past this many tokens.
     ///
-    /// Off unless given, and lossy: the oldest turns of a `--session` conversation are left
+    /// Off unless given, and lossy: the oldest turns of a resumed conversation are left
     /// out of the request, nothing summarises them, and the model cannot see them. A cut
     /// aims to keep the newest ten messages, this turn's own included, and a turn that left
-    /// any out says how many. Its own messages never are, so without `--session` there is
+    /// any out says how many. Its own messages never are, so without `--session ID` there is
     /// nothing to leave. Resuming without the flag sends the whole history again.
     ///
     /// The figure is what the provider counted for the last request, which a turn's
@@ -183,11 +183,13 @@ pub struct AgentRun {
     ///
     /// Bare, it starts a session and prints the id to resume it with. With an id,
     /// it sends that conversation's history ahead of the new prompt and appends the
-    /// answer. Absent, nothing is read and nothing is written.
+    /// answer. Absent, `agent-run` reads and writes nothing, and `tui` starts a
+    /// session as if it were given bare, unless `--no-session` is.
     ///
     /// A transcript is plaintext under `$XDG_STATE_HOME/sandbx/sessions`, created
-    /// `0600`, and holds whatever a tool read into the conversation. Resuming one that
-    /// somebody else can write is refused; one they can only read resumes and says so.
+    /// `0600`, and holds whatever a tool read into the conversation. Nothing expires
+    /// it. Resuming one that somebody else can write is refused; one they can only read
+    /// resumes and says so.
     // `Option<Option<_>>` and not `--allow-tool`'s `Option<Vec<_>>`: this flag names one
     // session, and a `Vec` would take `--session a --session b` and quietly use one.
     #[arg(long, value_name = "ID", num_args = 0..=1, value_parser = session_id)]
@@ -258,13 +260,18 @@ impl AgentRun {
         self.system.as_deref()
     }
 
-    /// What `--session` asked for.
+    /// What `--session` asked for, its absence read as `agent-run` reads it.
     pub fn session(&self) -> SessionChoice<'_> {
         match &self.session {
             None => SessionChoice::Off,
             Some(None) => SessionChoice::New,
             Some(Some(id)) => SessionChoice::Resume(id),
         }
+    }
+
+    /// Whether `--session` was given, bare or with an id.
+    pub(super) fn names_session(&self) -> bool {
+        self.session.is_some()
     }
 
     /// The prompt, as one string.
@@ -301,7 +308,13 @@ impl AgentRun {
             Stderr.note(&line);
         }
 
-        drive::run(self, &agent, prompt, || {
+        let mut conversation = drive::open(self.session())?;
+        if let (SessionChoice::New, Some(id)) = (self.session(), conversation.id()) {
+            // The id twice, because the second half is the line somebody copies.
+            eprintln!("sandbx: session {id} started; resume it with --session {id}");
+        }
+
+        drive::run(self, &agent, prompt, &mut conversation, || {
             let render = Render::with(io::stdout(), io::stderr())
                 .showing_thinking(self.reasoning())
                 .rendering(Device::of(&io::stdout()), Device::of(&io::stderr()));
@@ -388,7 +401,7 @@ impl AgentRun {
             // turn that produced nothing at all has nothing to add.
             Err(SessionError::IncompleteTurn) => {
                 notes.note(&format!(
-                    "sandbx: the turn produced nothing to store; session {id} is unchanged"
+                    "sandbx: the turn produced nothing to store in session {id}"
                 ));
                 Ok(())
             }

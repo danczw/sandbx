@@ -78,7 +78,7 @@ pub(crate) fn driven<F: Front>(
     args: &AgentRun,
     policy: SandboxPolicy,
     rounds: Vec<Round>,
-    conversation: Conversation,
+    conversation: &mut Conversation,
     front: impl FnOnce(Stop) -> F,
 ) -> Driven {
     driven_as(&Agent::default(), args, policy, rounds, conversation, front)
@@ -90,7 +90,7 @@ fn driven_as<F: Front>(
     args: &AgentRun,
     policy: SandboxPolicy,
     rounds: Vec<Round>,
-    conversation: Conversation,
+    conversation: &mut Conversation,
     front: impl FnOnce(Stop) -> F,
 ) -> Driven {
     let system = orientation::system_prompt(&policy, &args.tool_set(agent), args.system(), agent);
@@ -337,7 +337,7 @@ fn recorded(args: &AgentRun, rounds: Vec<Round>) -> (Record, Driven, Sessions) {
         args,
         SandboxPolicy::default(),
         rounds,
-        sessions.started(&args.to_prompt()),
+        &mut sessions.started(&args.to_prompt()),
         |stop| Recording {
             record: &mut record,
             stop,
@@ -392,7 +392,7 @@ fn a_stop_keeps_the_rounds_it_finished_and_names_who_stopped() {
         let line = record
             .said
             .iter()
-            .find(|line| line.contains("Under `--session`"))
+            .find(|line| line.contains("In a saved session"))
             .unwrap_or_else(|| panic!("{stopped:?}: no stop line in {:?}", record.said));
         assert_eq!(
             line.contains("interrupted"),
@@ -638,7 +638,7 @@ fn an_agent_narrows_the_turn_and_not_the_request() {
             ("bash", serde_json::json!({ "command": "true" })),
             ("ls", serde_json::json!({ "path": work.path() })),
         ]),
-        off("go"),
+        &mut off("go"),
         |stop| Recording {
             record: &mut record,
             stop,
@@ -680,7 +680,7 @@ fn an_agent_without_a_model_asks_the_runs() {
         &args,
         SandboxPolicy::default(),
         vec![Round::Streams(vec![text("ok"), stop(StopReason::EndTurn)])],
-        off("go"),
+        &mut off("go"),
         |stop| Recording {
             record: &mut record,
             stop,

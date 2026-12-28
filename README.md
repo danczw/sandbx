@@ -135,7 +135,7 @@ Seven fields do not read the way they look:
 |---|---|
 | `decision="spawned"` | the *intent* to spawn, written before the helper execs — so it appears for a command that then fails to start — carrying the settled policy |
 | `spawn=` | which run this is, unique across processes so several `sandbx` invocations can write one file. Not a pid, which the kernel reuses. `-` on the one `degraded` that belongs to no run, reported while the in-process gate is built |
-| `session=` | the session whose transcript holds this run, on every record (the `allowed`, `absent` and `denied` of a file tool too, which carry no `spawn=`, having no run). `-` where there is none: `sandbox-run` has no session, and `sandbx agent-run` only with `--session` |
+| `session=` | the session whose transcript holds this run, on every record (the `allowed`, `absent` and `denied` of a file tool too, which carry no `spawn=`, having no run). `-` where there is none: `sandbox-run` has no session, `sandbx agent-run` only with `--session`, and `sandbx tui` always but under `--no-session`. A `tui` run that stored no turn removed its transcript, so its records name one that is gone |
 | `args=` | what the command was asked to do, cut at 512 characters with a `…` where it was cut — so the `-c` string of a `bash` call is on the record, and a longer one only in part |
 | `decision="absent"` | a path naming nothing inside a root you granted — no `reason=`. Outside your roots it is a `denied` like any other, so the trail never says which outside paths exist |
 | `env=` | how many names were *granted*, not how many crossed: a name `sandbx`'s own environment lacks passes nothing |
@@ -309,8 +309,9 @@ one call blind.
 | `--max-tokens N`  | cap what the model may produce in one round, reasoning included. Default 64000. A tool call cut at the cap does not run and the model is asked for smaller steps; three such rounds in a row end the turn |
 | `--max-rounds N`  | cap how many rounds of tool calls one turn may spend. Default 8, plus the wrap-up round below |
 | `--no-wrap-up`    | do not spend one more request answering a turn that hit `--max-rounds` |
-| `--compact-at TOKENS` | stop sending a `--session` conversation's oldest turns once a request passes this many tokens. Off unless given, and lossy: nothing summarises what is left out |
-| `--session [ID]`  | save the conversation; bare starts one and prints its id, an id resumes it |
+| `--compact-at TOKENS` | stop sending a resumed conversation's oldest turns once a request passes this many tokens. Off unless given, and lossy: nothing summarises what is left out |
+| `--session [ID]`  | save the conversation; bare starts one and prints its id, an id resumes it. Without it `agent-run` saves nothing, and `tui` saves as if it were bare |
+| `--no-session`    | `tui` only: do not save the conversation |
 | `--system TEXT`   | a system prompt, sent after whatever lines name the run's approved tools and roots |
 | `--show-thinking` | print a summary of the model's reasoning on stderr as it arrives. Stored nowhere, and a 400 on models before Claude 4.6 |
 
@@ -341,7 +342,7 @@ from the directory you run in.
 One question, one answer, then the process ends. `sandbx tui` takes the same
 flags and draws that turn on a screen instead of streaming it, with the
 running call named under the last line of the log. Ctrl-c or escape ends it
-mid-flight — `--session` keeping the rounds it finished, and the one it
+mid-flight — a saved session keeping the rounds it finished, and the one it
 stopped in if it was running tools, with the output of the call it stopped
 on withheld, and a running `bash` command killed and a call that only reads
 left running, where a `write` or `edit` finishes first. When the turn ends
@@ -357,7 +358,10 @@ Page down and page up scroll a question taller than the screen, and `y` and
 sandbx tui --allow-tool bash -- "what is in this directory?"
 ```
 
-`--session` carries a conversation across runs:
+`tui` saves the conversation unless `--no-session` is given, and prints the
+command that resumes it on exit. A session that stored no turn is removed.
+
+Under `agent-run`, `--session` carries a conversation across runs:
 
 ```bash
 sandbx agent-run --session -- 'remember the number 41'
@@ -374,9 +378,9 @@ resuming one another user can write is refused — [SECURITY.md](SECURITY.md).
 |---|---|
 | `0` | the model finished its answer |
 | `2` | a bound cut the turn short, named on stderr — `--max-tokens` or `--max-rounds`. Out of rounds, one more request answers the turn with no tool, so stdout usually holds a summary a blank line below what arrived before the cap; `--no-wrap-up` skips it, leaving nothing at all if the model opened with a tool call ([#204](https://github.com/danczw/sandbx/pull/204)). A turn whose tool calls `--max-tokens` cut in three rounds in a row ends here too, with no such request ([#598](https://github.com/danczw/sandbx/issues/598)). Under `tui` it also means you interrupted the turn |
-| `3` | the terminal went away, so the turn ended there and nobody was watching it. Under `--approve call` that is the terminal it asks on: that call and the ones behind it were refused and no further request was sent. What the turn did before is on stdout and in `--session`. Under `tui` it is the screen or the keyboard hanging up mid-turn, which ends the turn where it stood: `--session` keeps the rounds it finished and the one it stopped in if it was running tools, and loses it if the model was still writing, so a hangup before the first round finishes streaming stores nothing, the prompt included ([#271](https://github.com/danczw/sandbx/issues/271)). In the wrap-up round after `--max-rounds` it loses only the wrap-up. The audit trail of what it touched is released to stderr rather than dropped unwritten, so `2>` a file outside every grant to keep it: where stderr is the terminal that died, the write fails and it goes with it |
+| `3` | the terminal went away, so the turn ended there and nobody was watching it. Under `--approve call` that is the terminal it asks on: that call and the ones behind it were refused and no further request was sent. What the turn did before is on stdout and in the session, if one is saved. Under `tui` it is the screen or the keyboard hanging up mid-turn, which ends the turn where it stood: a saved session keeps the rounds it finished and the one it stopped in if it was running tools, and loses it if the model was still writing, so a hangup before the first round finishes streaming stores nothing, the prompt included ([#271](https://github.com/danczw/sandbx/issues/271)). In the wrap-up round after `--max-rounds` it loses only the wrap-up. The audit trail of what it touched is released to stderr rather than dropped unwritten, so `2>` a file outside every grant to keep it: where stderr is the terminal that died, the write fails and it goes with it |
 | `64` | sandbx would not take the command line, so no turn was started and nothing was spawned. The complaint is on stderr, as clap wrote it. `EX_USAGE`, and the same code under every subcommand |
-| anything else | it failed before or during the turn, with the reason on stderr. Under `--session`, a turn that fails after a round's calls were answered keeps those rounds, and resuming it says so ([#548](https://github.com/danczw/sandbx/issues/548)) |
+| anything else | it failed before or during the turn, with the reason on stderr. In a saved session, a turn that fails after a round's calls were answered keeps those rounds, and resuming it says so ([#548](https://github.com/danczw/sandbx/issues/548)) |
 
 The table is these two subcommands because `sandbox-run` relays the child's own
 code, where a 64 is the child's rather than sandbx's — as a 1, 2 or 3 there

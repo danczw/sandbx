@@ -91,13 +91,18 @@ pub enum Command {
     /// Ask the same question on a screen you can watch, and stop
     ///
     /// Takes every flag `agent-run` takes and bounds a tool call the same way.
-    /// What differs is the reporting: the answer, the model's reasoning and the
+    /// Unlike `agent-run`, it saves the conversation unless `--no-session` is
+    /// given: a plaintext transcript, holding whatever a tool read, that nothing
+    /// expires. The command that resumes it is printed at the end, and a session
+    /// that stored no turn is removed.
+    ///
+    /// The reporting differs too: the answer, the model's reasoning and the
     /// verdict on each tool call are drawn in one pane as they arrive, and
     /// ctrl-c or escape ends the turn where it stands. When the turn ends the
     /// screen goes, and what it showed is printed in its place.
     ///
     /// Interrupting costs two things, which sandbx prints again once the screen goes:
-    /// `--session` keeps the rounds the turn finished, and the one it stopped in
+    /// a saved session keeps the rounds the turn finished, and the one it stopped in
     /// if it was running tools, and a tool already running is dealt with first:
     /// a `bash` command is killed, a call that only reads is left running, and a
     /// `write` or `edit` finishes, the process waiting for it before it exits.

@@ -107,12 +107,12 @@ fn shown(
     policy: SandboxPolicy,
     terminal: Option<Terminal>,
     rounds: Vec<Round>,
-    conversation: Conversation,
+    mut conversation: Conversation,
 ) -> Shown {
     let mut out = Vec::new();
     let mut err = Vec::new();
 
-    let Driven { sent, code } = driven(args, policy, rounds, conversation, |_| {
+    let Driven { sent, code } = driven(args, policy, rounds, &mut conversation, |_| {
         let render = Render::with(&mut out, &mut err)
             .showing_thinking(args.reasoning())
             .rendering(Device::Redirected, Device::Redirected);
@@ -1013,7 +1013,7 @@ fn on_one_terminal(out: Device) -> String {
                 &args,
                 SandboxPolicy::default(),
                 rounds(script),
-                off("go"),
+                &mut off("go"),
                 |_| {
                     let render =
                         Render::with(answer, io::sink()).rendering(out, Device::Redirected);

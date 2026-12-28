@@ -1,10 +1,15 @@
 use super::super::Device;
+use super::super::agent_run::Lines;
+use super::super::drive::tests::{Round, Sessions, driven, only_session, sessions};
 use super::super::ending::{INCOMPLETE, NO_CONSENT};
-use super::{Tui, given_back, held};
+use super::super::render::Render;
+use super::{Tui, given_back, held, left};
 use crate::{AgentError, Cli, Command};
 use clap::Parser;
+use sandbx_core::SandboxPolicy;
+use sandbx_event::{AgentEvent, StopReason};
 use sandbx_turn::TurnError;
-use std::io;
+use std::{fs, io};
 
 /// The `tui` invocation `argv` describes, as clap parses it.
 fn tui(argv: &[&str]) -> Tui {
@@ -190,4 +195,110 @@ fn only_a_terminal_stderr_holds_the_audit_trail() {
         held(Device::Terminal).is_some(),
         "a terminal stderr was not held, so its records would land under the screen"
     );
+}
+
+#[test]
+fn a_session_is_new_unless_a_flag_says_otherwise() {
+    let choice = |flags: &[&str]| {
+        let argv = [&["sandbx", "tui"], flags, &["--", "hi"]].concat();
+        format!("{:?}", tui(&argv).session())
+    };
+
+    assert_eq!(choice(&[]), "New");
+    assert_eq!(choice(&["--session"]), "New");
+    assert_eq!(choice(&["--no-session"]), "Off");
+    let resumed = choice(&["--session", "mux5s96i"]);
+    assert!(
+        resumed.starts_with("Resume") && resumed.contains("mux5s96i"),
+        "{resumed}"
+    );
+}
+
+#[test]
+fn no_session_beside_a_session_is_refused() {
+    for session in [&["--session"][..], &["--session", "mux5s96i"]] {
+        let argv = [&["sandbx", "tui", "--no-session"], session, &["--", "hi"]].concat();
+        let error = Cli::try_parse_from(argv).expect_err("both flags were taken");
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    // `agent-run` saves nothing by default, so it has no such flag to take.
+    let error = Cli::try_parse_from(["sandbx", "agent-run", "--no-session", "--", "hi"])
+        .expect_err("agent-run took it");
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
+/// One turn of `flags`' own session choice, driven over `events` and finished with as
+/// `execute` does: the line it leaves the operator.
+fn one_turn(sessions: &Sessions, flags: &[&str], events: Vec<AgentEvent>) -> Option<String> {
+    let tui = tui(&[&["sandbx", "tui"], flags, &["--", "hi"]].concat());
+    let mut conversation = sessions.open(tui.session(), "hi");
+    let _ = driven(
+        &tui.run,
+        SandboxPolicy::default(),
+        vec![Round::Streams(events)],
+        &mut conversation,
+        |_| Lines::new(Render::with(io::sink(), io::sink()), None),
+    );
+
+    left(conversation)
+}
+
+fn an_answer() -> Vec<AgentEvent> {
+    vec![
+        AgentEvent::Text {
+            delta: "hello".to_owned(),
+        },
+        AgentEvent::Stop {
+            reason: StopReason::EndTurn,
+        },
+    ]
+}
+
+#[test]
+fn a_run_with_no_flag_leaves_a_session_to_resume() {
+    let sessions = sessions();
+
+    let line = one_turn(&sessions, &[], an_answer()).expect("a session to name");
+
+    let id = only_session(&sessions.store);
+    assert_eq!(
+        line,
+        format!("sandbx: resume session {id} with `sandbx tui --session {id} -- PROMPT`")
+    );
+    let stored = sessions.store.resume(&id).expect("it resumes");
+    assert_eq!(stored.messages().len(), 2);
+    drop(stored);
+
+    // The id it printed, through the flag it printed: the same session, one turn longer.
+    let again = one_turn(&sessions, &["--session", &id.to_string()], an_answer());
+    assert_eq!(again, Some(line));
+    let stored = sessions.store.resume(&id).expect("it resumes");
+    assert_eq!(stored.messages().len(), 4);
+}
+
+#[test]
+fn no_session_leaves_no_transcript() {
+    let sessions = sessions();
+
+    let line = one_turn(&sessions, &["--no-session"], an_answer());
+
+    assert_eq!(line, None);
+    assert!(!sessions.store.root().exists(), "a store was made");
+}
+
+#[test]
+fn a_run_that_stored_no_turn_leaves_no_transcript() {
+    let sessions = sessions();
+
+    let line = one_turn(&sessions, &[], Vec::new()).expect("the removal is said");
+
+    assert!(
+        line.contains("stored no turn") && !line.contains("--session"),
+        "{line}"
+    );
+    let left = fs::read_dir(sessions.store.root())
+        .expect("the store")
+        .count();
+    assert_eq!(left, 0, "the header-only transcript is still there");
 }

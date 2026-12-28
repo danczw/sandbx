@@ -96,6 +96,21 @@ impl Conversation {
         }
     }
 
+    /// Finish with the conversation, and give the id to resume its session with.
+    ///
+    /// `None` where there is nothing to resume: no session, or one started here that stored
+    /// no turn, whose transcript this removes. Dropping the conversation removes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Io`] where such a transcript could not be removed.
+    pub fn close(self) -> Result<Option<SessionId>, SessionError> {
+        match self.kept {
+            Kept::Stored(session) => session.close(),
+            Kept::Memory(_) => Ok(None),
+        }
+    }
+
     /// What the request carries, each run of user messages collapsed into one.
     #[must_use]
     pub fn history(&self) -> &[RequestMessage] {

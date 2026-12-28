@@ -73,10 +73,10 @@ pub(super) fn of(
     let wrapping = match (outcome.stop, stopped) {
         (TurnStop::RoundLimit { .. }, Some(by)) => {
             let (code, how) = who(by);
-            // Not "stored": nothing is without `--session`, and `save` has not run yet. No
-            // call to name, that round's gate letting none run.
+            // Not "stored": the run may keep no session, and `save` has not run yet. No call
+            // to name, that round's gate letting none run.
             said.push(format!(
-                "{how} in the wrap-up round. What it wrote is lost; under `--session`, the \
+                "{how} in the wrap-up round. What it wrote is lost; in a saved session the \
                  turn before it is kept as the cap left it"
             ));
             Some(code)
@@ -106,7 +106,7 @@ pub(super) fn of(
         (TurnStop::Interrupted, _) => {
             let (code, how) = who(stopped.unwrap_or(UNNAMED));
             let mut line = format!(
-                "{how}. Under `--session` the rounds it finished are kept, and the one it \
+                "{how}. In a saved session the rounds it finished are kept, and the one it \
                  stopped in is kept if it was running tools and is lost if the model was \
                  still writing"
             );
