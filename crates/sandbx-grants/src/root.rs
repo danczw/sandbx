@@ -253,7 +253,7 @@ impl OwnedPath {
 /// override adds a root rather than freeing one. Only moving `HOME` moves both.
 ///
 /// A root that cannot be derived is one this host has nowhere to keep, so there is nothing
-/// to reach; `agent-run --session` and `auth login` refuse it on their own account.
+/// to reach; `auth login` and a run that saves its session refuse it on their own account.
 pub(crate) fn owned_paths(
     lookup: &impl Fn(&str) -> Option<OsString>,
     mounts: &[Mount],

@@ -197,7 +197,6 @@ impl SessionStore {
     }
 }
 
-/// What the transcript of `id` is called within the root.
 fn file_name(id: &SessionId) -> String {
     format!("{id}.jsonl")
 }
@@ -435,7 +434,6 @@ impl Session {
         Ok(Some(self.id))
     }
 
-    /// How many bytes the transcript holds.
     fn length(&self) -> Result<u64, SessionError> {
         let metadata = self.file.metadata().map_err(|source| SessionError::Io {
             path: self.path.clone(),
