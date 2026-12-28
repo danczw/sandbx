@@ -24,9 +24,10 @@ emitted**, one file per run, in `$XDG_STATE_HOME/sandbx/audit/`, else
 `~/.local/state/sandbx/audit/`. A redirected stderr gets the records itself and
 no file is made.
 
-- **Opened as a transcript is.** Directory `0700`, file `0600`, no symbolic link
-  followed, through `sandbx-owned-files`
-  ([ADR-0012](adr-0012-on-disk-state-modes.md)). The file is always a new one.
+- **Opened as a transcript is.** Directory `0700`, file `0600`, neither of them a
+  symbolic link, through `sandbx-owned-files`
+  ([ADR-0012](adr-0012-on-disk-state-modes.md)). A link above the directory is
+  followed, as there. The file is always a new one.
 - **Out of a grant's reach**, on every subcommand
   ([ADR-0016](adr-0016-refuse-grants-over-owned-paths.md)).
 - **Separate from the session.** It is written under `--no-session` too. A record
