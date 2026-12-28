@@ -13,6 +13,7 @@ use nix::dir::Dir;
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
 use nix::sys::stat::Mode;
+use nix::unistd::UnlinkatFlags;
 
 use crate::owned_file_error::OwnedFileError;
 
@@ -95,19 +96,39 @@ impl OwnedDir {
     /// target's. `O_CLOEXEC` by hand: `OpenOptions` sets it, `openat` does not, and
     /// without it the agent's commands inherit the file.
     pub fn file(&self, name: &str, flags: OFlag) -> Result<File, OwnedFileError> {
-        let path = self.path.join(name);
-        // `openat` ignores the descriptor for an absolute path and follows a `..` out of
-        // it. A whole name is its own first component, which a path of several is not.
-        if Path::new(name).components().next() != Some(Component::Normal(OsStr::new(name))) {
-            let source = io::Error::new(ErrorKind::InvalidInput, "not a plain file name");
-            return Err(OwnedFileError::Io { path, source });
-        }
-
+        let path = self.plain(name)?;
         let flags = flags | NO_FOLLOW | OFlag::O_CLOEXEC;
         let mode = Mode::from_bits_truncate(FILE_OWNER_ONLY);
         nix::fcntl::openat(&self.directory, name, flags, mode)
             .map(File::from)
             .map_err(|errno| opening(&path, errno.into()))
+    }
+
+    /// Remove the file `name` from it.
+    ///
+    /// By descriptor, as [`OwnedDir::file`] opens, so the file removed is in the directory
+    /// that was checked. A link is removed and not followed.
+    pub fn remove(&self, name: &str) -> Result<(), OwnedFileError> {
+        let path = self.plain(name)?;
+        nix::unistd::unlinkat(&self.directory, name, UnlinkatFlags::NoRemoveDir).map_err(|errno| {
+            OwnedFileError::Io {
+                path,
+                source: errno.into(),
+            }
+        })
+    }
+
+    /// The path of `name` in it, refusing a `name` that is not a plain file name.
+    ///
+    /// The `*at` calls ignore the descriptor for an absolute path and follow a `..` out of
+    /// it. A whole name is its own first component, which a path of several is not.
+    fn plain(&self, name: &str) -> Result<PathBuf, OwnedFileError> {
+        let path = self.path.join(name);
+        if Path::new(name).components().next() != Some(Component::Normal(OsStr::new(name))) {
+            let source = io::Error::new(ErrorKind::InvalidInput, "not a plain file name");
+            return Err(OwnedFileError::Io { path, source });
+        }
+        Ok(path)
     }
 
     /// The name of everything in it but `.` and `..`, in no order.

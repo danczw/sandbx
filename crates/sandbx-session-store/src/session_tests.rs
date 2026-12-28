@@ -5,7 +5,7 @@ use sandbx_session_error::SessionError;
 use sandbx_session_message::{CompletedTurn, Content, Message, Role, TurnStop, Usage};
 
 use crate::SessionStore;
-use crate::session::mend;
+use crate::session::{mend, unlinked};
 
 /// A writer the lock does not bind, such as a build from before it, appended since the
 /// read: cutting to the read's `end` would take that append with it.
@@ -27,6 +27,19 @@ fn a_mend_leaves_a_file_changed_since_it_was_read() {
         "{}\n{\"type\":\"turn\"}\n",
         "the cut took the other writer's append"
     );
+}
+
+/// What a resume meets when it opened the transcript just before a run that stored nothing
+/// removed it, and locked it just after.
+#[test]
+fn a_transcript_removed_while_open_is_seen_to_be() {
+    let root = tempfile::tempdir().expect("a temp dir");
+    let path = root.path().join("transcript.jsonl");
+    let file = File::create(&path).expect("the transcript");
+
+    assert!(!unlinked(&file, &path).expect("it is there"));
+    std::fs::remove_file(&path).expect("it goes");
+    assert!(unlinked(&file, &path).expect("the descriptor outlives it"));
 }
 
 fn exchange(ask: &str, reply: &str) -> Vec<Message> {
