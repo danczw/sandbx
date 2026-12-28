@@ -135,7 +135,7 @@ Seven fields do not read the way they look:
 |---|---|
 | `decision="spawned"` | the *intent* to spawn, written before the helper execs — so it appears for a command that then fails to start — carrying the settled policy |
 | `spawn=` | which run this is, unique across processes so several `sandbx` invocations can write one file. Not a pid, which the kernel reuses. `-` on the one `degraded` that belongs to no run, reported while the in-process gate is built |
-| `session=` | the session whose transcript holds this run, on every record (the `allowed`, `absent` and `denied` of a file tool too, which carry no `spawn=`, having no run). `-` where there is none: `sandbox-run` has no session, `sandbx agent-run` only with `--session`, and `sandbx tui` always but under `--no-session`. A `tui` run that stored no turn removed its transcript, so its records name one that is gone |
+| `session=` | the session whose transcript holds this run, on every record (the `allowed`, `absent` and `denied` of a file tool too, which carry no `spawn=`, having no run). `-` where there is none: `sandbox-run` has no session, `sandbx agent-run` only with `--session`, and `sandbx tui` always but under `--no-session`. `tui` removes a transcript it started and stored no turn in, so records can name one that is gone |
 | `args=` | what the command was asked to do, cut at 512 characters with a `…` where it was cut — so the `-c` string of a `bash` call is on the record, and a longer one only in part |
 | `decision="absent"` | a path naming nothing inside a root you granted — no `reason=`. Outside your roots it is a `denied` like any other, so the trail never says which outside paths exist |
 | `env=` | how many names were *granted*, not how many crossed: a name `sandbx`'s own environment lacks passes nothing |
@@ -358,8 +358,9 @@ Page down and page up scroll a question taller than the screen, and `y` and
 sandbx tui --allow-tool bash -- "what is in this directory?"
 ```
 
-`tui` saves the conversation unless `--no-session` is given, and prints the
-command that resumes it on exit. A session that stored no turn is removed.
+`tui` saves the conversation unless `--no-session` is given. A run that is not
+killed ends by printing the command that resumes it, or by removing a session it
+started that stored no turn.
 
 Under `agent-run`, `--session` carries a conversation across runs:
 

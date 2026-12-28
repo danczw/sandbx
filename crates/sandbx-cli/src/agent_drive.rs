@@ -93,8 +93,8 @@ pub(super) fn open(choice: SessionChoice<'_>) -> Result<Conversation, AgentError
 /// session — it is what `rooted_access` names — and nothing may sit between
 /// `args.policy()?`, which *vets* each granted root, and the context, which *pins* it: that
 /// window is time an attacker has to swap a root and force the run onto by-path resolution
-/// for good (`guide-sandboxing.md`, *Known gaps*). Writing [`open`]'s notices can block outright
-/// on a stderr nobody drains, so that is what could not stay in the middle.
+/// for good (`guide-sandboxing.md`, *Known gaps*). Writing [`open`]'s notices can block
+/// outright on a stderr nobody drains, so that is what could not stay in the middle.
 ///
 /// The cost, taken deliberately: a policy refused below leaves a header-only transcript,
 /// which only `tui` removes.

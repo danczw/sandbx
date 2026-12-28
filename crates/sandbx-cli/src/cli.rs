@@ -93,8 +93,8 @@ pub enum Command {
     /// Takes every flag `agent-run` takes and bounds a tool call the same way.
     /// Unlike `agent-run`, it saves the conversation unless `--no-session` is
     /// given: a plaintext transcript, holding whatever a tool read, that nothing
-    /// expires. The command that resumes it is printed at the end, and a session
-    /// that stored no turn is removed.
+    /// expires. A run that is not killed ends by printing the command that resumes
+    /// it, or by removing a session it started that stored no turn.
     ///
     /// The reporting differs too: the answer, the model's reasoning and the
     /// verdict on each tool call are drawn in one pane as they arrive, and

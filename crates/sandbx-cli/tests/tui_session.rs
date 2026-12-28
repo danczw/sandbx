@@ -73,7 +73,7 @@ fn a_tui_run_that_stored_no_turn_leaves_no_transcript() {
     assert_eq!(transcripts(home.path()), Some(0));
 }
 
-/// Its session is asked for by name, so an empty one stays, as it always has.
+/// Its session is asked for by name, so an empty one stays.
 #[test]
 fn an_agent_run_stores_only_under_the_flag() {
     let home = tempfile::tempdir().expect("a home");

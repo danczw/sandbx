@@ -2,10 +2,9 @@
 //!
 //! Every flag and the policy are `agent-run`'s; what differs is where the turn is reported,
 //! that an operator can end one mid-flight, and that the session is saved unless
-//! `--no-session` says otherwise. `--approve call` asks on
-//! the screen, in `modal`, and no line of the account reaches the stderr the screen covers:
-//! the transcript is printed once the screen is given back, the alternate screen keeping
-//! nothing it showed (#224).
+//! `--no-session` says otherwise. `--approve call` asks on the screen, in `modal`, and no
+//! line of the account reaches the stderr the screen covers: the transcript is printed once
+//! the screen is given back, the alternate screen keeping nothing it showed (#224).
 //!
 //! The drawing crates — `sandbx-tui-transcript`, `sandbx-screen` and `sandbx-tui-input` —
 //! take events and give back keys, and hold no policy, provider, session or gate: a renderer
