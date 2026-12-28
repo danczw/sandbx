@@ -21,7 +21,7 @@ use sandbx_turn::{Turn, TurnError, TurnStop, run_turn_until};
 
 use super::ending::{self, Ending, Unfinished};
 use super::gate::ToolSet;
-use super::prompt::Notes;
+use super::prompt::{Notes, Stderr};
 use super::{AgentRun, orientation, wrapup};
 use crate::AgentError;
 
@@ -71,7 +71,8 @@ pub(super) trait Front: Notes {
 
 /// Open the conversation `choice` describes, and write what there is to say about it.
 ///
-/// `eprintln!`, so before any screen is up.
+/// On stderr, so before any screen is up. Not `eprintln!`, which panics on a stderr that hung
+/// up, and a panic here would leave behind the session just made.
 ///
 /// # Errors
 ///
@@ -79,7 +80,7 @@ pub(super) trait Front: Notes {
 pub(super) fn open(choice: SessionChoice<'_>) -> Result<Conversation, AgentError> {
     let (conversation, notices) = Conversation::open(choice, &|name| env::var_os(name))?;
     for notice in &notices {
-        eprintln!("{notice}");
+        Stderr.note(notice);
     }
 
     Ok(conversation)
@@ -92,8 +93,8 @@ pub(super) fn open(choice: SessionChoice<'_>) -> Result<Conversation, AgentError
 /// session — it is what `rooted_access` names — and nothing may sit between
 /// `args.policy()?`, which *vets* each granted root, and the context, which *pins* it: that
 /// window is time an attacker has to swap a root and force the run onto by-path resolution
-/// for good (`guide-sandboxing.md`, *Known gaps*). [`open`]'s `eprintln!` can block outright
-/// on a stderr nobody drains, so it is the one that could not stay in the middle.
+/// for good (`guide-sandboxing.md`, *Known gaps*). Writing [`open`]'s notices can block outright
+/// on a stderr nobody drains, so that is what could not stay in the middle.
 ///
 /// The cost, taken deliberately: a policy refused below leaves a header-only transcript,
 /// which only `tui` removes.
