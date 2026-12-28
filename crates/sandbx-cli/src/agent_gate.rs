@@ -132,19 +132,19 @@ impl ToolSet {
         self.tools().map(|tool| tool.name()).collect()
     }
 
-    /// [`ToolSet::names`] as the line both subcommands report it in.
+    /// What this run may do, as both subcommands say it: the tools that run unasked, and,
+    /// where calls are asked about at `place`, the tools that are.
     ///
     /// Reported before the first request, the fail-open spelling being a typo away: clap
     /// reads `--allow-tool -- write the file` as the bare flag plus a prompt, which the
     /// per-call lines would not show until a `bash` ran.
-    pub(super) fn approved_line(&self) -> String {
-        let names = self.names();
-        let named = if names.is_empty() {
-            "none".to_owned()
-        } else {
-            names.join(", ")
-        };
-        format!("sandbx: tools approved: {named}")
+    pub(super) fn opening_lines(&self, place: Option<&str>) -> Vec<String> {
+        let approved = self
+            .tools()
+            .filter(|tool| place.is_none() || tool.risk() == RiskLevel::ReadOnly);
+        let mut lines = vec![format!("sandbx: tools approved: {}", listed(approved))];
+        lines.extend(place.map(|place| self.asking_line(place)));
+        lines
     }
 
     /// Whether `--approve call` will put anything to the operator in this run.
@@ -160,9 +160,15 @@ impl ToolSet {
     ///
     /// Said either way. Silence for a run that asks nothing would read as one consented to
     /// call by call, and the flag being inert there is argv's doing, not a failure to ask.
-    pub(super) fn asking_line(&self, place: &str) -> String {
+    fn asking_line(&self, place: &str) -> String {
         if self.asks_about_anything() {
-            format!("sandbx: each call that writes or runs a program will be asked for {place}")
+            let asked = self
+                .tools()
+                .filter(|tool| tool.risk() != RiskLevel::ReadOnly);
+            format!(
+                "sandbx: each call to these will be asked for {place}: {}",
+                listed(asked)
+            )
         } else if let Some((agent, _)) = &self.agent
             && self.offered.iter().any(|t| t.risk() != RiskLevel::ReadOnly)
         {
@@ -177,6 +183,16 @@ impl ToolSet {
                  asks only about the tools `{ALLOW_TOOL}` approved, and none was"
             )
         }
+    }
+}
+
+/// `tools` by name, or `none`.
+fn listed(tools: impl Iterator<Item = BuiltinTool>) -> String {
+    let names: Vec<_> = tools.map(|tool| tool.name()).collect();
+    if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.join(", ")
     }
 }
 

@@ -78,11 +78,11 @@ fn a_tui_run_that_stored_no_turn_leaves_no_transcript() {
 #[test]
 fn the_opening_lines_say_what_is_asked_about() {
     let home = tempfile::tempdir().expect("a home");
-    let asked = "sandbx: each call that writes or runs a program will be asked for on this screen";
+    let asked = "each call to these will be asked for on this screen: write, bash, edit\n";
 
     let stderr = run("tui", &[], Some(home.path()));
     assert!(
-        stderr.contains(asked) && stderr.contains("tools approved: read, write, bash, edit"),
+        stderr.contains(asked) && stderr.contains("tools approved: read, ls, grep, find\n"),
         "{stderr}"
     );
 
