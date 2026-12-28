@@ -304,9 +304,13 @@ impl AgentRun {
         // channel to ask on opens neither for a turn that will not happen.
         let agent = sandbx_agent_files::load(&self.agent, &|name| env::var_os(name))?;
         let tools = self.tool_set(&agent);
-        let terminal = self.terminal(&tools)?;
+        let terminal = self.terminal()?;
 
-        Stderr.note(&tools.approved_line());
+        // After the open: claiming the run will ask would be false for one that couldn't.
+        let place = terminal.as_ref().map(|_| "on this terminal");
+        for line in tools.opening_lines(place) {
+            Stderr.note(&line);
+        }
         if let Some(line) = gate::agent_line(&agent) {
             Stderr.note(&line);
         }
@@ -357,16 +361,12 @@ impl AgentRun {
     /// [`AgentError::NoTerminal`] when `--approve call` was passed and there is no
     /// controlling terminal. Refused rather than served the argv answer, which would be
     /// fail-open against the request (`context/adr-0027-ask-by-default-under-tui.md`).
-    fn terminal(&self, tools: &ToolSet) -> Result<Option<Terminal>, AgentError> {
+    fn terminal(&self) -> Result<Option<Terminal>, AgentError> {
         match self.approve {
             Approve::Run => Ok(None),
-            Approve::Call => {
-                let terminal =
-                    Terminal::open().map_err(|source| AgentError::NoTerminal { source })?;
-                // After the open: claiming the run will ask would be false for one that couldn't.
-                Stderr.note(&tools.asking_line("on this terminal"));
-                Ok(Some(terminal))
-            }
+            Approve::Call => Terminal::open()
+                .map(Some)
+                .map_err(|source| AgentError::NoTerminal { source }),
         }
     }
 

@@ -10,7 +10,6 @@ use super::super::render::tests::{stop, text};
 use super::{AgentRun, Lines, round_cap, session_id};
 use crate::AgentError;
 use clap::Parser;
-use sandbx_agent_files::Agent;
 use sandbx_core::SandboxPolicy;
 use sandbx_event::{AgentEvent, StopReason};
 use sandbx_prompt::{ContentBlock, Prompt, RequestMessage, Role, Thinking, ToolChoice};
@@ -48,7 +47,7 @@ fn an_agent_run_asks_nothing_by_default() {
         let argv = [&["sandbx", "agent-run"], flags, &["--", "go"]].concat();
         let args = agent_run(&argv);
 
-        let terminal = args.terminal(&args.tool_set(&Agent::default()));
+        let terminal = args.terminal();
 
         assert!(
             matches!(terminal, Ok(None)),

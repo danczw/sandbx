@@ -99,8 +99,10 @@ fn an_agent_is_announced_with_the_model_it_sets() {
 fn the_opening_lines_follow_the_agents_tools() {
     let none = ToolSet::from_flag(Some(&[])).narrowed_by(&agent(Some(&[])));
 
-    assert_eq!(none.approved_line(), "sandbx: tools approved: none");
-    let asking = none.asking_line("on this screen");
+    let [approved, asking] = &none.opening_lines(Some("on this screen"))[..] else {
+        panic!("a run that asks opens with two lines");
+    };
+    assert_eq!(approved, "sandbx: tools approved: none");
     assert!(
         asking.contains("nothing in this run") && asking.contains("agent `review`"),
         "got {asking}"
@@ -913,15 +915,26 @@ fn an_argument_too_long_to_read_is_marked_as_cut() {
 fn the_announcement_says_where_a_call_is_asked_or_that_none_is() {
     let some = tools(&["sandbx", "agent-run", "--allow-tool", "write", "--", "hi"]);
     assert_eq!(
-        some.asking_line("on this screen"),
-        "sandbx: each call that writes or runs a program will be asked for on this screen"
+        some.opening_lines(Some("on this screen")),
+        [
+            "sandbx: tools approved: read, ls, grep, find",
+            "sandbx: each call to these will be asked for on this screen: write",
+        ]
+    );
+    // Asking nobody, the flag is the approval.
+    assert_eq!(
+        some.opening_lines(None),
+        ["sandbx: tools approved: read, write, ls, grep, find"]
     );
 
     let none = tools(&["sandbx", "agent-run", "--", "hi"]);
     assert_eq!(
-        none.asking_line("on this screen"),
-        "sandbx: nothing in this run will be asked for: `--approve call` asks only about the \
-         tools `--allow-tool` approved, and none was"
+        none.opening_lines(Some("on this screen")),
+        [
+            "sandbx: tools approved: read, ls, grep, find",
+            "sandbx: nothing in this run will be asked for: `--approve call` asks only about the \
+             tools `--allow-tool` approved, and none was",
+        ]
     );
 }
 
