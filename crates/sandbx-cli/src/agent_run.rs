@@ -65,7 +65,8 @@ pub struct AgentRun {
     ///
     /// It can only narrow the run. A tool runs if the agent lists it and the run
     /// offers it, as `--allow-tool` and `--approve` say. An agent without `tools`
-    /// has every tool the run offers, and one with an empty list has none. Its prompt is sent after `--system`, and its model wins over `--model`.
+    /// has every tool the run offers, and one with an empty list has none. Its
+    /// prompt is sent after `--system`, and its model wins over `--model`.
     ///
     /// `default` is the agent without a file, which adds nothing.
     #[arg(long, value_name = "NAME", default_value_t)]
