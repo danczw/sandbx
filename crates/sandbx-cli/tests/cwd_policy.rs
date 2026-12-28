@@ -15,6 +15,7 @@
 //!    ──► a_grant_reaching_an_owned_path_is_refused_on_both   fails
 //!        naming_the_credential_file_itself_is_refused        fails
 //!        a_grant_reaching_the_agent_files_is_refused         fails
+//!        a_grant_reaching_the_audit_files_is_refused         fails
 //!        a_grant_above_an_owned_root_is_refused              passes  ◄── asks the predicate
 //!        a_grant_inside_an_owned_root_is_refused             passes  ◄── asks the predicate
 //!        a_root_inside_an_owned_path_is_refused              passes  ◄── the other arm
@@ -286,8 +287,28 @@ fn naming_the_credential_file_itself_is_refused() {
 /// stdout a terminal so that it gets as far as the policy.
 #[test]
 fn a_grant_reaching_the_agent_files_is_refused() {
+    refused_under(
+        ".config/sandbx/agents",
+        "review.md",
+        "the agent files a run takes its instructions from",
+    );
+}
+
+/// #595: write there lets a command edit the record of its own run, under `tui` as it runs.
+#[test]
+fn a_grant_reaching_the_audit_files_is_refused() {
+    refused_under(
+        ".local/state/sandbx/audit",
+        "1-2.log",
+        "the audit trail of each `tui` run",
+    );
+}
+
+/// Every subcommand refuses a grant of `directory` under the home, and of `file` in it,
+/// saying it `holds` what it does.
+fn refused_under(directory: &str, file: &str, holds: &str) {
     let home = unstored_home();
-    let agents = format!("{home}/.config/sandbx/agents");
+    let directory = format!("{home}/{directory}");
     let Pty {
         master: _master,
         slave,
@@ -296,8 +317,8 @@ fn a_grant_reaching_the_agent_files_is_refused() {
     for subcommand in [SANDBOX_RUN, AGENT_RUN, TUI] {
         let name = subcommand.name;
         for (flag, granted) in [
-            ("--allow-write", agents.clone()),
-            ("--allow-read", format!("{agents}/review.md")),
+            ("--allow-write", directory.clone()),
+            ("--allow-read", format!("{directory}/{file}")),
         ] {
             // `tui` would otherwise start a session under a home nothing is stored in.
             let session = (name == TUI.name).then_some("--no-session");
@@ -311,8 +332,7 @@ fn a_grant_reaching_the_agent_files_is_refused() {
 
             assert!(!ok, "{name} {flag} {granted} was honoured: {stderr}");
             assert!(
-                stderr.contains(&format!("refusing to grant {granted}"))
-                    && stderr.contains("the agent files a run takes its instructions from"),
+                stderr.contains(&format!("refusing to grant {granted}")) && stderr.contains(holds),
                 "{name}: {stderr} does not name the grant and what it reaches"
             );
         }

@@ -106,9 +106,10 @@ outright; the x32 ABI is refused wholesale.
   ([ADR-0003](context/adr-0003-one-axis-table.md),
   [context/guide-ci.md](context/guide-ci.md)).
 - **What sandbx keeps for itself is out of a grant's reach.** The CLI refuses a
-  path grant reaching the session transcripts, the credential file, the agent
-  files, or the regular file stderr is written to, which holds the audit trail,
-  above or below, on every axis, with no override: `--allow-read ~` and
+  path grant reaching the session transcripts, the audit files of `tui`, the
+  credential file, the agent files, or the regular file stderr is written to,
+  which holds the audit trail of any other run, above or below, on every axis,
+  with no override: `--allow-read ~` and
   `--allow-read /` are refused, and so is a no-flag run with `2> run.log` in the
   working directory. The system paths every run grants count, so a `HOME`,
   `XDG_STATE_HOME` or `XDG_CONFIG_HOME` under `/usr` refuses every run; an XDG
@@ -253,11 +254,16 @@ outright; the x32 ABI is refused wholesale.
   ([#173](https://github.com/danczw/sandbx/issues/173)); a copy or hard link of
   a transcript is not protected
   ([ADR-0012](context/adr-0012-on-disk-state-modes.md)).
-- **Under `tui`, the audit trail on a terminal stderr is held in memory until
-  the screen closes.** A signal that kills the process first (`SIGTERM`,
-  `SIGQUIT`, `SIGKILL`, `SIGHUP`) loses all of it. Redirect stderr to a file
-  outside every grant to get each record as it happens
-  ([#485](https://github.com/danczw/sandbx/issues/485)).
+- **Under `tui`, the audit trail of a terminal stderr is a plaintext file, with
+  no expiry.** Each record is written as it happens, one file per run, under
+  `$XDG_STATE_HOME/sandbx/audit`, else `~/.local/state/sandbx/audit`, directory
+  `0700`, file `0600`, so a killed process loses none already written; a power
+  loss can. It is written under `--no-session` too, and it records commands,
+  which can contain a secret. A file that cannot be opened refuses the run, and
+  after a write that fails every further call in the run is refused, while calls
+  already approved finish unrecorded. A redirected stderr gets the records
+  instead, and there a failed write stops nothing
+  ([ADR-0026](context/adr-0026-audit-file-under-tui.md)).
 - **Only a spawned command's wall-clock time is bounded**: `bash` at 90 seconds
   by default, `sandbox-run` by an opt-in `--timeout`. The in-process tools are
   bounded by work

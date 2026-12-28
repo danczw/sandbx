@@ -306,6 +306,8 @@ fn derive_owned(
                 "the session transcripts a resumed run replays to the model",
             )
         });
+    let audit = sandbx_session_paths::audit_directory(lookup)
+        .map(|path| (path, "the audit trail of each `tui` run"));
     let credentials = sandbx_auth::config_file(lookup)
         .ok()
         .map(|path| (path, "the provider key it spends"));
@@ -313,7 +315,7 @@ fn derive_owned(
     let agents = sandbx_session_paths::agents_directory(lookup)
         .map(|path| (path, "the agent files a run takes its instructions from"));
 
-    for (path, holds) in [sessions, credentials, agents].into_iter().flatten() {
+    for (path, holds) in [sessions, audit, credentials, agents].into_iter().flatten() {
         if !found.iter().any(|(known, _)| *known == path) {
             found.push((path, holds));
         }

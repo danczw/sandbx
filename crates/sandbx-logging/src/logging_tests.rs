@@ -1,35 +1,44 @@
-use std::io::Write;
-use std::sync::Mutex;
+use std::fs::{self, File};
+use std::io;
 
-use super::{Audit, HELD, UNPOISONED, hold};
+use nix::errno::Errno;
 
-/// Serialises these tests: `HELD` is process-global, so two at once would read each
-/// other's records.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+use super::AuditFile;
 
-fn buffered() -> Option<Vec<u8>> {
-    HELD.lock().expect(UNPOISONED).clone()
-}
-
+/// Kept, and nothing written after it: the file ends where the trail broke, with no gap.
 #[test]
-fn a_hold_buffers_the_trail_and_releases_it_once() {
-    let _guard = ONE_AT_A_TIME
-        .lock()
-        .expect("a test that panicked here already failed");
-
-    // Non-vacuous: with no hold in force the writer buffers nothing, so the records
-    // below are held because `hold` was called and not because every write is.
-    Audit.write_all(b"before\n").expect("stderr");
-    assert_eq!(buffered(), None);
-
-    let held = hold();
-    Audit.write_all(b"decision=\"allowed\"\n").expect("held");
-    Audit.write_all(b"decision=\"exited\"\n").expect("held");
+fn the_first_failed_write_is_the_last() {
+    let mut full = AuditFile {
+        file: File::options()
+            .write(true)
+            .open("/dev/full")
+            .expect("every Linux has /dev/full"),
+        failed: None,
+    };
+    full.record(b"spawned\n");
     assert_eq!(
-        buffered().as_deref(),
-        Some(&b"decision=\"allowed\"\ndecision=\"exited\"\n"[..])
+        full.failed.as_ref().and_then(io::Error::raw_os_error),
+        Some(Errno::ENOSPC as i32),
+        "a full disk went unnoticed, so the run would act on unrecorded"
     );
 
-    drop(held);
-    assert_eq!(buffered(), None);
+    // Room again: the same failed file, over one that takes writes.
+    let directory = tempfile::tempdir().expect("a temp dir");
+    let path = directory.path().join("trail");
+    full.file = File::create(&path).expect("a writable file");
+    full.record(b"exited\n");
+    assert_eq!(
+        fs::read_to_string(&path).expect("it reads back"),
+        "",
+        "a record followed one that was lost"
+    );
+
+    // The control: the same file takes the record where nothing failed before it.
+    full.failed = None;
+    full.record(b"exited\n");
+    assert_eq!(
+        fs::read_to_string(&path).expect("it reads back"),
+        "exited\n",
+        "nothing is ever written, so the empty file above proves nothing"
+    );
 }

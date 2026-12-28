@@ -552,6 +552,7 @@ fn every_owned_root_is_derived_from_home() {
         owned,
         [
             PathBuf::from("/home/u/.local/state/sandbx/sessions"),
+            PathBuf::from("/home/u/.local/state/sandbx/audit"),
             PathBuf::from("/home/u/.config/sandbx/credentials.toml"),
             PathBuf::from("/home/u/.config/sandbx/agents"),
         ],
@@ -763,9 +764,11 @@ fn an_xdg_override_still_owns_the_default_roots() {
 
     for path in [
         "/srv/p/state/sandbx/sessions",
+        "/srv/p/state/sandbx/audit",
         "/srv/p/config/sandbx/credentials.toml",
         "/srv/p/config/sandbx/agents",
         "/home/u/.local/state/sandbx/sessions",
+        "/home/u/.local/state/sandbx/audit",
         "/home/u/.config/sandbx/credentials.toml",
         "/home/u/.config/sandbx/agents",
     ] {
@@ -781,7 +784,7 @@ fn an_xdg_override_still_owns_the_default_roots() {
 fn the_default_environment_adds_no_duplicate() {
     assert_eq!(
         owned_under("/home/u").len(),
-        3,
+        4,
         "the default environment repeated a root"
     );
 }

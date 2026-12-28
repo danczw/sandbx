@@ -135,7 +135,7 @@ pub(crate) fn canned(events: Vec<AgentEvent>) -> EventStream {
 }
 
 /// An `EventStream` that never yields, as a model still thinking does.
-fn silent() -> EventStream {
+pub(crate) fn silent() -> EventStream {
     Box::pin(futures_util::stream::pending())
 }
 

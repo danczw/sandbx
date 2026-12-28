@@ -1,4 +1,5 @@
 pub mod sandbx_logging
+pub use sandbx_logging::OwnedFileError
 pub struct sandbx_logging::Audit
 impl core::clone::Clone for sandbx_logging::Audit
 pub fn sandbx_logging::Audit::clone(&self) -> sandbx_logging::Audit
@@ -16,16 +17,7 @@ impl core::marker::Unpin for sandbx_logging::Audit
 impl core::marker::UnsafeUnpin for sandbx_logging::Audit
 impl core::panic::unwind_safe::RefUnwindSafe for sandbx_logging::Audit
 impl core::panic::unwind_safe::UnwindSafe for sandbx_logging::Audit
-pub struct sandbx_logging::Held(_)
-impl core::ops::drop::Drop for sandbx_logging::Held
-pub fn sandbx_logging::Held::drop(&mut self)
-impl core::marker::Freeze for sandbx_logging::Held
-impl core::marker::Send for sandbx_logging::Held
-impl core::marker::Sync for sandbx_logging::Held
-impl core::marker::Unpin for sandbx_logging::Held
-impl core::marker::UnsafeUnpin for sandbx_logging::Held
-impl core::panic::unwind_safe::RefUnwindSafe for sandbx_logging::Held
-impl core::panic::unwind_safe::UnwindSafe for sandbx_logging::Held
-pub fn sandbx_logging::hold() -> sandbx_logging::Held
+pub fn sandbx_logging::failure() -> core::option::Option<alloc::string::String>
 pub fn sandbx_logging::init() -> core::result::Result<(), tracing_subscriber::util::TryInitError>
 pub fn sandbx_logging::subscriber<W>(W) -> impl tracing_subscriber::util::SubscriberInitExt where W: for<'writer> tracing_subscriber::fmt::writer::MakeWriter<'writer> + core::marker::Send + core::marker::Sync + 'static
+pub fn sandbx_logging::write_to(&std::path::Path) -> core::result::Result<std::path::PathBuf, sandbx_owned_files::owned_file_error::OwnedFileError>

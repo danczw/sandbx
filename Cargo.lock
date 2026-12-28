@@ -1716,6 +1716,7 @@ dependencies = [
  "sandbx-session-error",
  "sandbx-session-id",
  "sandbx-session-message",
+ "sandbx-session-paths",
  "sandbx-session-store",
  "sandbx-text",
  "sandbx-tools",
@@ -1796,7 +1797,9 @@ dependencies = [
 name = "sandbx-logging"
 version = "0.1.0-alpha.29"
 dependencies = [
+ "nix",
  "sandbx-core",
+ "sandbx-owned-files",
  "tempfile",
  "tokio",
  "tracing",

@@ -87,7 +87,7 @@ captures zero records and the test passes. Asserting over a tool's records takes
 `set_global_default`, and so a test binary of its own, a process installing one
 global subscriber — `sandbx-turn/tests/audit_trail.rs`,
 `sandbx-tools/tests/audit_concurrent.rs` and
-`sandbx-logging/tests/audit_log_held.rs` are those binaries. A record emitted on
+`sandbx-logging/tests/audit_log_file.rs` are those binaries. A record emitted on
 the calling thread, as in `sandbx-core/tests/audit.rs`, is correctly caught by
 `set_default`. The distinction is which thread emits, not which crate.
 

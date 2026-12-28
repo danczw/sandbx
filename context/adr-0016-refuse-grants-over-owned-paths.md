@@ -30,8 +30,9 @@ subcommand.
 ## Decision
 
 `Grants::policy` refuses any run whose grants reach a path sandbx owns: the
-session directory, the credential file, the agent files' directory (#605), and
-the file stderr is written to when it is a regular file.
+session directory, the credential file, the agent files' directory (#605), the
+directory of `tui`'s audit files (#595), and the file stderr is written to when
+it is a regular file.
 
 - **Every axis, every subcommand, every route.** Read is refused with write. The
   check covers each path flag, the working-directory default, and the system
@@ -114,7 +115,8 @@ the file stderr is written to when it is a regular file.
   `a_home_under_the_system_floor_refuses_every_run` if the system paths do.
 - `an_xdg_override_still_refuses_the_default_store` holds the `$HOME` rule, and
   `a_grant_reaching_the_log_refuses_the_run` the stderr file.
-- `a_grant_reaching_the_agent_files_is_refused` holds the agent files, under
+- `a_grant_reaching_the_agent_files_is_refused` holds the agent files and
+  `a_grant_reaching_the_audit_files_is_refused` the audit files, both under
   `tui` as well.
 - `a_bind_mounted_home_is_refused_in_both_directions` and
   `a_bound_parent_of_a_mounted_home_is_refused` skip on CI, whose runners

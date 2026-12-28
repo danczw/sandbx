@@ -4,9 +4,18 @@
 //! when no subscriber is installed, and a library cannot install one for its embedder.
 //! Not configurable: the audit trail is not opt-in diagnostics.
 
+use std::fs::File;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use nix::fcntl::OFlag;
+use sandbx_owned_files::OwnedDir;
+/// Re-exported because [`write_to`] returns it, so a caller needs no edge of its own to the
+/// crate that opens what sandbx owns.
+pub use sandbx_owned_files::OwnedFileError;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -35,7 +44,7 @@ where
         .with(Targets::new().with_target(sandbx_core::AUDIT_TARGET, LevelFilter::INFO))
 }
 
-/// Install the audit subscriber on stderr for the rest of the process.
+/// Install the audit subscriber for the rest of the process, on stderr until [`write_to`].
 ///
 /// Stderr, not the stdout `tracing_subscriber::fmt` defaults to: `SandboxRun::execute`
 /// forwards the command's own stdout, so a record there would corrupt whatever is piping
@@ -44,28 +53,66 @@ pub fn init() -> Result<(), tracing_subscriber::util::TryInitError> {
     subscriber(Audit).try_init()
 }
 
-/// The records written while a screen owned the terminal, or `None` while stderr is clear.
+/// The file [`write_to`] opened, or `None` while records go to stderr.
 ///
 /// Process-global: `tracing` takes one subscriber for the whole process, installed before
 /// the subcommand is known, so its writer cannot take an argument. Never poisoned: no
-/// critical section on it can panic, short of an allocation failure, which aborts. Keep
-/// it so: [`Held`]'s `Drop` runs while unwinding, where a poisoned lock aborts and loses
-/// every held record.
-static HELD: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+/// critical section on it can panic, short of an allocation failure, which aborts.
+static FILE: Mutex<Option<AuditFile>> = Mutex::new(None);
 
-const UNPOISONED: &str = "no critical section on `HELD` can panic";
+const UNPOISONED: &str = "no critical section on `FILE` can panic";
 
-/// Where a record goes: stderr, unless [`hold`] is in force.
+/// How [`write_to`] opens the file: always a new one, and never written but at its end.
+const NEW: OFlag = OFlag::O_WRONLY
+    .union(OFlag::O_CREAT)
+    .union(OFlag::O_EXCL)
+    .union(OFlag::O_APPEND);
+
+/// Send every later record to a new file in `directory`, and to stderr no more; the path
+/// of that file.
+///
+/// For a run whose screen covers stderr, where a record would land in the pane and be lost
+/// with it. Written as each record is emitted, so a signal, `SIGKILL` included, takes none
+/// back. A second call moves the trail to a second file and forgets why the first stopped,
+/// so there is one caller; see `context/adr-0026-audit-file-under-tui.md`.
+///
+/// # Errors
+///
+/// [`OwnedFileError`] where the directory or the file cannot be made or trusted. The trail
+/// then still goes to stderr.
+pub fn write_to(directory: &Path) -> Result<PathBuf, OwnedFileError> {
+    // Zero on a clock before the epoch, the name then resting on the pid alone; a name
+    // already taken is refused by `O_EXCL` and never written over.
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let name = format!("{millis}-{}.log", process::id());
+
+    let file = OwnedDir::create(directory)?.file(&name, NEW)?;
+    *FILE.lock().expect(UNPOISONED) = Some(AuditFile { file, failed: None });
+
+    Ok(directory.join(name))
+}
+
+/// Why the file [`write_to`] opened stopped taking records, or `None` where it has not or
+/// there is none. Once it has, it stays so.
+pub fn failure() -> Option<String> {
+    let file = FILE.lock().expect(UNPOISONED);
+
+    file.as_ref()?.failed.as_ref().map(io::Error::to_string)
+}
+
+/// Where a record goes: the file [`write_to`] opened, else stderr.
 #[derive(Clone, Copy)]
 pub struct Audit;
 
 impl Write for Audit {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut held = HELD.lock().expect(UNPOISONED);
-
-        match held.as_mut() {
-            Some(held) => {
-                held.extend_from_slice(buf);
+        match FILE.lock().expect(UNPOISONED).as_mut() {
+            Some(file) => {
+                file.record(buf);
+                // Success whatever became of it: `tracing-subscriber` prints an error it is
+                // handed to stderr, over the screen. [`failure`] is where it is told.
                 Ok(buf.len())
             }
             None => io::stderr().write(buf),
@@ -85,40 +132,19 @@ impl tracing_subscriber::fmt::MakeWriter<'_> for Audit {
     }
 }
 
-/// Buffer the audit trail until the returned guard drops.
-///
-/// The alternate screen does not redirect stderr, so a record written during the turn
-/// would land in the pane and be lost with it. Not reentrant: a second `hold` discards
-/// the first's records, so there is one caller.
-///
-/// What it costs. The trail sits in memory until the guard drops, which under `tui` is the
-/// moment the screen is given back, and a signal before then runs no `Drop` and loses it
-/// all. So `tui` holds only a terminal stderr: `2>` a file gets each record as it is
-/// emitted, and loses none of them to a signal (#485). Over a terminal the window is the
-/// turn, and `SECURITY.md` states it; no handler closes it, `SIGKILL` admitting none. A
-/// closed terminal window is in it too, the `SIGHUP` it raises killing the process. A
-/// hangup that raises no signal runs the `Drop`, but where stderr is the descriptor that
-/// died the one write fails: the trail is released, not delivered. `tracing` alone is
-/// held, so `tui` routes every other line through its screen.
-pub fn hold() -> Held {
-    *HELD.lock().expect(UNPOISONED) = Some(Vec::new());
-    Held(())
+/// An open audit file, and the first failure to write it.
+struct AuditFile {
+    file: File,
+    failed: Option<io::Error>,
 }
 
-/// Releases the held audit trail onto stderr when it drops.
-///
-/// The private field is the whole of the type: without it any caller could build one and
-/// drop it, releasing a trail `hold` never started and clearing `HELD` under the holder.
-pub struct Held(());
-
-impl Drop for Held {
-    /// `Drop`, not a method: a panic unwinding past the screen must still leave the trail.
-    fn drop(&mut self) {
-        let records = HELD.lock().expect(UNPOISONED).take().unwrap_or_default();
-
-        // Ignored: there is nowhere left to report a stderr that stopped taking writes,
-        // and this runs on an unwinding path as well as a returning one.
-        let _ = io::stderr().write_all(&records);
+impl AuditFile {
+    /// Append `record`, or do nothing once a write has failed: a disk with room again would
+    /// otherwise leave a gap that nothing in the file marks.
+    fn record(&mut self, record: &[u8]) {
+        if self.failed.is_none() {
+            self.failed = self.file.write_all(record).err();
+        }
     }
 }
 

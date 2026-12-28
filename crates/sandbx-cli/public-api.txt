@@ -4,8 +4,10 @@ pub use sandbx_cli::PolicyError
 pub use sandbx_cli::SessionChoice
 pub enum sandbx_cli::AgentError
 pub sandbx_cli::AgentError::AgentFile(sandbx_agent_files::agent_file_error::AgentFileError)
+pub sandbx_cli::AgentError::AuditFile(sandbx_owned_files::owned_file_error::OwnedFileError)
 pub sandbx_cli::AgentError::Credential(sandbx_auth::auth_error::AuthError)
 pub sandbx_cli::AgentError::EmptyPrompt
+pub sandbx_cli::AgentError::NoAuditHome
 pub sandbx_cli::AgentError::NoTerminal
 pub sandbx_cli::AgentError::NoTerminal::source: core::io::error::Error
 pub sandbx_cli::AgentError::NotATerminal

@@ -1,7 +1,7 @@
-//! Where transcripts and agent files live.
+//! Where transcripts, audit files and agent files live.
 //!
-//! Agent files are named here and not in `sandbx-agent-files`, which reads them: `sandbx-grants`
-//! needs the path alone, to refuse a grant reaching it.
+//! All are named here and not in the crates that open them: `sandbx-grants` needs the paths
+//! alone, to refuse a grant reaching one.
 //!
 //! The lookup is injected because `set_var` is `unsafe fn` under edition 2024 and the
 //! workspace forbids `unsafe_code`, so a test cannot drive a real environment;
@@ -15,6 +15,9 @@ use sandbx_session_error::SessionError;
 /// The session directory, below whichever state home is in play.
 const DIRECTORY: &str = "sandbx/sessions";
 
+/// The audit files' directory, below whichever state home is in play.
+const AUDIT: &str = "sandbx/audit";
+
 /// The agent files' directory, below whichever config home is in play.
 const AGENTS: &str = "sandbx/agents";
 
@@ -26,13 +29,18 @@ const AGENTS: &str = "sandbx/agents";
 pub fn sessions_directory(
     lookup: &impl Fn(&str) -> Option<OsString>,
 ) -> Result<PathBuf, SessionError> {
-    if let Some(dir) = absolute(lookup, "XDG_STATE_HOME") {
-        return Ok(dir.join(DIRECTORY));
-    }
+    state_home(lookup)
+        .map(|state| state.join(DIRECTORY))
+        .ok_or(SessionError::NoStateHome)
+}
 
-    let home = absolute(lookup, "HOME").ok_or(SessionError::NoStateHome)?;
-
-    Ok(home.join(".local").join("state").join(DIRECTORY))
+/// Where `tui` keeps its audit files, from `$XDG_STATE_HOME` or `$HOME`, or `None` where
+/// neither is absolute.
+///
+/// Never the working directory, for the transcripts' reason: a tool granted write there
+/// could edit the record of its own run.
+pub fn audit_directory(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    state_home(lookup).map(|state| state.join(AUDIT))
 }
 
 /// Where agent files are read from, from `$XDG_CONFIG_HOME` or `$HOME`, or `None` where
@@ -44,6 +52,12 @@ pub fn agents_directory(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<Pa
     absolute(lookup, "XDG_CONFIG_HOME")
         .or_else(|| absolute(lookup, "HOME").map(|home| home.join(".config")))
         .map(|config| config.join(AGENTS))
+}
+
+/// Where state that outlives a run goes.
+fn state_home(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    absolute(lookup, "XDG_STATE_HOME")
+        .or_else(|| absolute(lookup, "HOME").map(|home| home.join(".local").join("state")))
 }
 
 /// The directory `name` holds, where it is absolute.

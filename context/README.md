@@ -43,42 +43,44 @@ decision changes.
 13. `adr-0011-pin-entry-point-by-digest.md`: why one flag names bytes where a
     grant names a path
 14. `adr-0023-mark-replayed-command-output.md`: why a command's output is marked
+15. `adr-0026-audit-file-under-tui.md`: where the trail goes when a screen covers
+    stderr, and what a run does once it cannot be written
 
 ### The agent
 
-15. `adr-0006-event-stream-provider-seam.md`: why there is no provider trait
-16. `adr-0020-replay-reasoning-within-turn.md`: why a reasoning block is replayed
+16. `adr-0006-event-stream-provider-seam.md`: why there is no provider trait
+17. `adr-0020-replay-reasoning-within-turn.md`: why a reasoning block is replayed
     inside a turn and nowhere else
-17. `adr-0010-approval-gate-before-spawn.md`: what sits between the model and a
+18. `adr-0010-approval-gate-before-spawn.md`: what sits between the model and a
     tool, and how much it claims
-18. `adr-0019-per-call-consent-on-terminal.md`: where an operator is asked, call
+19. `adr-0019-per-call-consent-on-terminal.md`: where an operator is asked, call
     by call
-19. `adr-0024-show-whole-call-before-consent.md`: why a yes waits for the end of
+20. `adr-0024-show-whole-call-before-consent.md`: why a yes waits for the end of
     a long call
-20. `adr-0021-lost-operator-ends-turn.md`: what a turn does when nobody is left
+21. `adr-0021-lost-operator-ends-turn.md`: what a turn does when nobody is left
     to ask
-21. `adr-0025-agents-only-narrow.md`: what an agent file may change about a run,
+22. `adr-0025-agents-only-narrow.md`: what an agent file may change about a run,
     and where one is read from
 
 ### Credentials and state on disk
 
-22. `adr-0007-harness-key-without-keyring.md`: where the provider key comes from
-23. `adr-0013-no-tool-credential-broker.md`: why a sandboxed tool is handed no
+23. `adr-0007-harness-key-without-keyring.md`: where the provider key comes from
+24. `adr-0013-no-tool-credential-broker.md`: why a sandboxed tool is handed no
     credential, and the one name that is refused
-24. `adr-0012-on-disk-state-modes.md`: what sandbx writes outside the working
+25. `adr-0012-on-disk-state-modes.md`: what sandbx writes outside the working
     directory, and who may read it
 
 ### Working on the repo
 
-25. `adr-0001-record-decisions-as-adrs.md`: how decisions are recorded
-26. `adr-0022-google-rust-style.md`: which style guide the code follows, and
+26. `adr-0001-record-decisions-as-adrs.md`: how decisions are recorded
+27. `adr-0022-google-rust-style.md`: which style guide the code follows, and
     where it departs from it
-27. `guide-testing.md`: what a test has to assert, where it lives, and how long
+28. `guide-testing.md`: what a test has to assert, where it lives, and how long
     its name may be
-28. `guide-ci.md`: what runs before a push, and what runs after
-29. `guide-release-notes.md`: which half of a release body is written by hand,
+29. `guide-ci.md`: what runs before a push, and what runs after
+30. `guide-release-notes.md`: which half of a release body is written by hand,
     and which GitHub generates
-30. `glossary.md`: the words for a conversation with a model, and which ones to
+31. `glossary.md`: the words for a conversation with a model, and which ones to
     avoid
 
 ## One home per fact

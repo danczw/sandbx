@@ -6,7 +6,7 @@
 //! looking perfectly well-formed. No test over a single process can see that, so this one
 //! emits from two into one pipe and counts how many *distinct* ids come back.
 //!
-//! Its own binary, because it re-execs itself: `audit_log_held.rs` does the same for the
+//! Its own binary, because it re-execs itself: `audit_log_file.rs` does the same for the
 //! same reason, a real file descriptor being the only place two processes meet.
 //!
 //! Reading one pipe is safe *for the records below*: each is a single `write_all` of a
